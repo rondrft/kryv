@@ -6,6 +6,7 @@
   import Projects from "./screens/Projects.svelte";
   import RecoveryKey from "./screens/RecoveryKey.svelte";
   import Restore from "./screens/Restore.svelte";
+  import Security from "./screens/Security.svelte";
   import Unlock from "./screens/Unlock.svelte";
 
   const screen = $derived(vault.screen);
@@ -33,6 +34,8 @@
       <Projects />
     {:else if screen.name === "detail"}
       {#key screen.project}<Detail id={screen.project} />{/key}
+    {:else}
+      <Security />
     {/if}
   </main>
 {/if}
