@@ -1954,6 +1954,8 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "kryv-core",
+ "kryv-platform",
+ "raw-window-handle",
  "rfd",
  "secrecy",
  "serde",
@@ -1963,6 +1965,8 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tempfile",
  "window-vibrancy",
+ "windows-version",
+ "winreg",
  "zeroize",
 ]
 
@@ -2029,6 +2033,7 @@ dependencies = [
 name = "kryv-platform"
 version = "0.1.0"
 dependencies = [
+ "raw-window-handle",
  "tempfile",
  "windows-sys 0.61.2",
  "zeroize",

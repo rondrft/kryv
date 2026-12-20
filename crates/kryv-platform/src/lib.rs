@@ -1,9 +1,11 @@
 //! Operating system calls that Kryv needs and the standard library lacks.
 //!
-//! This is the only crate with unsafe code. It exposes three safe operations and nothing else:
+//! This is the only crate with unsafe code. It exposes a few safe operations and nothing else:
 //! creating a file that only the current user can open, keeping a secret for the current logon
-//! session, and leaving Ctrl+C to a child process.
+//! session, leaving Ctrl+C to a child process, and preparing the window of the application.
 
+#[cfg(all(windows, feature = "window"))]
+mod window;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -19,6 +21,9 @@ use std::io;
 use std::path::Path;
 
 use zeroize::Zeroizing;
+
+#[cfg(all(windows, feature = "window"))]
+pub use window::{before_first_window, show_through};
 
 /// Creates a file that only the current user and the system can open. Fails if it exists.
 pub fn create_private(path: &Path) -> io::Result<File> {

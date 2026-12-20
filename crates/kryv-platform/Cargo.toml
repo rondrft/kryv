@@ -7,7 +7,17 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Preparing windows, which only the application needs.
+window = [
+    "dep:raw-window-handle",
+    "windows-sys/Win32_Graphics_Dwm",
+    "windows-sys/Win32_Graphics_Gdi",
+    "windows-sys/Win32_UI_WindowsAndMessaging",
+]
+
 [dependencies]
+raw-window-handle = { workspace = true, optional = true }
 zeroize.workspace = true
 
 [target.'cfg(windows)'.dependencies]
