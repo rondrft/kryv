@@ -213,10 +213,13 @@ impl Workspace {
     }
 
     /// Links a folder that the user confirmed and writes its files. Fails if the folder is not
-    /// what the user saw any more.
+    /// what the user saw any more, or if it has nothing in common with the project.
     pub fn accept(&mut self, found: &Found, id: ProjectId) -> Result<PullReport> {
         if self.detect(&found.folder)? != *found {
             return Err(Error::ChangedMeanwhile);
+        }
+        if matching_signal(&found.matched, id).is_none() {
+            return Err(Error::ProjectNotFound(id.to_string()));
         }
         let project = self.link_project(found, id)?;
         self.pull(&found.folder, project.id, &[], false)

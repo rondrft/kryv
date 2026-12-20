@@ -22,7 +22,7 @@ const SESSION_FILE: &str = "session";
 const DEVICE_FILE: &str = "device";
 
 /// Where the key of an unlocked session is kept, apart from the session itself.
-pub trait SecretStore {
+pub trait SecretStore: Send + Sync {
     /// Stores a secret, replacing any other under the same name.
     fn store(&self, name: &str, secret: &[u8]) -> io::Result<()>;
     /// Returns a stored secret.
@@ -81,12 +81,28 @@ pub struct ImportReport {
 pub struct Kryv {
     home: PathBuf,
     store: Box<dyn SecretStore>,
+    session: Duration,
 }
 
 impl Kryv {
     /// Uses `home` as the data folder.
     pub fn new(home: PathBuf, store: Box<dyn SecretStore>) -> Self {
-        Self { home, store }
+        Self {
+            home,
+            store,
+            session: SESSION,
+        }
+    }
+
+    /// Makes sessions shorter than the default 15 minutes. They cannot be longer.
+    pub fn with_session_length(mut self, length: Duration) -> Self {
+        self.session = length.min(SESSION);
+        self
+    }
+
+    /// Returns how long the vault stays unlocked without being used.
+    pub fn session_length(&self) -> Duration {
+        self.session
     }
 
     /// Returns the default data folder, which `KRYV_HOME` overrides.
@@ -145,7 +161,7 @@ impl Kryv {
 
     fn start_session(&self, vault: &Vault) -> Result<()> {
         let key = SessionKey::generate()?;
-        let sealed = vault.seal_session(&key, SESSION)?;
+        let sealed = vault.seal_session(&key, self.session)?;
         // Key first: a session without its key is useless, and the opposite order could leave
         // the new session next to the key of an old one.
         self.store.store(&self.secret_name()?, key.expose())?;
@@ -170,7 +186,7 @@ impl Kryv {
     /// is locked, this fails.
     pub fn open(&self) -> Result<Workspace> {
         let (workspace, key, _) = self.resume()?;
-        self.write_session(&workspace.vault.seal_session(&key, SESSION)?)?;
+        self.write_session(&workspace.vault.seal_session(&key, self.session)?)?;
         Ok(workspace)
     }
 
