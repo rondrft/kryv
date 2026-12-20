@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+watch = ["kryv-project/watch"]
+
 [dependencies]
 kryv-crypto.workspace = true
 kryv-inject.workspace = true

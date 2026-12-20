@@ -57,6 +57,7 @@ impl Failure {
             Error::NoVault
             | Error::ProjectNotFound(_)
             | Error::NotAProject(_)
+            | Error::NoFolder(_)
             | Error::FileNotInVault(_)
             | Error::FileNotOnDisk(_) => code::NOT_FOUND,
             Error::NotLinked(_, candidates) if candidates.names.is_empty() => code::NOT_FOUND,

@@ -7,7 +7,7 @@ use kryv_inject::{
     read_file, write_private,
 };
 use kryv_project::git;
-use kryv_vault::{EnvFile, EnvFileData, ProjectId, Variable, VariableData, Vault};
+use kryv_vault::{EnvFile, EnvFileData, ProjectId, Variable, VariableData, VariableId, Vault};
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::{Error, Result, Workspace};
@@ -117,9 +117,9 @@ pub struct PullReport {
 }
 
 /// An env file as it is in the vault.
-struct Stored {
-    file: EnvFile,
-    variables: Vec<Variable>,
+pub(crate) struct Stored {
+    pub(crate) file: EnvFile,
+    pub(crate) variables: Vec<Variable>,
     /// Digest of the file when it was last read or written on this device.
     last_seen: Option<Digest>,
 }
@@ -397,7 +397,7 @@ impl Workspace {
             .collect()
     }
 
-    fn stored_files(&mut self, project: ProjectId) -> Result<Vec<Stored>> {
+    pub(crate) fn stored_files(&mut self, project: ProjectId) -> Result<Vec<Stored>> {
         stored_files(&mut self.vault, project, self.device)
     }
 }
@@ -560,6 +560,33 @@ fn differences(stored: &Stored, text: &SecretString) -> Option<Vec<String>> {
         .map(str::to_owned)
         .collect();
     (!keys.is_empty()).then_some(keys)
+}
+
+/// Identifies the exact changes that the user reviewed, without holding any value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Review(Vec<ReviewedFile>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ReviewedFile {
+    name: String,
+    digest: Digest,
+    revisions: Vec<(VariableId, u32)>,
+}
+
+impl PushPlan {
+    /// Two plans with the same review store the same changes over the same data.
+    pub fn review(&self) -> Review {
+        let files = self.files.iter().map(|plan| {
+            let stored = plan.stored.iter().flat_map(|stored| &stored.variables);
+            let revisions = stored.map(|variable| (variable.id, variable.rev));
+            ReviewedFile {
+                name: plan.file.clone(),
+                digest: plan.digest,
+                revisions: revisions.collect(),
+            }
+        });
+        Review(files.collect())
+    }
 }
 
 /// Names the environment of a file after its suffix, as in `.env.production`.

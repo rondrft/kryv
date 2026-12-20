@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use kryv_project::{
     Match, Signal, Signals, id_file, identify, inspect, is_project, read_id, scan, write_id,
 };
-use kryv_vault::{Project, ProjectData, ProjectId};
+use kryv_vault::{Delivery, Project, ProjectData, ProjectId};
 
 use crate::{Error, Result, Workspace};
 
@@ -112,6 +112,7 @@ impl Workspace {
             remote: found.signals.remote.clone(),
             root_commit: found.signals.root_commit.clone(),
             notes: None,
+            delivery: Delivery::default(),
         };
         let path = path_text(&found.folder)?;
         let device = self.device;
@@ -273,7 +274,7 @@ fn learn_signals(
 fn pick(query: &str, projects: Vec<Project>) -> Result<Project> {
     let by_name = |project: &&Project| project.data.name.to_lowercase() == query.to_lowercase();
     let by_id = |project: &&Project| {
-        query.len() >= 4 && id_text(project.id).starts_with(&query.to_lowercase())
+        query.len() >= 4 && project.id.to_string().starts_with(&query.to_lowercase())
     };
     let mut found: Vec<&Project> = projects.iter().filter(by_name).collect();
     if found.is_empty() {
@@ -283,14 +284,10 @@ fn pick(query: &str, projects: Vec<Project>) -> Result<Project> {
         [] => Err(Error::ProjectNotFound(query.to_owned())),
         [project] => Ok((*project).clone()),
         several => {
-            let ids = several.iter().map(|project| id_text(project.id));
+            let ids = several.iter().map(|project| project.id.to_string());
             Err(Error::AmbiguousProject(query.to_owned(), ids.collect()))
         }
     }
-}
-
-fn id_text(id: ProjectId) -> String {
-    format!("{:032x}", u128::from_be_bytes(*id.as_bytes()))
 }
 
 fn path_text(path: &Path) -> Result<&str> {

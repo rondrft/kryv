@@ -404,7 +404,7 @@ impl Context<'_> {
 }
 
 fn label(project: &Project) -> String {
-    let id = format!("{:032x}", u128::from_be_bytes(*project.id.as_bytes()));
+    let id = project.id.to_string();
     format!("{} [{}]", project.data.name, &id[..SHORT_ID])
 }
 

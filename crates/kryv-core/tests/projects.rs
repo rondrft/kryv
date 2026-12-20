@@ -130,7 +130,7 @@ fn projects_are_found_by_name_or_id() {
     let mut workspace = machine.open();
     let project = add(&mut workspace, &machine.folder("a/Shop"));
     assert_eq!(workspace.find_project("shop").unwrap(), project);
-    let id = format!("{:032x}", u128::from_be_bytes(*project.id.as_bytes()));
+    let id = project.id.to_string();
     assert_eq!(workspace.find_project(&id[..8]).unwrap(), project);
     let missing = workspace.find_project("other");
     assert!(matches!(missing, Err(Error::ProjectNotFound(_))));

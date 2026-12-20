@@ -300,20 +300,19 @@ impl Kryv {
 
     /// Includes the device id so that two data folders do not share a session.
     fn secret_name(&self) -> Result<String> {
-        Ok(format!("Kryv/session/{}", to_hex(self.device()?)))
+        Ok(format!("Kryv/session/{}", self.device()?))
     }
 
     fn device(&self) -> Result<DeviceId> {
         let path = self.home.join(DEVICE_FILE);
         match fs::read_to_string(&path) {
             Ok(text) => {
-                let id = u128::from_str_radix(text.trim(), 16)
-                    .map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
-                Ok(DeviceId::from_bytes(id.to_be_bytes()))
+                let id = text.trim().parse();
+                Ok(id.map_err(|error| io::Error::new(ErrorKind::InvalidData, error))?)
             }
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 let id = DeviceId::generate()?;
-                fs::write(path, to_hex(id))?;
+                fs::write(path, id.to_string())?;
                 Ok(id)
             }
             Err(error) => Err(error.into()),
@@ -397,10 +396,6 @@ fn remove_if_exists(path: &Path) -> Result<()> {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
     }
-}
-
-fn to_hex(id: DeviceId) -> String {
-    format!("{:032x}", u128::from_be_bytes(*id.as_bytes()))
 }
 
 fn now_ms() -> u128 {

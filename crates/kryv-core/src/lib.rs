@@ -7,6 +7,7 @@ mod error;
 mod home;
 mod projects;
 mod sync;
+mod views;
 mod workspace;
 
 pub use error::{Error, Result};
@@ -16,8 +17,11 @@ pub use home::{
 };
 pub use kryv_crypto::RecoveryKey;
 pub use kryv_inject::{Duplicate, Guard, ParseError, run};
-pub use kryv_project::{Match, Signal, Signals};
-pub use kryv_vault::{Error as VaultError, Project, ProjectId};
+#[cfg(feature = "watch")]
+pub use kryv_project::Watcher;
+pub use kryv_project::{Match, Signal, Signals, Stack};
+pub use kryv_vault::{Delivery, Error as VaultError, MalformedId, Project, ProjectId, VariableId};
 pub use projects::{Candidates, Found};
-pub use sync::{Drift, FilePlan, FileState, PullReport, Pulled, PushPlan};
+pub use sync::{Drift, FilePlan, FileState, PullReport, Pulled, PushPlan, Review};
+pub use views::{Detail, FileDetail, Status, Suggestion, Summary, VariableDetail};
 pub use workspace::Workspace;

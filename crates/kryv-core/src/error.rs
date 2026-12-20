@@ -42,6 +42,9 @@ pub enum Error {
     /// A new project could be one that is already in the vault.
     #[error("{} looks like a project that is already in the vault", .0.display())]
     LooksKnown(PathBuf, Candidates),
+    /// The project has no folder on this computer, or it is not there any more.
+    #[error("`{0}` has no folder on this computer")]
+    NoFolder(String),
     /// Two folders carry the same project id, so one is a copy of the other.
     #[error("{} and {} are copies with the same project id", .0.display(), .1.display())]
     CopiedFolder(PathBuf, PathBuf),
