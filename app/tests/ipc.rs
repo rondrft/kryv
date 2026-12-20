@@ -1,0 +1,263 @@
+//! Sends messages as the window would, with the real permissions.
+
+#![allow(clippy::unwrap_used, missing_docs)]
+
+mod common;
+
+use std::fs;
+use std::time::Duration;
+
+use common::{Machine, PASSWORD, unlocked};
+use kryv_app::{Glass, commands};
+use serde_json::{Value, json};
+use tauri::ipc::{CallbackFn, InvokeBody};
+use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
+use tauri::webview::InvokeRequest;
+use tauri::{App, WebviewWindow, WebviewWindowBuilder};
+
+struct Window {
+    machine: Machine,
+    window: WebviewWindow<MockRuntime>,
+    _app: App<MockRuntime>,
+}
+
+fn window() -> Window {
+    let machine = unlocked(Duration::from_secs(600));
+    let mut context = tauri::generate_context!("tauri.conf.json", test = true);
+    context.config_mut().app.windows.clear();
+    let app = mock_builder()
+        .invoke_handler(commands::handler())
+        .manage(machine.app.clone())
+        .manage(Glass(false))
+        .build(context)
+        .unwrap();
+    let window = WebviewWindowBuilder::new(&app, "main", Default::default());
+    Window {
+        machine,
+        window: window.build().unwrap(),
+        _app: app,
+    }
+}
+
+impl Window {
+    fn send(&self, command: &str, arguments: Value) -> Result<Value, Value> {
+        self.send_from("http://tauri.localhost", command, arguments)
+    }
+
+    fn send_from(&self, origin: &str, command: &str, arguments: Value) -> Result<Value, Value> {
+        let request = InvokeRequest {
+            cmd: command.to_owned(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: origin.parse().unwrap(),
+            body: InvokeBody::Json(arguments),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_owned(),
+        };
+        let response = get_ipc_response(&self.window, request)?;
+        Ok(response.deserialize().unwrap())
+    }
+
+    fn add_project(&self) -> String {
+        let folder = self.machine.clone_to("shop");
+        fs::write(folder.join(".env"), "A=fake-value\n").unwrap();
+        self.machine.app.add_folder(&folder).unwrap();
+        let projects = self.send("list_projects", json!({})).unwrap();
+        projects[0]["id"].as_str().unwrap().to_owned()
+    }
+}
+
+#[test]
+fn malformed_ids_are_rejected_by_every_command_that_takes_one() {
+    let window = window();
+    let id = window.add_project();
+    let malformed = [
+        json!(""),
+        json!("1"),
+        json!(format!("{id}0")),
+        json!(format!(" {id}")),
+        json!("../../../../../../etc/passwd/xx"),
+        json!("zz".repeat(16)),
+        json!("é".repeat(16)),
+        json!("0".repeat(1_000_000)),
+        json!(1),
+        json!(null),
+        json!([id]),
+        json!({ "id": id }),
+    ];
+    let commands = [
+        ("project_detail", "project", json!({})),
+        ("link_folder", "project", json!({})),
+        ("preview_save", "project", json!({ "replace": false })),
+        ("save_to_vault", "project", json!({})),
+        ("write_files", "project", json!({ "overwrite": true })),
+        ("set_delivery", "project", json!({ "mode": "run" })),
+        ("reveal_value", "variable", json!({})),
+        ("copy_value", "variable", json!({})),
+        ("copy_run_command", "project", json!({})),
+        ("accept_detection", "project", json!({ "token": 1 })),
+    ];
+    for (command, name, arguments) in commands {
+        for value in &malformed {
+            let mut arguments = arguments.clone();
+            arguments[name] = value.clone();
+            let error = window.send(command, arguments).unwrap_err();
+            let is_rejected = error["kind"] == "invalid" || error.is_string();
+            assert!(is_rejected, "{command}: {error}");
+        }
+        let error = window.send(command, arguments).unwrap_err();
+        assert!(error.is_string(), "{command} without {name}: {error}");
+    }
+    for value in &malformed {
+        let arguments = json!({ "choices": [[value, 1]] });
+        assert!(window.send("load_projects", arguments).is_err());
+    }
+}
+
+#[test]
+fn well_formed_ids_of_nothing_are_not_found() {
+    let window = window();
+    let id = "0".repeat(32);
+    for (command, arguments) in [
+        ("project_detail", json!({ "project": id })),
+        ("link_folder", json!({ "project": id })),
+        ("preview_save", json!({ "project": id, "replace": false })),
+        ("write_files", json!({ "project": id, "overwrite": true })),
+        ("set_delivery", json!({ "project": id, "mode": "files" })),
+        ("reveal_value", json!({ "variable": id })),
+        ("copy_value", json!({ "variable": id })),
+        ("copy_run_command", json!({ "project": id })),
+        ("accept_detection", json!({ "project": id, "token": 1 })),
+    ] {
+        let error = window.send(command, arguments).unwrap_err();
+        assert_eq!(error["kind"], "notFound", "{command}");
+    }
+}
+
+#[test]
+fn out_of_range_values_are_rejected() {
+    let window = window();
+    let id = window.add_project();
+    for token in [json!(-1), json!(1.5), json!(4_294_967_296_u64), json!("1")] {
+        for (command, arguments) in [
+            ("accept_detection", json!({ "project": id, "token": token })),
+            ("dismiss_detection", json!({ "token": token })),
+            ("add_folder", json!({ "asNew": token })),
+            ("add_watch_folder", json!({ "token": token })),
+            ("load_projects", json!({ "choices": [[id, token]] })),
+        ] {
+            let error = window.send(command, arguments).unwrap_err();
+            assert!(error.is_string(), "{command}: {error}");
+        }
+    }
+    for token in [0, 999, u32::MAX] {
+        for (command, arguments) in [
+            ("accept_detection", json!({ "project": id, "token": token })),
+            ("dismiss_detection", json!({ "token": token })),
+            ("add_folder", json!({ "asNew": token })),
+            ("add_watch_folder", json!({ "token": token })),
+            ("load_projects", json!({ "choices": [[id, token]] })),
+        ] {
+            let error = window.send(command, arguments).unwrap_err();
+            assert_eq!(error["kind"], "notFound", "{command}");
+        }
+    }
+    for choices in [json!([]), json!(vec![(&id, 1); 501])] {
+        let error = window.send("load_projects", json!({ "choices": choices }));
+        assert_eq!(error.unwrap_err()["kind"], "invalid");
+    }
+    for mode in [json!("Run"), json!("other"), json!(0), json!(null)] {
+        let arguments = json!({ "project": id, "mode": mode });
+        assert!(window.send("set_delivery", arguments).is_err());
+    }
+    let arguments = json!({ "project": id, "replace": "yes" });
+    assert!(window.send("preview_save", arguments).is_err());
+    let arguments = json!({ "project": id, "overwrite": 1 });
+    assert!(window.send("write_files", arguments).is_err());
+}
+
+#[test]
+fn bad_credentials_are_rejected_without_repeating_them() {
+    let window = window();
+    let long = "fake-secret ".repeat(1000);
+    let proofs = [
+        json!({ "kind": "password", "secret": long }),
+        json!({ "kind": "recovery", "secret": long }),
+        json!({ "kind": "recovery", "secret": "fake-secret" }),
+        json!({ "kind": "password", "secret": "" }),
+        json!({ "kind": "password" }),
+        json!({ "kind": "recentRecovery" }),
+        json!({ "kind": "other", "secret": "x" }),
+        json!({}),
+        json!(null),
+    ];
+    for proof in proofs {
+        for (command, arguments) in [
+            ("unlock", json!({ "proof": proof })),
+            (
+                "change_password",
+                json!({ "proof": proof, "password": "fake plum tractor lemon" }),
+            ),
+            (
+                "restore_backup",
+                json!({ "proof": proof, "replace": false }),
+            ),
+        ] {
+            let error = window.send(command, arguments).unwrap_err().to_string();
+            assert!(!error.contains("fake-secret"), "{command}: {error}");
+        }
+    }
+    for command in ["password_strength", "create_vault"] {
+        let error = window.send(command, json!({ "password": long }));
+        assert!(!error.unwrap_err().to_string().contains("fake-secret"));
+    }
+    let arguments = json!({
+        "proof": { "kind": "password", "secret": PASSWORD },
+        "password": "short",
+    });
+    let error = window.send("change_password", arguments).unwrap_err();
+    assert_eq!(error["kind"], "weakPassword");
+    let error = window.send(
+        "create_vault",
+        json!({ "password": "fake plum tractor lemon" }),
+    );
+    assert!(error.is_err(), "replaced a vault");
+}
+
+#[test]
+fn values_leave_only_through_reveal() {
+    let window = window();
+    let id = window.add_project();
+    let arguments = json!({ "project": id, "replace": false });
+    let preview = window.send("preview_save", arguments).unwrap();
+    window
+        .send("save_to_vault", json!({ "project": id }))
+        .unwrap();
+    let detail = window
+        .send("project_detail", json!({ "project": id }))
+        .unwrap();
+    let list = window.send("list_projects", json!({})).unwrap();
+    for response in [&preview, &detail, &list] {
+        assert!(!response.to_string().contains("fake-value"));
+    }
+    let variable = &detail["files"][0]["variables"][0]["id"];
+    let value = window.send("reveal_value", json!({ "variable": variable }));
+    assert_eq!(value.unwrap(), "fake-value");
+
+    window.send("lock", json!({})).unwrap();
+    let error = window.send("reveal_value", json!({ "variable": variable }));
+    assert_eq!(error.unwrap_err()["kind"], "locked");
+    let state = window.send("vault_state", json!({})).unwrap();
+    assert_eq!(state["unlocked"], false);
+    assert_eq!(state["exists"], true);
+}
+
+#[test]
+fn other_pages_and_undeclared_commands_are_refused() {
+    let window = window();
+    let remote = window.send_from("https://evil.example", "list_projects", json!({}));
+    assert!(remote.is_err());
+    for command in ["plugin:window|create", "plugin:webview|create_webview", "x"] {
+        assert!(window.send(command, json!({})).is_err(), "{command}");
+    }
+}
