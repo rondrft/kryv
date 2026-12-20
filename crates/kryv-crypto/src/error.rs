@@ -1,0 +1,29 @@
+/// Result alias for this crate.
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Failures reported by the cryptographic layer. None of them carry secret material.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The operating system could not provide random bytes.
+    #[error("the system random generator is unavailable")]
+    Random,
+    /// Key derivation failed, usually because memory could not be allocated.
+    #[error("password key derivation failed")]
+    KeyDerivation,
+    /// Stored KDF parameters are malformed or outside the accepted range.
+    #[error("invalid key derivation parameters")]
+    InvalidKdfParams,
+    /// Encryption failed because the input is too large.
+    #[error("encryption failed")]
+    Encrypt,
+    /// Wrong key, or the ciphertext or its associated data was modified.
+    #[error("decryption failed: wrong key or modified data")]
+    Decrypt,
+    /// A wrapped key does not have the expected layout.
+    #[error("malformed wrapped key")]
+    MalformedWrappedKey,
+    /// The text is not a recovery key.
+    #[error("malformed recovery key")]
+    MalformedRecoveryKey,
+}
