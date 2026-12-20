@@ -25,9 +25,24 @@ control the session of a user whose vault is unlocked.
 - **Modified password parameters.** They are authenticated with the wrapped key and checked
   against fixed limits before use.
 
+- **Hostile repositories.** Git runs without a shell, with fixed read-only arguments, a clean
+  environment, and hooks, monitors and network transports disabled, so the configuration of a
+  cloned repository cannot run programs. A folder receives secrets only after the user links it;
+  a matching remote or history is never enough.
+- **Hostile backups.** `import` decrypts and checks every record before restoring. Env files are
+  written only inside the project, only under env file names and never through links.
+- **Env files on disk.** Files written by `pull` are readable only by the user and the system,
+  and are ignored by git before they are written.
+
 ### Not protected
 
-- **Malware running as the user** while the vault is unlocked, or that captures the password.
+- **Programs running as the user.** While the vault is unlocked, the vault key is on disk,
+  encrypted with a random key that Windows Credential Manager keeps for the logon session. Any
+  process running as the same user can read both parts and open the vault. The session expires
+  after 15 minutes without use, a limit authenticated inside the encrypted part, and `kryv lock`
+  erases both parts. Malware can also capture the password itself.
+- **Files and variables once delivered.** Env files written by `pull` are plain text, and the
+  programs started by `run` can read, log or pass on their variables.
 - **Rollback.** Replacing the vault, or a single row, with an older valid copy is not detected.
 - **Removal.** Deleting rows, including audit events, is not detected. Altering a blind index
   hides the project from lookups by that index, although reading the project then fails.
