@@ -1,5 +1,9 @@
 <script lang="ts">
   import { vault } from "./lib/vault.svelte";
+  import Create from "./screens/Create.svelte";
+  import RecoveryKey from "./screens/RecoveryKey.svelte";
+
+  const screen = $derived(vault.screen);
 
   void vault.start();
 </script>
@@ -7,7 +11,13 @@
 <!-- The system menu offers to copy, print or save what is on the screen. -->
 <svelte:window oncontextmenu={(event) => event.preventDefault()} />
 
-<main class="panel content" data-tauri-drag-region></main>
+{#if screen.name === "create"}
+  <Create />
+{:else if screen.name === "recoveryKey"}
+  <RecoveryKey recoveryKey={screen.key} />
+{:else}
+  <main class="panel content" data-tauri-drag-region></main>
+{/if}
 
 <div class="notice" role="status">
   {#if vault.notice}
