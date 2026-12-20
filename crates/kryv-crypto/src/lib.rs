@@ -15,6 +15,7 @@ mod kdf;
 mod keys;
 mod random;
 mod recovery;
+mod session;
 
 pub use aad::Aad;
 pub use error::{Error, Result};
@@ -22,3 +23,4 @@ pub use kdf::KdfParams;
 pub use keys::{IndexField, IndexKey, RecordKey, VaultKey, WrappedKey};
 pub use random::random_bytes;
 pub use recovery::RecoveryKey;
+pub use session::{SessionKey, SessionWindow};

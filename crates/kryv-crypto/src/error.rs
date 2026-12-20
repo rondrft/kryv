@@ -26,4 +26,7 @@ pub enum Error {
     /// The text is not a recovery key.
     #[error("malformed recovery key")]
     MalformedRecoveryKey,
+    /// The session is not valid at this time.
+    #[error("the session has expired")]
+    SessionExpired,
 }

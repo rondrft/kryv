@@ -80,15 +80,22 @@ impl VaultKey {
     }
 
     fn unwrap(wrapped: &WrappedKey, kek: &Key, aad: &[u8]) -> Result<Self> {
-        let plaintext = aead::open(kek, aad, &wrapped.0)?;
+        Self::from_slice(&aead::open(kek, aad, &wrapped.0)?)
+    }
+
+    pub(crate) fn from_slice(bytes: &[u8]) -> Result<Self> {
         try_key(|key| {
-            if plaintext.len() != KEY_LEN {
+            if bytes.len() != KEY_LEN {
                 return Err(Error::MalformedWrappedKey);
             }
-            key.copy_from_slice(&plaintext);
+            key.copy_from_slice(bytes);
             Ok(())
         })
         .map(Self)
+    }
+
+    pub(crate) fn expose(&self) -> &[u8; KEY_LEN] {
+        self.0.expose_secret()
     }
 }
 
@@ -96,7 +103,7 @@ fn password_aad(params: &KdfParams) -> Vec<u8> {
     [PASSWORD_WRAP_AAD, &params.to_bytes()].concat()
 }
 
-fn subkey(key: &Key, info: &[u8]) -> Result<Key> {
+pub(crate) fn subkey(key: &Key, info: &[u8]) -> Result<Key> {
     try_key(|out| {
         Hkdf::<Sha256>::new(None, key.expose_secret())
             .expand(info, out)
