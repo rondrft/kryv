@@ -10,9 +10,11 @@ pub mod commands;
 mod error;
 pub mod input;
 mod output;
+mod quit;
 mod tray_icon;
 mod window;
 
+use std::process::ExitCode;
 use std::sync::Arc;
 
 use kryv_core::{Kryv, SystemStore};
@@ -24,8 +26,13 @@ pub use error::{Failure, Kind};
 
 pub(crate) type SharedApp = Arc<App>;
 
-/// Runs the application until the user quits.
-pub fn run() -> tauri::Result<()> {
+/// Runs the application until the user quits. With `--quit` it only closes the one that is running,
+/// so that the installer can replace it.
+pub fn run() -> tauri::Result<ExitCode> {
+    let context = tauri::generate_context!();
+    if quit::is_requested(std::env::args_os().skip(1)) {
+        return Ok(quit::request(&context.config().identifier));
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             window::show(app);
@@ -42,6 +49,8 @@ pub fn run() -> tauri::Result<()> {
             app.manage(saved);
             window::open(app, appearance)?;
             window::add_tray(app)?;
+            let handle = app.handle().clone();
+            quit::listen(&app.config().identifier, move || handle.exit(0));
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -55,11 +64,11 @@ pub fn run() -> tauri::Result<()> {
             }
             _ => {}
         })
-        .build(tauri::generate_context!())?;
+        .build(context)?;
     app.run(|app, event| {
         if let RunEvent::Exit = event {
             app.state::<SharedApp>().close();
         }
     });
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }

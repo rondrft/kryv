@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-fn main() -> tauri::Result<()> {
+use std::process::ExitCode;
+
+fn main() -> tauri::Result<ExitCode> {
     kryv_app::run()
 }

@@ -86,3 +86,48 @@ fn a_change_in_a_registry_key_is_noticed() {
     // The first ones can come before the thread starts to watch.
     assert!(changes >= 10, "{changes}");
 }
+
+#[cfg(feature = "window")]
+#[test]
+fn a_signal_reaches_its_receiver_and_nobody_else_can_send_it() {
+    use std::thread;
+    use std::time::Duration;
+
+    use kryv_platform::{Signal, send_signal};
+
+    let name = format!("KryvTest-{}", std::process::id());
+    assert!(send_signal(&name, Duration::ZERO).unwrap());
+
+    let signal = Signal::receive(&name).unwrap();
+    let taken = Signal::receive(&name).err().unwrap();
+    assert_eq!(taken.kind(), ErrorKind::AlreadyExists);
+
+    let script = "$name = \"Local\\$env:TARGET\"; \
+        $rights = [Security.AccessControl.EventWaitHandleRights]::ReadPermissions; \
+        $event = [Threading.EventWaitHandle]::OpenExisting($name, $rights); \
+        $acl = $event.GetAccessControl(); \
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; \
+        $acl.AreAccessRulesProtected; \
+        $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | \
+        ForEach-Object { $_.IdentityReference.Value.Replace($me, 'me') } | Sort-Object";
+    let output = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("TARGET", &name)
+        .env_remove("PSModulePath")
+        .output()
+        .unwrap();
+    let output = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<_> = output.lines().map(str::trim).collect();
+    assert_eq!(lines, ["True", "me", "S-1-5-18"]);
+
+    assert!(!send_signal(&name, Duration::ZERO).unwrap());
+    signal.wait().unwrap();
+    let receiver = thread::spawn(move || signal.wait());
+    assert!(send_signal(&name, Duration::from_secs(10)).unwrap());
+    receiver.join().unwrap().unwrap();
+
+    for other_namespace in [r"Global\KryvTest", ""] {
+        let error = Signal::receive(other_namespace).err().unwrap();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    }
+}

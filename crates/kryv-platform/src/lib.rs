@@ -2,11 +2,13 @@
 //!
 //! This is the only crate with unsafe code. It exposes a few safe operations and nothing else:
 //! creating a file that only the current user can open, keeping a secret for the current logon
-//! session, leaving Ctrl+C to a child process, preparing the window of the application, and waiting
-//! for changes in a registry key.
+//! session, leaving Ctrl+C to a child process, preparing the window of the application, waiting for
+//! changes in a registry key, and asking the running application to close.
 
 #[cfg(all(windows, feature = "window"))]
 mod registry;
+#[cfg(all(windows, feature = "window"))]
+mod signal;
 #[cfg(all(windows, feature = "window"))]
 mod window;
 #[cfg(windows)]
@@ -27,6 +29,8 @@ use zeroize::Zeroizing;
 
 #[cfg(all(windows, feature = "window"))]
 pub use registry::watch_user_key;
+#[cfg(all(windows, feature = "window"))]
+pub use signal::{Signal, send_signal};
 #[cfg(all(windows, feature = "window"))]
 pub use window::{before_first_window, show_through};
 

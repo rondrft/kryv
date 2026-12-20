@@ -26,25 +26,9 @@ use windows_sys::core::BOOL;
 use zeroize::{Zeroize, Zeroizing};
 
 pub(crate) fn create_private(path: &Path) -> io::Result<File> {
-    // Protected (no inherited entries), with full access for the system and the user only. The
-    // permissions are set on creation, so the file is never readable by others.
-    let sddl = format!("D:P(A;;FA;;;SY)(A;;FA;;;{})", current_user_sid()?);
-    let sddl = wide(OsStr::new(&sddl))?;
-    let mut descriptor = Local(ptr::null_mut());
-    // SAFETY: `sddl` is NUL-terminated and outlives the call, and the out pointer is valid.
-    check(unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl.as_ptr(),
-            SDDL_REVISION_1,
-            &mut descriptor.0,
-            ptr::null_mut(),
-        )
-    })?;
-    let attributes = SECURITY_ATTRIBUTES {
-        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: descriptor.0,
-        bInheritHandle: 0,
-    };
+    // Set on creation, so the file is never readable by others.
+    let access = PrivateAccess::new("FA")?;
+    let attributes = access.attributes();
     let path = wide(path.as_os_str())?;
     // SAFETY: `path` is NUL-terminated, and it and `attributes` outlive the call.
     let handle = unsafe {
@@ -63,6 +47,39 @@ pub(crate) fn create_private(path: &Path) -> io::Result<File> {
     }
     // SAFETY: the handle was just opened and nothing else owns it.
     Ok(unsafe { File::from_raw_handle(handle) })
+}
+
+/// Permissions for the system and the current user only.
+pub(crate) struct PrivateAccess(Local);
+
+impl PrivateAccess {
+    /// Grants `rights`, in the notation of security descriptors.
+    pub(crate) fn new(rights: &str) -> io::Result<Self> {
+        let user = current_user_sid()?;
+        // Protected, so nothing is inherited.
+        let sddl = format!("D:P(A;;{rights};;;SY)(A;;{rights};;;{user})");
+        let sddl = wide(OsStr::new(&sddl))?;
+        let mut descriptor = Local(ptr::null_mut());
+        // SAFETY: `sddl` is NUL-terminated and outlives the call, and the out pointer is valid.
+        check(unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor.0,
+                ptr::null_mut(),
+            )
+        })?;
+        Ok(Self(descriptor))
+    }
+
+    /// The result points to `self`, which has to outlive its use.
+    pub(crate) fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.0.0,
+            bInheritHandle: 0,
+        }
+    }
 }
 
 fn current_user_sid() -> io::Result<String> {
@@ -183,7 +200,7 @@ impl Drop for Local {
     }
 }
 
-fn check(result: BOOL) -> io::Result<()> {
+pub(crate) fn check(result: BOOL) -> io::Result<()> {
     if result == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -194,7 +211,7 @@ fn is_not_found(error: &io::Error) -> bool {
     error.raw_os_error() == Some(ERROR_NOT_FOUND as i32)
 }
 
-fn wide(text: &OsStr) -> io::Result<Vec<u16>> {
+pub(crate) fn wide(text: &OsStr) -> io::Result<Vec<u16>> {
     let mut units: Vec<u16> = text.encode_wide().collect();
     if units.contains(&0) {
         return Err(io::ErrorKind::InvalidInput.into());

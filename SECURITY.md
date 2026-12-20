@@ -40,6 +40,10 @@ control the session of a user whose vault is unlocked.
   cleared after 30 seconds and the value stays out of the clipboard history and of other devices.
 - **A forgotten window.** The application opens the vault for each operation and erases the keys
   afterwards. The session ends after 15 minutes without use, also while the window is hidden.
+- **Closing the application from outside.** `kryv-app --quit`, which the installer uses, sends a
+  signal without any data to the running application. Only the same user can send it, from the same
+  logon session, and all it does is what Quit does in the menu. It never opens the vault.
+- **Vaults from a newer version.** Kryv refuses to open them, and does not write to the file.
 
 ### Not protected
 
