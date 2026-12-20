@@ -6,7 +6,7 @@ everything it stores is encrypted on your machine.
 
 ## Status
 
-Early development. The command-line tool works on Windows; there is no application yet. The
+Early development. The desktop application and the command-line tool work on Windows. The
 cryptography has not been externally reviewed and the vault format may still change, so do not use
 it for real secrets.
 
@@ -19,8 +19,9 @@ it for real secrets.
 | [`kryv-inject`](crates/kryv-inject) | Env file parsing and writing, and running programs |
 | [`kryv-core`](crates/kryv-core) | Use cases shared by every interface |
 | [`kryv-cli`](crates/kryv-cli) | The `kryv` command |
+| [`kryv-app`](app) | The desktop application, over [its interface](ui) |
 
-Planned: a desktop application and optional end-to-end encrypted sync.
+Planned: optional end-to-end encrypted sync.
 
 ## Usage
 
@@ -35,12 +36,22 @@ kryv pull                   # vault -> .env files
 kryv status                 # what differs, by name and never by value
 kryv run -- npm start       # pass the variables in memory, without writing them to disk
 
+kryv password change        # asks for the current password or the recovery key
 kryv export backup.kryv     # encrypted; opens with the same password or recovery key
 kryv import backup.kryv
 ```
 
 `kryv --help` lists every command, option and exit code. The vault lives in
 `%LOCALAPPDATA%\Kryv`, or in `KRYV_HOME` if it is set.
+
+### Desktop application
+
+The application and the `kryv` command share the vault and the session, so unlocking or locking one
+does the same to the other. Closing the window leaves Kryv in the notification area, where it keeps
+watching the folders you chose and still locks itself after 15 minutes without use.
+
+When a project from the vault is cloned into a watched folder, Kryv offers to write its files. It
+never writes them without asking, and it cannot recognize a project while the vault is locked.
 
 ### How projects are recognized
 
@@ -75,7 +86,18 @@ C++ workload. The toolchain version is pinned in `rust-toolchain.toml`.
 
 ```sh
 cargo test --workspace
-cargo build --release       # target/release/kryv
+cargo build --release -p kryv-cli       # target/release/kryv
+```
+
+The application also needs [Node.js](https://nodejs.org) and [pnpm](https://pnpm.io), in the
+versions that `ui/package.json` pins:
+
+```sh
+cd ui
+pnpm install --frozen-lockfile
+pnpm check && pnpm test
+pnpm tauri dev              # run it
+pnpm tauri build            # target/release/kryv-app.exe and its installer
 ```
 
 The parser and the payload decoder have fuzz targets, which use a pinned nightly toolchain. On

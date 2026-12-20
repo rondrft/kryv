@@ -24,7 +24,6 @@ control the session of a user whose vault is unlocked.
   column stored in clear, so editing, moving, swapping or undeleting it is detected on read.
 - **Modified password parameters.** They are authenticated with the wrapped key and checked
   against fixed limits before use.
-
 - **Hostile repositories.** Git runs without a shell, with fixed read-only arguments, a clean
   environment, and hooks, monitors and network transports disabled, so the configuration of a
   cloned repository cannot run programs. A folder receives secrets only after the user links it;
@@ -33,6 +32,14 @@ control the session of a user whose vault is unlocked.
   written only inside the project, only under env file names and never through links.
 - **Env files on disk.** Files written by `pull` are readable only by the user and the system,
   and are ignored by git before they are written.
+- **The application window.** The page loads only its own files, under a policy that blocks any
+  other origin, inline code and network access. It can call a fixed list of commands, which
+  validate every input, and it never names a path: folders and files are chosen in system dialogs.
+  Values reach the page one at a time, when the user reveals them, and are hidden after 15 seconds
+  or when the window is hidden. Copying a value does not go through the page; the clipboard is
+  cleared after 30 seconds and the value stays out of the clipboard history and of other devices.
+- **A forgotten window.** The application opens the vault for each operation and erases the keys
+  afterwards. The session ends after 15 minutes without use, also while the window is hidden.
 
 ### Not protected
 
@@ -51,6 +58,10 @@ control the session of a user whose vault is unlocked.
 - **Metadata.** Ids, revisions, timestamps, deletion flags, record counts and sizes, and
   whether two projects share a remote or first commit are visible in the file.
 - **Memory forensics.** Keys and values are erased from memory when released, on a best-effort
-  basis. Copies in registers, swap, hibernation files or crash dumps are out of reach.
+  basis. Copies in registers, swap, hibernation files or crash dumps are out of reach. JavaScript
+  cannot erase text, so passwords, the recovery key and revealed values may stay in the memory of
+  the application's page until the browser engine reuses it.
+- **Clipboard and screen readers.** Other programs can read a value while it is in the clipboard or
+  on the screen. The recovery key, if you select and copy it yourself, is not cleared.
 
 Deleting a variable keeps its last value, encrypted, in the history so it can be restored.
