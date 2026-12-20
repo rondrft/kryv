@@ -265,6 +265,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kryv-platform"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "windows-sys",
+ "zeroize",
+]
+
+[[package]]
 name = "kryv-vault"
 version = "0.1.0"
 dependencies = [

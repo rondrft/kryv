@@ -1,0 +1,204 @@
+use std::ffi::{OsStr, c_void};
+use std::fs::File;
+use std::io;
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::path::Path;
+use std::ptr;
+
+use windows_sys::Win32::Foundation::{
+    ERROR_NOT_FOUND, GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree,
+};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::Credentials::{
+    CRED_PERSIST_SESSION, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
+    CredWriteW,
+};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+};
+use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};
+use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::core::BOOL;
+use zeroize::{Zeroize, Zeroizing};
+
+pub(crate) fn create_private(path: &Path) -> io::Result<File> {
+    // Protected (no inherited entries), with full access for the system and the user only. The
+    // permissions are set on creation, so the file is never readable by others.
+    let sddl = format!("D:P(A;;FA;;;SY)(A;;FA;;;{})", current_user_sid()?);
+    let sddl = wide(OsStr::new(&sddl))?;
+    let mut descriptor = Local(ptr::null_mut());
+    // SAFETY: `sddl` is NUL-terminated and outlives the call, and the out pointer is valid.
+    check(unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor.0,
+            ptr::null_mut(),
+        )
+    })?;
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: 0,
+    };
+    let path = wide(path.as_os_str())?;
+    // SAFETY: `path` is NUL-terminated, and it and `attributes` outlive the call.
+    let handle = unsafe {
+        CreateFileW(
+            path.as_ptr(),
+            GENERIC_WRITE,
+            0,
+            &attributes,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the handle was just opened and nothing else owns it.
+    Ok(unsafe { File::from_raw_handle(handle) })
+}
+
+fn current_user_sid() -> io::Result<String> {
+    let mut token = ptr::null_mut();
+    // SAFETY: returns a constant pseudo-handle and has no preconditions.
+    let process = unsafe { GetCurrentProcess() };
+    // SAFETY: `process` is valid and the out pointer points to a local.
+    check(unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) })?;
+    // SAFETY: the handle was just opened and nothing else owns it.
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+
+    // TOKEN_USER holds a pointer, so the buffer has to be aligned like one. It is followed by
+    // the SID, which takes at most 68 bytes.
+    let mut buffer = [0usize; 32];
+    let mut written = 0;
+    // SAFETY: the buffer is writable and its real size is given.
+    check(unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            size_of_val(&buffer) as u32,
+            &mut written,
+        )
+    })?;
+    // SAFETY: the call above succeeded, so the buffer starts with an initialized TOKEN_USER.
+    let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
+    let mut text = ptr::null_mut();
+    // SAFETY: the SID points into `buffer`, which is still alive.
+    check(unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) })?;
+    let text = Local(text.cast());
+
+    let mut sid = String::new();
+    for at in 0.. {
+        let unit = text.0.cast::<u16>().wrapping_add(at);
+        // SAFETY: the string is NUL-terminated and the loop stops at the terminator.
+        let unit = unsafe { *unit };
+        match u8::try_from(unit) {
+            Ok(0) => break,
+            Ok(byte) => sid.push(char::from(byte)),
+            Err(_) => return Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+    Ok(sid)
+}
+
+pub(crate) fn store_secret(name: &str, secret: &[u8]) -> io::Result<()> {
+    let mut name = wide(OsStr::new(name))?;
+    // The API takes a mutable pointer; a copy avoids casting away the const.
+    let mut secret = Zeroizing::new(secret.to_vec());
+    let credential = CREDENTIALW {
+        Type: CRED_TYPE_GENERIC,
+        TargetName: name.as_mut_ptr(),
+        CredentialBlobSize: u32::try_from(secret.len()).map_err(|_| io::ErrorKind::InvalidInput)?,
+        CredentialBlob: secret.as_mut_ptr(),
+        Persist: CRED_PERSIST_SESSION,
+        ..Default::default()
+    };
+    // SAFETY: every pointer in `credential` is null or refers to a live local.
+    check(unsafe { CredWriteW(&credential, 0) })
+}
+
+pub(crate) fn load_secret(name: &str) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+    let name = wide(OsStr::new(name))?;
+    let mut credential = ptr::null_mut();
+    // SAFETY: `name` is NUL-terminated and the out pointer points to a local.
+    let read = unsafe { CredReadW(name.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) };
+    if let Err(error) = check(read) {
+        return if is_not_found(&error) {
+            Ok(None)
+        } else {
+            Err(error)
+        };
+    }
+    // SAFETY: the call succeeded, so this is a valid credential until it is freed.
+    let fields = unsafe { &*credential };
+    let secret = if fields.CredentialBlobSize == 0 {
+        Zeroizing::default()
+    } else {
+        let len = fields.CredentialBlobSize as usize;
+        // SAFETY: the blob is a writable allocation of this size that nothing else refers to.
+        let blob = unsafe { std::slice::from_raw_parts_mut(fields.CredentialBlob, len) };
+        let secret = Zeroizing::new(blob.to_vec());
+        blob.zeroize();
+        secret
+    };
+    // SAFETY: allocated by CredReadW, freed once and not used afterwards.
+    unsafe { CredFree(credential.cast()) };
+    Ok(Some(secret))
+}
+
+pub(crate) fn delete_secret(name: &str) -> io::Result<()> {
+    let name = wide(OsStr::new(name))?;
+    // SAFETY: `name` is NUL-terminated and outlives the call.
+    match check(unsafe { CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) }) {
+        Err(error) if is_not_found(&error) => Ok(()),
+        result => result,
+    }
+}
+
+pub(crate) fn leave_ctrl_c_to_children() -> io::Result<()> {
+    // A handler rather than the "ignore" flag, because children would inherit the flag.
+    // SAFETY: the handler is a static function that only looks at its argument.
+    check(unsafe { SetConsoleCtrlHandler(Some(swallow_ctrl_c), 1) })
+}
+
+extern "system" fn swallow_ctrl_c(event: u32) -> BOOL {
+    BOOL::from(matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT))
+}
+
+/// Memory that Windows allocated with `LocalAlloc`.
+struct Local(*mut c_void);
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        // SAFETY: the pointer is null, which is allowed, or came from the API and is freed once.
+        unsafe { LocalFree(self.0) };
+    }
+}
+
+fn check(result: BOOL) -> io::Result<()> {
+    if result == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn is_not_found(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(ERROR_NOT_FOUND as i32)
+}
+
+fn wide(text: &OsStr) -> io::Result<Vec<u16>> {
+    let mut units: Vec<u16> = text.encode_wide().collect();
+    if units.contains(&0) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    units.push(0);
+    Ok(units)
+}

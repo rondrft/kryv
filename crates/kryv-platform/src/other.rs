@@ -1,0 +1,29 @@
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::path::Path;
+
+use zeroize::Zeroizing;
+
+pub(crate) fn create_private(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+pub(crate) fn store_secret(_: &str, _: &[u8]) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+pub(crate) fn load_secret(_: &str) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+pub(crate) fn delete_secret(_: &str) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+pub(crate) fn leave_ctrl_c_to_children() -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
