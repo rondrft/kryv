@@ -43,9 +43,9 @@ pub fn run() -> tauri::Result<()> {
                 api.prevent_close();
                 window::hide(window.app_handle());
             }
-            // Windows reports no size while the window is minimized.
-            WindowEvent::Resized(size) => {
-                window::set_page_visible(window.app_handle(), size.width > 0 && size.height > 0);
+            // One of them follows whenever the window is minimized or restored.
+            WindowEvent::Resized(_) | WindowEvent::Focused(_) => {
+                window::sync_page(window.app_handle());
             }
             _ => {}
         })

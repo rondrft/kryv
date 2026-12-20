@@ -63,7 +63,7 @@ pub fn show<R: Runtime>(app: &AppHandle<R>) {
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
-    set_page_visible(app, true);
+    sync_page(app);
     set_tooltip(app, "Kryv");
 }
 
@@ -72,13 +72,15 @@ pub fn hide<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window(WINDOW) {
         let _ = window.hide();
     }
-    set_page_visible(app, false);
+    sync_page(app);
 }
 
 /// Tells the page whether anybody can see it, which it does not notice by itself. It then clears
 /// the values that it shows and stops its timers.
-pub fn set_page_visible<R: Runtime>(app: &AppHandle<R>, is_visible: bool) {
+pub fn sync_page<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window(WINDOW) {
+        let is_minimized = window.is_minimized().unwrap_or(false);
+        let is_visible = window.is_visible().unwrap_or(true) && !is_minimized;
         let page: &Webview<R> = window.as_ref();
         let _ = if is_visible { page.show() } else { page.hide() };
     }
