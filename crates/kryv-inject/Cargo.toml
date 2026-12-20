@@ -1,0 +1,24 @@
+[package]
+name = "kryv-inject"
+description = "Dotenv files and process environments for Kryv"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kryv-crypto.workspace = true
+kryv-platform.workspace = true
+kryv-project.workspace = true
+secrecy.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

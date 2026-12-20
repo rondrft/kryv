@@ -265,6 +265,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "kryv-inject"
+version = "0.1.0"
+dependencies = [
+ "kryv-crypto",
+ "kryv-platform",
+ "kryv-project",
+ "proptest",
+ "secrecy",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "kryv-platform"
 version = "0.1.0"
 dependencies = [

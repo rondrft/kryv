@@ -1,0 +1,212 @@
+#![allow(clippy::unwrap_used, missing_docs)]
+
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use kryv_inject::{
+    Error, Guard, digest, discover, guard, is_env_name, read_example, read_file, write_private,
+};
+use secrecy::{ExposeSecret, SecretString};
+
+fn git(folder: &Path, arguments: &[&str]) {
+    let status = Command::new("git")
+        .args(["-c", "core.excludesFile="])
+        .args(arguments)
+        .current_dir(folder)
+        .stdin(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn private_names_are_told_apart_from_templates() {
+    for name in [".env", ".env.local", ".ENV.production", "api.env"] {
+        assert!(is_env_name(name), "{name}");
+    }
+    for name in [
+        ".env.example",
+        ".env.sample",
+        ".env.local.example",
+        ".envrc",
+        "env",
+        "build.rs",
+        "environment",
+    ] {
+        assert!(!is_env_name(name), "{name}");
+    }
+}
+
+#[test]
+fn files_are_written_and_replaced_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let (first, second) = (
+        SecretString::from("KEY=a much longer first version\n"),
+        SecretString::from("KEY=ñ\n"),
+    );
+    write_private(dir.path(), "apps/api/.env", &first).unwrap();
+    let written = write_private(dir.path(), "apps/api/.env", &second).unwrap();
+    assert_eq!(written, digest(&second));
+    assert_ne!(written, digest(&first));
+    let read = read_file(dir.path(), "apps/api/.env").unwrap().unwrap();
+    assert_eq!(read.expose_secret(), second.expose_secret());
+    let names = fs::read_dir(dir.path().join("apps/api")).unwrap();
+    assert_eq!(names.count(), 1, "a temporary file was left behind");
+    assert!(read_file(dir.path(), ".env").unwrap().is_none());
+}
+
+#[test]
+fn a_failed_write_keeps_the_old_file_and_no_leftovers() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join(".env")).unwrap();
+    let text = SecretString::from("KEY=fake\n");
+    assert!(write_private(dir.path(), ".env", &text).is_err());
+    let names: Vec<_> = fs::read_dir(dir.path()).unwrap().collect();
+    assert_eq!(names.len(), 1);
+}
+
+#[test]
+fn paths_cannot_leave_the_project_or_name_other_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let text = SecretString::from("KEY=fake\n");
+    for file in [
+        "",
+        "../.env",
+        "a/../../.env",
+        "/.env",
+        "a//.env",
+        "./.env",
+        r"..\.env",
+        r"C:\.env",
+        "C:.env",
+        ".env:stream",
+        ".env.",
+        ".env ",
+        ".env.a\nb",
+        ".git/.env",
+        ".GIT/.env",
+        "build.rs",
+        ".git/hooks/pre-commit",
+        ".env/run.cmd",
+        ".env.example",
+    ] {
+        let result = write_private(&project, file, &text);
+        assert!(matches!(result, Err(Error::InvalidPath(_))), "{file:?}");
+        assert!(matches!(
+            read_file(&project, file),
+            Err(Error::InvalidPath(_))
+        ));
+        assert!(guard(&project, file).is_err());
+    }
+    assert_eq!(fs::read_dir(&project).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn links_are_not_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (project, outside) = (dir.path().join("project"), dir.path().join("outside"));
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&outside).unwrap();
+    // A junction, because creating a symbolic link needs a privilege.
+    let status = Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .args([project.join("link"), outside.clone()])
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let text = SecretString::from("KEY=fake\n");
+    let result = write_private(&project, "link/.env", &text);
+    assert!(matches!(result, Err(Error::Link(_))));
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    fs::write(outside.join(".env"), "KEY=fake").unwrap();
+    assert!(matches!(
+        read_file(&project, "link/.env"),
+        Err(Error::Link(_))
+    ));
+    assert!(discover(&project).unwrap().is_empty());
+}
+
+#[test]
+fn binary_and_huge_files_are_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    for content in [vec![0xff, 0xfe, 0x41], vec![b'a'; 1024 * 1024 + 1]] {
+        fs::write(dir.path().join(".env"), content).unwrap();
+        assert!(matches!(
+            read_file(dir.path(), ".env"),
+            Err(Error::NotText(_))
+        ));
+    }
+}
+
+#[test]
+fn private_files_are_found_in_subfolders() {
+    let dir = tempfile::tempdir().unwrap();
+    for folder in ["apps/api", "node_modules/x", "other/.git"] {
+        fs::create_dir_all(dir.path().join(folder)).unwrap();
+    }
+    for file in [
+        ".env",
+        ".env.example",
+        ".env.local",
+        "apps/api/.env",
+        "node_modules/x/.env",
+        "other/.env",
+    ] {
+        fs::write(dir.path().join(file), "").unwrap();
+    }
+    assert_eq!(
+        discover(dir.path()).unwrap(),
+        [".env", ".env.local", "apps/api/.env"]
+    );
+}
+
+#[test]
+fn git_ignores_private_files_before_they_are_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    assert_eq!(guard(&project, ".env").unwrap(), Guard::NoRepository);
+    assert!(!project.join(".gitignore").exists());
+
+    git(&project, &["init", "-q"]);
+    fs::write(project.join(".gitignore"), "*.log").unwrap();
+    assert_eq!(guard(&project, ".env.staging").unwrap(), Guard::Added);
+    assert_eq!(guard(&project, ".env.staging").unwrap(), Guard::Ignored);
+    assert_eq!(guard(&project, "a/[b]/.env.x").unwrap(), Guard::Added);
+    let rules = fs::read_to_string(project.join(".gitignore")).unwrap();
+    assert_eq!(rules, "*.log\n/.env.staging\n/a/\\[b\\]/.env.x\n");
+
+    fs::write(project.join(".env.tracked"), "KEY=fake").unwrap();
+    git(&project, &["add", "-f", ".env.tracked"]);
+    assert_eq!(guard(&project, ".env.tracked").unwrap(), Guard::Tracked);
+
+    fs::write(project.join(".gitignore"), "/nested/.gitignore\n").unwrap();
+    fs::create_dir(project.join("nested")).unwrap();
+    fs::write(project.join("nested/.gitignore"), "!.env.forced\n").unwrap();
+    assert!(matches!(
+        guard(&project, "nested/.env.forced"),
+        Err(Error::NotIgnored(_))
+    ));
+
+    let package = project.join("package");
+    fs::create_dir(&package).unwrap();
+    assert_eq!(guard(&package, ".env.inner").unwrap(), Guard::Added);
+    assert!(package.join(".gitignore").exists());
+}
+
+#[test]
+fn examples_are_read_from_the_same_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("api")).unwrap();
+    fs::write(dir.path().join(".env.example"), "not valid").unwrap();
+    fs::write(dir.path().join("api/.env.sample"), "# Port\nPORT=1").unwrap();
+    assert!(read_example(dir.path(), ".env").is_none());
+    let example = read_example(dir.path(), "api/.env.local").unwrap();
+    assert!(example.get("PORT").is_some());
+}

@@ -1,0 +1,159 @@
+use std::fs::{self, File};
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+
+use kryv_project::subfolders;
+use secrecy::{ExposeSecret, SecretString};
+use sha2::Sha256;
+use zeroize::Zeroizing;
+
+use crate::{Document, Error, Result, parse};
+
+const MAX_SIZE: u64 = 1024 * 1024;
+const SEARCH_DEPTH: u32 = 3;
+
+/// Files meant to be committed, which hold examples instead of values.
+const TEMPLATES: [&str; 5] = ["example", "sample", "template", "dist", "defaults"];
+
+/// SHA-256 of a file, used to notice changes made outside Kryv.
+pub type Digest = [u8; 32];
+
+/// Returns the digest of the contents of a file.
+pub fn digest(text: &SecretString) -> Digest {
+    use sha2::Digest as _;
+    Sha256::digest(text.expose_secret().as_bytes()).into()
+}
+
+/// Whether a file name is one of the private files Kryv manages, such as `.env.local`.
+pub fn is_env_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let is_env = name == ".env" || name.starts_with(".env.") || name.ends_with(".env");
+    is_env && !name.split('.').any(|part| TEMPLATES.contains(&part))
+}
+
+/// Finds the private files of a project, as paths relative to it with `/` separators.
+pub fn discover(project: &Path) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    let mut pending = vec![(project.to_owned(), String::new(), SEARCH_DEPTH)];
+    while let Some((folder, prefix, depth)) = pending.pop() {
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            if let Some(name) = entry.file_name().to_str()
+                && is_env_name(name)
+                && entry.file_type()?.is_file()
+            {
+                found.push(format!("{prefix}{name}"));
+            }
+        }
+        if depth > 0 {
+            for child in subfolders(&folder) {
+                let name = child.file_name().and_then(|name| name.to_str());
+                // A nested repository is another project.
+                if let Some(name) = name
+                    && !child.join(".git").exists()
+                {
+                    let prefix = format!("{prefix}{name}/");
+                    pending.push((child, prefix, depth - 1));
+                }
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// Reads a private file of a project. Returns `None` if it does not exist.
+pub fn read_file(project: &Path, file: &str) -> Result<Option<SecretString>> {
+    read(&resolve(project, file)?, file)
+}
+
+/// Reads the example file that documents a private file, if there is a valid one next to it. Only
+/// descriptions come from it, so a broken one is not worth failing for.
+pub fn read_example(project: &Path, file: &str) -> Option<Document> {
+    let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
+    [".env.example", ".env.sample", ".env.template"]
+        .into_iter()
+        .find_map(|name| {
+            let file = format!("{folder}/{name}");
+            let file = file.trim_start_matches('/');
+            let text = read(&resolve_any(project, file).ok()?, file).ok()??;
+            parse(text.expose_secret()).ok()
+        })
+}
+
+fn read(path: &Path, file: &str) -> Result<Option<SecretString>> {
+    let source = match File::open(path) {
+        Ok(source) => source,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let not_text = || Error::NotText(file.to_owned());
+    let size = source.metadata()?.len();
+    if size > MAX_SIZE {
+        return Err(not_text());
+    }
+    // The spare byte lets the read end without growing the buffer, which would leave a copy.
+    let capacity = usize::try_from(size).map_err(|_| not_text())? + 1;
+    let mut bytes = Zeroizing::new(Vec::with_capacity(capacity));
+    source.take(MAX_SIZE).read_to_end(&mut bytes)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| not_text())?;
+    Ok(Some(SecretString::from(text)))
+}
+
+/// Writes a private file of a project, replacing it in one step, so that readers never see half
+/// of it. Only the current user and the system can open it.
+pub fn write_private(project: &Path, file: &str, text: &SecretString) -> Result<Digest> {
+    let path = resolve(project, file)?;
+    let folder = path.parent().unwrap_or(project);
+    fs::create_dir_all(folder)?;
+    // Named like an env file, so that the usual `.env*` ignore rules also cover it.
+    let random = u64::from_le_bytes(kryv_crypto::random_bytes()?);
+    let temporary = folder.join(format!(".env.kryv-{random:016x}"));
+    let result = fill(&temporary, text).and_then(|()| fs::rename(&temporary, &path));
+    if let Err(error) = result {
+        let _ = fs::remove_file(&temporary);
+        return Err(error.into());
+    }
+    Ok(digest(text))
+}
+
+fn fill(path: &Path, text: &SecretString) -> std::io::Result<()> {
+    let mut file = kryv_platform::create_private(path)?;
+    file.write_all(text.expose_secret().as_bytes())?;
+    file.sync_all()
+}
+
+/// Turns a relative path into a real one. Paths come from the vault, which may come from a
+/// backup made by someone else, so they must not reach outside the project or name a file that
+/// something could execute.
+pub(crate) fn resolve(project: &Path, file: &str) -> Result<PathBuf> {
+    let name = file.rsplit('/').next().unwrap_or_default();
+    if !is_env_name(name) {
+        return Err(Error::InvalidPath(file.to_owned()));
+    }
+    resolve_any(project, file)
+}
+
+fn resolve_any(project: &Path, file: &str) -> Result<PathBuf> {
+    let invalid = || Error::InvalidPath(file.to_owned());
+    let mut path = project.to_owned();
+    for part in file.split('/') {
+        let is_safe = !part.is_empty()
+            && !matches!(part, "." | "..")
+            && !part.eq_ignore_ascii_case(".git")
+            && !part.ends_with(['.', ' '])
+            && !part.contains(|c: char| c.is_control() || r#"\:*?"<>|"#.contains(c));
+        if !is_safe {
+            return Err(invalid());
+        }
+        path.push(part);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(Error::Link(file.to_owned()));
+            }
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    }
+    Ok(path)
+}

@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 kryv-crypto = { path = "crates/kryv-crypto" }
+kryv-inject = { path = "crates/kryv-inject" }
 kryv-platform = { path = "crates/kryv-platform" }
 kryv-project = { path = "crates/kryv-project" }
 kryv-vault = { path = "crates/kryv-vault" }
