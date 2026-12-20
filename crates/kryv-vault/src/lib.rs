@@ -1,0 +1,26 @@
+//! Encrypted SQLite storage for Kryv vaults.
+//!
+//! [`LockedVault`] is a file whose contents cannot be read. Unlocking it yields a [`Vault`],
+//! which holds the keys and gives access to the records; locking it erases the keys.
+//!
+//! Record contents are encrypted. Ids, revisions, timestamps, deletion flags and blind indexes
+//! are stored in clear but authenticated, so editing them makes the record unreadable.
+
+#![forbid(unsafe_code)]
+
+mod codec;
+mod error;
+mod id;
+mod repo;
+mod schema;
+mod seal;
+mod vault;
+
+pub use error::{Error, Result, UnlockError};
+pub use id::{DeviceId, EnvFileId, ProjectId, VariableId, VersionId};
+pub use repo::audit::{Audit, AuditAction, AuditEvent, AuditObject};
+pub use repo::env_file::{EnvFile, EnvFileData, EnvFiles};
+pub use repo::location::{Location, Locations};
+pub use repo::project::{Project, ProjectData, Projects};
+pub use repo::variable::{DeletedVariable, Variable, VariableData, VariableVersion, Variables};
+pub use vault::{LockedVault, Vault};

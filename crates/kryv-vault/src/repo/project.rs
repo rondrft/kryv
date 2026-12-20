@@ -1,0 +1,263 @@
+use kryv_crypto::{Aad, IndexField};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+
+use super::audit::{self, AuditAction, AuditObject};
+use super::{check_rev, env_file};
+use crate::codec;
+use crate::seal::{Keys, now_ms};
+use crate::{Error, ProjectId, Result, Vault};
+
+const TABLE: &str = "project";
+const COLUMNS: &str = "id, remote_idx, root_commit_idx, payload, rev, updated_at, deleted";
+
+/// Encrypted contents of a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectData {
+    /// Display name.
+    pub name: String,
+    /// Git remote, already normalized (`github.com/acme/shop`). Lookups match it exactly.
+    pub remote: Option<String>,
+    /// Hash of the repository's first commit.
+    pub root_commit: Option<String>,
+    /// Free-form notes.
+    pub notes: Option<String>,
+}
+
+/// A stored project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Project {
+    /// Stable id.
+    pub id: ProjectId,
+    /// Revision, incremented on every change.
+    pub rev: u32,
+    /// Last change, in Unix milliseconds.
+    pub updated_at: i64,
+    /// Decrypted contents.
+    pub data: ProjectData,
+}
+
+/// Access to projects.
+#[derive(Debug)]
+pub struct Projects<'a> {
+    pub(crate) vault: &'a mut Vault,
+}
+
+impl Projects<'_> {
+    /// Adds a project.
+    pub fn create(&mut self, data: ProjectData) -> Result<Project> {
+        let project = Project {
+            id: ProjectId::generate()?,
+            rev: 1,
+            updated_at: now_ms(),
+            data,
+        };
+        let (tx, keys) = self.vault.write()?;
+        save(&tx, keys, &project, false)?;
+        audit::record(
+            &tx,
+            keys,
+            AuditAction::Created,
+            AuditObject::Project(project.id),
+        )?;
+        tx.commit()?;
+        Ok(project)
+    }
+
+    /// Returns a project.
+    pub fn get(&self, id: ProjectId) -> Result<Project> {
+        let (conn, keys) = self.vault.read();
+        load(conn, keys, id)
+    }
+
+    /// Returns all projects in creation order.
+    pub fn list(&self) -> Result<Vec<Project>> {
+        self.select("1", [])
+    }
+
+    /// Returns the projects with this normalized remote.
+    pub fn find_by_remote(&self, remote: &str) -> Result<Vec<Project>> {
+        self.find("remote_idx = ?1", IndexField::Remote, remote)
+    }
+
+    /// Returns the projects with this first commit. Forks share it.
+    pub fn find_by_root_commit(&self, hash: &str) -> Result<Vec<Project>> {
+        self.find("root_commit_idx = ?1", IndexField::RootCommit, hash)
+    }
+
+    /// Replaces the contents of a project that is still at `expected_rev`.
+    pub fn update(
+        &mut self,
+        id: ProjectId,
+        expected_rev: u32,
+        data: ProjectData,
+    ) -> Result<Project> {
+        let (tx, keys) = self.vault.write()?;
+        let current = load(&tx, keys, id)?;
+        check_rev(expected_rev, current.rev)?;
+        let project = Project {
+            id,
+            rev: current.rev + 1,
+            updated_at: now_ms(),
+            data,
+        };
+        save(&tx, keys, &project, false)?;
+        audit::record(&tx, keys, AuditAction::Updated, AuditObject::Project(id))?;
+        tx.commit()?;
+        Ok(project)
+    }
+
+    /// Deletes a project with its env files and variables, and forgets its locations.
+    pub fn delete(&mut self, id: ProjectId, expected_rev: u32) -> Result<()> {
+        let (tx, keys) = self.vault.write()?;
+        let mut project = load(&tx, keys, id)?;
+        check_rev(expected_rev, project.rev)?;
+        env_file::delete_all(&tx, keys, id)?;
+        tx.execute("DELETE FROM project_location WHERE project_id = ?1", [id])?;
+        project.rev += 1;
+        project.updated_at = now_ms();
+        save(&tx, keys, &project, true)?;
+        audit::record(&tx, keys, AuditAction::Deleted, AuditObject::Project(id))?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn find(&self, filter: &str, field: IndexField, value: &str) -> Result<Vec<Project>> {
+        let (_, keys) = self.vault.read();
+        self.select(filter, [keys.index.blind_index(field, value.as_bytes())])
+    }
+
+    fn select(&self, filter: &str, params: impl rusqlite::Params) -> Result<Vec<Project>> {
+        let (conn, keys) = self.vault.read();
+        let mut statement = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM project WHERE {filter} ORDER BY rowid"
+        ))?;
+        let rows = statement.query_map(params, Sealed::from_row)?;
+        let mut projects = Vec::new();
+        for row in rows {
+            let (project, deleted) = row?.open(keys)?;
+            if !deleted {
+                projects.push(project);
+            }
+        }
+        Ok(projects)
+    }
+}
+
+/// A row as stored. Deleted rows are filtered only after decryption, because the flag cannot be
+/// trusted until it has been authenticated.
+struct Sealed {
+    id: ProjectId,
+    remote_idx: Option<Vec<u8>>,
+    root_commit_idx: Option<Vec<u8>>,
+    payload: Vec<u8>,
+    rev: u32,
+    updated_at: i64,
+    deleted: i64,
+}
+
+impl Sealed {
+    fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            remote_idx: row.get(1)?,
+            root_commit_idx: row.get(2)?,
+            payload: row.get(3)?,
+            rev: row.get(4)?,
+            updated_at: row.get(5)?,
+            deleted: row.get(6)?,
+        })
+    }
+
+    fn aad(&self) -> Aad {
+        Aad::new(TABLE, self.id.as_bytes(), self.rev.into())
+            .optional(self.remote_idx.as_deref())
+            .optional(self.root_commit_idx.as_deref())
+            .int(self.updated_at)
+            .int(self.deleted)
+    }
+
+    fn open(self, keys: &Keys) -> Result<(Project, bool)> {
+        let data = keys.open(
+            TABLE,
+            &self.aad(),
+            &self.payload,
+            |[name, remote, root_commit, notes]| {
+                Ok(ProjectData {
+                    name: codec::text(name)?.to_owned(),
+                    remote: codec::optional_text(remote)?,
+                    root_commit: codec::optional_text(root_commit)?,
+                    notes: codec::optional_text(notes)?,
+                })
+            },
+        )?;
+        let project = Project {
+            id: self.id,
+            rev: self.rev,
+            updated_at: self.updated_at,
+            data,
+        };
+        Ok((project, self.deleted != 0))
+    }
+}
+
+pub(super) fn load(conn: &Connection, keys: &Keys, id: ProjectId) -> Result<Project> {
+    let sealed = conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM project WHERE id = ?1"),
+            [id],
+            Sealed::from_row,
+        )
+        .optional()?
+        .ok_or(Error::NotFound)?;
+    match sealed.open(keys)? {
+        (project, false) => Ok(project),
+        (_, true) => Err(Error::NotFound),
+    }
+}
+
+fn save(tx: &Transaction<'_>, keys: &Keys, project: &Project, deleted: bool) -> Result<()> {
+    let data = &project.data;
+    let index = |field, value: &Option<String>| {
+        let value = value.as_ref()?;
+        Some(keys.index.blind_index(field, value.as_bytes()).to_vec())
+    };
+    let mut row = Sealed {
+        id: project.id,
+        remote_idx: index(IndexField::Remote, &data.remote),
+        root_commit_idx: index(IndexField::RootCommit, &data.root_commit),
+        payload: Vec::new(),
+        rev: project.rev,
+        updated_at: project.updated_at,
+        deleted: deleted.into(),
+    };
+    row.payload = keys.seal(
+        &row.aad(),
+        [
+            Some(data.name.as_bytes()),
+            data.remote.as_deref().map(str::as_bytes),
+            data.root_commit.as_deref().map(str::as_bytes),
+            data.notes.as_deref().map(str::as_bytes),
+        ],
+    )?;
+    tx.execute(
+        "INSERT INTO project (id, remote_idx, root_commit_idx, payload, rev, updated_at, deleted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (id) DO UPDATE SET
+             remote_idx = excluded.remote_idx,
+             root_commit_idx = excluded.root_commit_idx,
+             payload = excluded.payload,
+             rev = excluded.rev,
+             updated_at = excluded.updated_at,
+             deleted = excluded.deleted",
+        params![
+            row.id,
+            row.remote_idx,
+            row.root_commit_idx,
+            row.payload,
+            row.rev,
+            row.updated_at,
+            row.deleted
+        ],
+    )?;
+    Ok(())
+}

@@ -1,0 +1,59 @@
+use crate::LockedVault;
+
+/// Result alias for this crate.
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Failures reported by the vault. None of them carry secret material.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The master password is empty.
+    #[error("the master password is empty")]
+    EmptyPassword,
+    /// The password or recovery key is wrong, or the vault header was modified.
+    #[error("wrong password or recovery key")]
+    InvalidCredentials,
+    /// The file is not a Kryv vault.
+    #[error("the file is not a Kryv vault")]
+    NotAVault,
+    /// The vault was written by a newer version of Kryv.
+    #[error("the vault was created by a newer version of Kryv")]
+    UnsupportedVersion,
+    /// The record does not exist or was deleted.
+    #[error("record not found")]
+    NotFound,
+    /// The record changed since it was read.
+    #[error("the record is at revision {current}, not {expected}")]
+    Conflict {
+        /// Revision the caller based its change on.
+        expected: u32,
+        /// Revision currently stored.
+        current: u32,
+    },
+    /// A stored record was modified or is corrupt.
+    #[error("a record in `{table}` was modified or is corrupt")]
+    Integrity {
+        /// Table that holds the record.
+        table: &'static str,
+    },
+    /// The cryptographic layer failed.
+    #[error(transparent)]
+    Crypto(#[from] kryv_crypto::Error),
+    /// The database failed.
+    #[error("database error")]
+    Database(#[from] rusqlite::Error),
+    /// The vault file could not be accessed.
+    #[error("cannot access the vault file")]
+    Io(#[from] std::io::Error),
+}
+
+/// A failed unlock. Gives the vault back so the caller can try again.
+#[derive(Debug, thiserror::Error)]
+#[error("cannot unlock the vault")]
+pub struct UnlockError {
+    /// The vault, still locked.
+    pub vault: LockedVault,
+    /// Why it could not be unlocked.
+    #[source]
+    pub error: Error,
+}

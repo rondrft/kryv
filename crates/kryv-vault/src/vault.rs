@@ -1,0 +1,261 @@
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use kryv_crypto::{KdfParams, RecoveryKey, VaultKey, WrappedKey};
+use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior, params};
+use secrecy::{ExposeSecret, SecretString};
+
+use crate::repo::audit::{self, Audit, AuditAction, AuditObject};
+use crate::repo::env_file::EnvFiles;
+use crate::repo::location::Locations;
+use crate::repo::project::Projects;
+use crate::repo::variable::Variables;
+use crate::schema::{self, APPLICATION_ID};
+use crate::seal::{Keys, now_ms};
+use crate::{Error, Result, UnlockError};
+
+const FORMAT_VERSION: i64 = 1;
+const UNLOCK_TARGET: Duration = Duration::from_millis(500);
+
+/// A vault whose contents cannot be read.
+#[derive(Debug)]
+pub struct LockedVault {
+    conn: Connection,
+}
+
+/// An unlocked vault. Dropping or locking it erases the keys from memory.
+#[derive(Debug)]
+pub struct Vault {
+    conn: Connection,
+    keys: Keys,
+}
+
+struct Header {
+    kdf_params: Vec<u8>,
+    wrapped_vk: Vec<u8>,
+    recovery_wrapped_vk: Vec<u8>,
+}
+
+impl LockedVault {
+    /// Creates a vault at `path`, which must not exist, calibrating the password cost for this
+    /// machine. The recovery key is not stored anywhere: show it to the user once.
+    pub fn create(path: &Path, password: &SecretString) -> Result<(Vault, RecoveryKey)> {
+        Self::create_with_params(path, password, &KdfParams::calibrate(UNLOCK_TARGET)?)
+    }
+
+    /// Like [`create`](Self::create), with explicit password cost parameters.
+    pub fn create_with_params(
+        path: &Path,
+        password: &SecretString,
+        params: &KdfParams,
+    ) -> Result<(Vault, RecoveryKey)> {
+        reject_empty(password)?;
+        let vault_key = VaultKey::generate()?;
+        let recovery = RecoveryKey::generate()?;
+        let header = Header {
+            kdf_params: params.to_bytes(),
+            wrapped_vk: vault_key.wrap_with_password(password, params)?.to_bytes(),
+            recovery_wrapped_vk: vault_key.wrap_with_recovery(&recovery)?.to_bytes(),
+        };
+        let keys = Keys::new(vault_key)?;
+
+        OpenOptions::new().write(true).create_new(true).open(path)?;
+        match initialize(path, &header, &keys) {
+            Ok(conn) => Ok((Vault { conn, keys }, recovery)),
+            Err(error) => {
+                remove_files(path);
+                Err(error)
+            }
+        }
+    }
+
+    /// Opens an existing vault and upgrades its schema if needed.
+    pub fn open(path: &Path) -> Result<Self> {
+        std::fs::metadata(path)?;
+        let mut conn = connect(path)?;
+        // Checked before anything writes, so a foreign database is left untouched.
+        let application_id: i32 = conn
+            .pragma_query_value(None, "application_id", |row| row.get(0))
+            .map_err(|error| match error.sqlite_error_code() {
+                Some(ErrorCode::NotADatabase) => Error::NotAVault,
+                _ => error.into(),
+            })?;
+        if application_id != APPLICATION_ID {
+            return Err(Error::NotAVault);
+        }
+        schema::configure(&conn)?;
+        schema::migrate(&mut conn)?;
+        read_header(&conn)?;
+        Ok(Self { conn })
+    }
+
+    /// Unlocks the vault with the master password. Blocks for the calibrated time.
+    pub fn unlock(self, password: &SecretString) -> Result<Vault, UnlockError> {
+        self.unlock_with(|header| {
+            let params = KdfParams::from_bytes(&header.kdf_params)?;
+            let wrapped = WrappedKey::from_bytes(&header.wrapped_vk)?;
+            VaultKey::unwrap_with_password(&wrapped, password, &params)
+        })
+    }
+
+    /// Unlocks the vault with the recovery key.
+    pub fn unlock_with_recovery(self, recovery: &RecoveryKey) -> Result<Vault, UnlockError> {
+        self.unlock_with(|header| {
+            let wrapped = WrappedKey::from_bytes(&header.recovery_wrapped_vk)?;
+            VaultKey::unwrap_with_recovery(&wrapped, recovery)
+        })
+    }
+
+    fn unlock_with(
+        self,
+        unwrap: impl FnOnce(&Header) -> kryv_crypto::Result<VaultKey>,
+    ) -> Result<Vault, UnlockError> {
+        let keys = read_header(&self.conn).and_then(|header| {
+            let key = unwrap(&header).map_err(|error| match error {
+                kryv_crypto::Error::Decrypt => Error::InvalidCredentials,
+                error => error.into(),
+            })?;
+            Keys::new(key)
+        });
+        match keys {
+            Ok(keys) => Ok(Vault {
+                conn: self.conn,
+                keys,
+            }),
+            Err(error) => Err(UnlockError { vault: self, error }),
+        }
+    }
+}
+
+impl Vault {
+    /// Locks the vault, erasing the keys from memory.
+    pub fn lock(self) -> LockedVault {
+        LockedVault { conn: self.conn }
+    }
+
+    /// Replaces the master password, recalibrating its cost. The recovery key stays valid.
+    pub fn change_password(&mut self, new: &SecretString) -> Result<()> {
+        reject_empty(new)?;
+        let params = KdfParams::calibrate(UNLOCK_TARGET)?;
+        let wrapped = self.keys.vault.wrap_with_password(new, &params)?;
+        let (tx, keys) = self.write()?;
+        tx.execute(
+            "UPDATE vault_header SET kdf_params = ?1, wrapped_vk = ?2 WHERE id = 1",
+            params![params.to_bytes(), wrapped.to_bytes()],
+        )?;
+        audit::record(&tx, keys, AuditAction::PasswordChanged, AuditObject::Vault)?;
+        tx.commit()?;
+        // The WAL may still hold the key wrapped under the old password.
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
+    }
+
+    /// Projects.
+    pub fn projects(&mut self) -> Projects<'_> {
+        Projects { vault: self }
+    }
+
+    /// Env files of each project.
+    pub fn env_files(&mut self) -> EnvFiles<'_> {
+        EnvFiles { vault: self }
+    }
+
+    /// Variables of each env file, with their history.
+    pub fn variables(&mut self) -> Variables<'_> {
+        Variables { vault: self }
+    }
+
+    /// Where each project lives on each device.
+    pub fn locations(&mut self) -> Locations<'_> {
+        Locations { vault: self }
+    }
+
+    /// Log of changes made to the vault.
+    pub fn audit(&mut self) -> Audit<'_> {
+        Audit { vault: self }
+    }
+
+    pub(crate) fn read(&self) -> (&Connection, &Keys) {
+        (&self.conn, &self.keys)
+    }
+
+    // Immediate, because the app and the CLI may have the vault open at the same time and a
+    // revision check is only meaningful if nobody else can write after it.
+    pub(crate) fn write(&mut self) -> Result<(Transaction<'_>, &Keys)> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Ok((tx, &self.keys))
+    }
+}
+
+fn reject_empty(password: &SecretString) -> Result<()> {
+    if password.expose_secret().is_empty() {
+        return Err(Error::EmptyPassword);
+    }
+    Ok(())
+}
+
+fn connect(path: &Path) -> Result<Connection> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    Ok(Connection::open_with_flags(path, flags)?)
+}
+
+fn initialize(path: &Path, header: &Header, keys: &Keys) -> Result<Connection> {
+    let mut conn = connect(path)?;
+    schema::configure(&conn)?;
+    conn.pragma_update(None, "application_id", APPLICATION_ID)?;
+    schema::migrate(&mut conn)?;
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT INTO vault_header
+         (id, format_version, kdf_params, wrapped_vk, recovery_wrapped_vk, created_at)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5)",
+        params![
+            FORMAT_VERSION,
+            header.kdf_params,
+            header.wrapped_vk,
+            header.recovery_wrapped_vk,
+            now_ms()
+        ],
+    )?;
+    audit::record(&tx, keys, AuditAction::Created, AuditObject::Vault)?;
+    tx.commit()?;
+    Ok(conn)
+}
+
+fn read_header(conn: &Connection) -> Result<Header> {
+    let (version, header) = conn
+        .query_row(
+            "SELECT format_version, kdf_params, wrapped_vk, recovery_wrapped_vk
+             FROM vault_header WHERE id = 1",
+            [],
+            |row| {
+                let header = Header {
+                    kdf_params: row.get(1)?,
+                    wrapped_vk: row.get(2)?,
+                    recovery_wrapped_vk: row.get(3)?,
+                };
+                Ok((row.get::<_, i64>(0)?, header))
+            },
+        )
+        .map_err(|error| match error {
+            rusqlite::Error::QueryReturnedNoRows => Error::NotAVault,
+            error => error.into(),
+        })?;
+    if version != FORMAT_VERSION {
+        return Err(Error::UnsupportedVersion);
+    }
+    Ok(header)
+}
+
+/// Best effort: the original error matters more than a leftover file.
+fn remove_files(path: &Path) {
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        let _ = std::fs::remove_file(PathBuf::from(name));
+    }
+}
