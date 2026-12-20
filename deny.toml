@@ -6,12 +6,82 @@ yanked = "deny"
 
 [licenses]
 allow = ["MIT", "Apache-2.0"]
-exceptions = [{ allow = ["Unicode-3.0"], crate = "unicode-ident" }]
+exceptions = [
+  # Reads its tables of identifiers from the Unicode database.
+  { allow = ["Unicode-3.0"], crate = "unicode-ident" },
+  # The rest comes with the desktop application. The crates that touch keys stay out of it: they are
+  # checked with deny-vault.toml.
+  # Tauri parses HTML with it; used unmodified.
+  { allow = ["MPL-2.0"], crate = "cssparser" },
+  # Macro of cssparser; used unmodified.
+  { allow = ["MPL-2.0"], crate = "cssparser-macros" },
+  # Number output of cssparser; used unmodified.
+  { allow = ["MPL-2.0"], crate = "dtoa-short" },
+  # Tauri finds system folders with it; used unmodified.
+  { allow = ["MPL-2.0"], crate = "option-ext" },
+  # Tauri parses HTML with it; used unmodified.
+  { allow = ["MPL-2.0"], crate = "selectors" },
+  # arboard needs it for the Windows clipboard.
+  { allow = ["BSL-1.0"], crate = "clipboard-win" },
+  # Error codes of clipboard-win.
+  { allow = ["BSL-1.0"], crate = "error-code" },
+  # Change detection in the file watcher; no security use.
+  { allow = ["BSL-1.0"], crate = "xxhash-rust" },
+  # Watches the project folders.
+  { allow = ["CC0-1.0"], crate = "notify" },
+  # Hash maps of the HTML parser.
+  { allow = ["Zlib"], crate = "foldhash" },
+  # International addresses in the url crate: Unicode tables.
+  { allow = ["Unicode-3.0"], crate = "icu_collections" },
+  # International addresses in the url crate: locale names.
+  { allow = ["Unicode-3.0"], crate = "icu_locale_core" },
+  # International addresses in the url crate: text normalization.
+  { allow = ["Unicode-3.0"], crate = "icu_normalizer" },
+  # International addresses in the url crate: normalization tables.
+  { allow = ["Unicode-3.0"], crate = "icu_normalizer_data" },
+  # International addresses in the url crate: character properties.
+  { allow = ["Unicode-3.0"], crate = "icu_properties" },
+  # International addresses in the url crate: character tables.
+  { allow = ["Unicode-3.0"], crate = "icu_properties_data" },
+  # International addresses in the url crate: table loading.
+  { allow = ["Unicode-3.0"], crate = "icu_provider" },
+  # International addresses in the url crate: map inside the tables.
+  { allow = ["Unicode-3.0"], crate = "litemap" },
+  # International addresses in the url crate: unchecked text inside the tables.
+  { allow = ["Unicode-3.0"], crate = "potential_utf" },
+  # International addresses in the url crate: short text inside the tables.
+  { allow = ["Unicode-3.0"], crate = "tinystr" },
+  # International addresses in the url crate: text output.
+  { allow = ["Unicode-3.0"], crate = "writeable" },
+  # International addresses in the url crate: borrowed tables.
+  { allow = ["Unicode-3.0"], crate = "yoke" },
+  # International addresses in the url crate: macro of yoke.
+  { allow = ["Unicode-3.0"], crate = "yoke-derive" },
+  # International addresses in the url crate: borrowed tables.
+  { allow = ["Unicode-3.0"], crate = "zerofrom" },
+  # International addresses in the url crate: macro of zerofrom.
+  { allow = ["Unicode-3.0"], crate = "zerofrom-derive" },
+  # International addresses in the url crate: trie inside the tables.
+  { allow = ["Unicode-3.0"], crate = "zerotrie" },
+  # International addresses in the url crate: vectors inside the tables.
+  { allow = ["Unicode-3.0"], crate = "zerovec" },
+  # International addresses in the url crate: macro of zerovec.
+  { allow = ["Unicode-3.0"], crate = "zerovec-derive" },
+]
 
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = true
+skip = [
+  { crate = "bit-set@0.11.1", reason = "the HTML parser of Tauri is ahead of fancy-regex" },
+  { crate = "bit-vec@0.10.2", reason = "comes with bit-set 0.11" },
+  { crate = "getrandom@0.3.4", reason = "Tauri has not moved to 0.4, which kryv-crypto uses" },
+  { crate = "miniz_oxide@0.8.9", reason = "png, for the tray icon, is behind flate2" },
+  { crate = "syn@2.0.119", reason = "the macros of Tauri and windows-core run only at build time" },
+  { crate = "windows-link@0.101.0", reason = "comes with windows-sys 0.101" },
+  { crate = "windows-sys@0.101.0", reason = "notify is ahead of every other crate" },
+]
 
 [sources]
 unknown-registry = "deny"

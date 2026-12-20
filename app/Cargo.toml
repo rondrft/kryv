@@ -11,7 +11,7 @@ publish.workspace = true
 name = "kryv_app"
 
 [build-dependencies]
-tauri-build = { version = "2.8.1", default-features = false }
+tauri-build = { version = "2.8.1", default-features = false , features = [] }
 
 [dependencies]
 arboard = { version = "3.7.0", default-features = false }
@@ -19,7 +19,7 @@ kryv-core = { workspace = true, features = ["watch"] }
 rfd = { version = "0.18.0", default-features = false }
 secrecy.workspace = true
 serde = { version = "1.0.230", features = ["derive"] }
-tauri = { version = "2.13.1", default-features = false, features = ["compression", "image-png", "tray-icon", "wry"] }
+tauri = { version = "2.13.1", default-features = false, features = ["image-png", "tray-icon", "wry"] }
 tauri-plugin-single-instance = { version = "2.5.5", default-features = false }
 window-vibrancy = "0.8.1"
 zeroize.workspace = true
