@@ -1,0 +1,25 @@
+[package]
+name = "kryv-core"
+description = "Use cases shared by every Kryv interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kryv-crypto.workspace = true
+kryv-inject.workspace = true
+kryv-platform.workspace = true
+kryv-project.workspace = true
+kryv-vault.workspace = true
+secrecy.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+zxcvbn.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

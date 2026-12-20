@@ -10,6 +10,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+kryv-core = { path = "crates/kryv-core" }
 kryv-crypto = { path = "crates/kryv-crypto" }
 kryv-inject = { path = "crates/kryv-inject" }
 kryv-platform = { path = "crates/kryv-platform" }
@@ -28,6 +29,7 @@ tempfile = "3.27.0"
 thiserror = "2.0.21"
 windows-sys = "0.61.2"
 zeroize = "1.9.2"
+zxcvbn = { version = "3.1.2", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
