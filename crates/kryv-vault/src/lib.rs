@@ -27,3 +27,13 @@ pub use repo::project::{Project, ProjectData, Projects};
 pub use repo::scan_root::{ScanRoot, ScanRoots};
 pub use repo::variable::{DeletedVariable, Variable, VariableData, VariableVersion, Variables};
 pub use vault::{LockedVault, Vault};
+
+/// Feeds arbitrary bytes to the payload decoder. Only exists in fuzzing builds, so that the
+/// decoder itself can stay private.
+#[cfg(fuzzing)]
+pub fn fuzz_payload(bytes: &[u8]) {
+    if let Ok(fields) = codec::decode::<4>(bytes) {
+        let encoded = codec::encode(fields).ok();
+        assert_eq!(encoded.as_deref().map(Vec::as_slice), Some(bytes));
+    }
+}

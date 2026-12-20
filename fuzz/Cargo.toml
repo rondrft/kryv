@@ -1,0 +1,31 @@
+[package]
+name = "kryv-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+kryv-inject = { path = "../crates/kryv-inject" }
+kryv-vault = { path = "../crates/kryv-vault" }
+libfuzzer-sys = "0.4.13"
+secrecy = "0.10.3"
+
+[[bin]]
+name = "dotenv"
+path = "fuzz_targets/dotenv.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "payload"
+path = "fuzz_targets/payload.rs"
+test = false
+doc = false
+bench = false
