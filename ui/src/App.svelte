@@ -5,6 +5,7 @@
   import Detail from "./screens/Detail.svelte";
   import Projects from "./screens/Projects.svelte";
   import RecoveryKey from "./screens/RecoveryKey.svelte";
+  import Restore from "./screens/Restore.svelte";
   import Unlock from "./screens/Unlock.svelte";
 
   const screen = $derived(vault.screen);
@@ -21,6 +22,8 @@
   <RecoveryKey recoveryKey={screen.key} />
 {:else if screen.name === "unlock"}
   <Unlock />
+{:else if screen.name === "restore"}
+  <Restore step={screen.step} isFresh={screen.isFresh} />
 {:else if screen.name === "loading"}
   <main class="panel content" data-tauri-drag-region></main>
 {:else}
