@@ -38,12 +38,16 @@ pub fn run() -> tauri::Result<()> {
             window::add_tray(app)?;
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                // Fails only if the window is already gone.
-                let _ = window.hide();
+                window::hide(window.app_handle());
             }
+            // Windows reports no size while the window is minimized.
+            WindowEvent::Resized(size) => {
+                window::set_page_visible(window.app_handle(), size.width > 0 && size.height > 0);
+            }
+            _ => {}
         })
         .build(tauri::generate_context!())?;
     app.run(|app, event| {

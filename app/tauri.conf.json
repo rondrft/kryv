@@ -1,10 +1,10 @@
 {
   "$schema": "../ui/node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Kryv",
-  "identifier": "dev.kryv.app",
+  "identifier": "dev.kryv.desktop",
   "build": {
-    "beforeDevCommand": "pnpm --dir ../ui dev",
-    "beforeBuildCommand": "pnpm --dir ../ui build",
+    "beforeDevCommand": { "script": "pnpm dev", "cwd": "../ui" },
+    "beforeBuildCommand": { "script": "pnpm build", "cwd": "../ui" },
     "devUrl": "http://localhost:1420",
     "frontendDist": "../ui/dist"
   },

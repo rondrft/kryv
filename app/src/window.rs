@@ -1,6 +1,6 @@
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App as TauriApp, AppHandle, Emitter, Manager, Runtime};
+use tauri::{App as TauriApp, AppHandle, Emitter, Manager, Runtime, Webview};
 use window_vibrancy::apply_mica;
 
 use crate::SharedApp;
@@ -63,7 +63,25 @@ pub fn show<R: Runtime>(app: &AppHandle<R>) {
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
+    set_page_visible(app, true);
     set_tooltip(app, "Kryv");
+}
+
+/// Hides the window, leaving the tray icon.
+pub fn hide<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let _ = window.hide();
+    }
+    set_page_visible(app, false);
+}
+
+/// Tells the page whether anybody can see it, which it does not notice by itself. It then clears
+/// the values that it shows and stops its timers.
+pub fn set_page_visible<R: Runtime>(app: &AppHandle<R>, is_visible: bool) {
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let page: &Webview<R> = window.as_ref();
+        let _ = if is_visible { page.show() } else { page.hide() };
+    }
 }
 
 /// Passes an event on to the interface.
