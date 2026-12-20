@@ -38,6 +38,9 @@ pub enum Command {
     },
     /// Lock the vault now
     Lock,
+    /// Manage the master password
+    #[command(subcommand)]
+    Password(PasswordCommand),
     /// Manage the projects in the vault
     #[command(subcommand)]
     Project(ProjectCommand),
@@ -90,6 +93,16 @@ pub enum Command {
         #[arg(long)]
         replace: bool,
         /// Use the recovery key instead of the password
+        #[arg(long)]
+        recovery: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PasswordCommand {
+    /// Replace the master password; the recovery key stays the same
+    Change {
+        /// Use the recovery key instead of the current password
         #[arg(long)]
         recovery: bool,
     },

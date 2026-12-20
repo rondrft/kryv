@@ -8,7 +8,7 @@ use kryv_core::{
 };
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::args::{Args, Command, ProjectCommand};
+use crate::args::{Args, Command, PasswordCommand, ProjectCommand};
 use crate::failure::{Failure, code, describe_candidates, join};
 use crate::{Result, Terminal};
 
@@ -39,6 +39,9 @@ pub fn dispatch(
         Command::Lock => {
             context.kryv.lock()?;
             context.terminal.print("Vault locked.");
+        }
+        Command::Password(PasswordCommand::Change { recovery }) => {
+            context.change_password(recovery)?;
         }
         Command::Project(command) => context.project(command)?,
         Command::Status => context.status()?,
@@ -91,11 +94,7 @@ impl Context<'_> {
         if self.kryv.exists()? {
             return Err(Error::VaultExists.into());
         }
-        let password = self.ask("New master password: ")?;
-        check_password(&password)?;
-        if self.ask("Repeat it: ")?.expose_secret() != password.expose_secret() {
-            return Err(Failure::Usage("the passwords do not match"));
-        }
+        let password = self.ask_new_password()?;
         let recovery = self.kryv.init(&password)?;
         self.terminal
             .print("Vault created. Your recovery key is:\n");
@@ -106,6 +105,29 @@ impl Context<'_> {
              recover your data.\n\nNext: `kryv unlock`, and then `kryv project add` in a project.",
         );
         Ok(())
+    }
+
+    fn change_password(&mut self, recovery: bool) -> Result<()> {
+        if !self.kryv.exists()? {
+            return Err(Error::NoVault.into());
+        }
+        let proof = self.prove(recovery)?;
+        let password = self.ask_new_password()?;
+        self.kryv.change_password(proof.credential(), &password)?;
+        self.terminal.print(
+            "Password changed. Your recovery key is still valid. Backups made before this still \
+             open with the old password.",
+        );
+        Ok(())
+    }
+
+    fn ask_new_password(&mut self) -> Result<SecretString> {
+        let password = self.ask("New master password: ")?;
+        check_password(&password)?;
+        if self.ask("Repeat it: ")?.expose_secret() != password.expose_secret() {
+            return Err(Failure::Usage("the passwords do not match"));
+        }
+        Ok(password)
     }
 
     fn unlock(&mut self, recovery: bool) -> Result<()> {

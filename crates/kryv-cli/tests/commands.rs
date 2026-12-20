@@ -358,3 +358,28 @@ fn replacing_the_vault_is_explicit() {
     assert!(output.contains("previous vault is now"), "{output}");
     setup.fails(&["status"], 3);
 }
+
+#[test]
+fn a_forgotten_password_is_replaced_with_the_recovery_key() {
+    let mut setup = Setup::new();
+    setup.fails(&["password", "change"], 4);
+    let recovery = setup.vault();
+    let new = "fake cedar lantern orbit";
+
+    setup.types(&["not the password", new, new]);
+    setup.fails(&["password", "change"], 3);
+    setup.types(&[PASSWORD, new, "something else"]);
+    setup.fails(&["password", "change"], 2);
+
+    setup.ok(&["lock"]);
+    setup.types(&[&recovery]);
+    setup.ok(&["unlock", "--recovery"]);
+    setup.types(&[&recovery, new, new]);
+    setup.ok(&["password", "change", "--recovery"]);
+    setup.ok(&["project", "list"]);
+    setup.ok(&["lock"]);
+    setup.types(&[PASSWORD]);
+    setup.fails(&["unlock"], 3);
+    setup.types(&[new]);
+    setup.ok(&["unlock"]);
+}
