@@ -10,10 +10,11 @@ use kryv_core::{Error, FileState, Guard, Project, Workspace};
 use secrecy::ExposeSecret;
 
 struct Setup {
-    machine: Machine,
     workspace: Workspace,
     folder: PathBuf,
     project: Project,
+    /// Last, because Windows does not delete the folder of an open vault.
+    machine: Machine,
 }
 
 /// A linked repository whose `.env` is already in the vault.

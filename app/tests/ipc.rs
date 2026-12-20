@@ -16,9 +16,9 @@ use tauri::webview::InvokeRequest;
 use tauri::{App, WebviewWindow, WebviewWindowBuilder};
 
 struct Window {
-    machine: Machine,
     window: WebviewWindow<MockRuntime>,
     _app: App<MockRuntime>,
+    machine: Machine,
 }
 
 fn window() -> Window {

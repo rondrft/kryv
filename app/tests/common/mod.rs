@@ -47,10 +47,11 @@ impl MemoryStore {
 }
 
 pub struct Machine {
-    pub dir: TempDir,
-    pub store: MemoryStore,
     pub app: Arc<App>,
     pub events: Receiver<Event>,
+    pub store: MemoryStore,
+    /// Last, because Windows does not delete a folder that the application is watching.
+    pub dir: TempDir,
 }
 
 /// A machine without a vault, whose sessions last `session`.
