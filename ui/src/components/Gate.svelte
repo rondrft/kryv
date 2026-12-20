@@ -55,7 +55,7 @@
     padding: 35px 32px 34px;
     border-radius: 26px;
     text-align: center;
-    animation: enter 180ms ease-out;
+    animation: enter 200ms var(--ease);
   }
 
   h1 {

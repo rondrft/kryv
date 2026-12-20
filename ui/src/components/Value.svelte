@@ -1,11 +1,15 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import { fade } from "svelte/transition";
   import { api } from "../lib/api";
+  import { ease } from "../lib/motion";
   import { vault } from "../lib/vault.svelte";
   import Icon from "./Icon.svelte";
 
   /** How long a value stays on the screen. */
   const VISIBLE = 15_000;
+
+  const FADE = { duration: 120, easing: ease };
 
   let { id, name }: { id: string; name: string } = $props();
 
@@ -30,9 +34,16 @@
     if (isCopied) vault.say(`${name} copied. The clipboard is cleared in 30 seconds`);
   }
 
+  /** Nothing fades in a window that nobody sees, so the value would stay. */
+  const leaving = () => ({ ...FADE, duration: document.hidden || vault.isConcealed ? 0 : 120 });
+
   function hideWithWindow() {
     if (document.hidden) hide();
   }
+
+  $effect(() => {
+    if (vault.isConcealed) hide();
+  });
 
   onDestroy(hide);
 </script>
@@ -40,11 +51,17 @@
 <svelte:document onvisibilitychange={hideWithWindow} />
 
 <div>
-  {#if value === null}
-    <span class="dots" aria-label="Hidden value">••••••••••••</span>
-  {:else}
-    <code>{value === "" ? "(empty)" : value}</code>
-  {/if}
+  <span class="value">
+    {#if value === null}
+      <span class="dots" aria-label="Hidden value" transition:fade={FADE}>
+        ••••••••••••
+      </span>
+    {:else}
+      <code in:fade={FADE} out:fade={leaving()}>
+        {value === "" ? "(empty)" : value}
+      </code>
+    {/if}
+  </span>
   <button aria-label="{value === null ? 'Reveal' : 'Hide'} {name}" onclick={toggle}>
     {value === null ? "Reveal" : "Hide"}
   </button>
@@ -60,6 +77,17 @@
     justify-content: flex-end;
     gap: 8px;
     min-width: 0;
+  }
+
+  .value {
+    display: grid;
+    min-width: 0;
+    align-items: center;
+    justify-items: end;
+  }
+
+  .value > * {
+    grid-area: 1 / 1;
   }
 
   .dots {

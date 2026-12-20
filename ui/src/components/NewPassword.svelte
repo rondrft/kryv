@@ -84,15 +84,26 @@
 
   i {
     height: 5px;
+    overflow: hidden;
     border-radius: 3px;
     background: var(--chip);
   }
 
-  i.on {
+  i::after {
+    display: block;
+    height: 100%;
     background: var(--warning);
+    content: "";
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 200ms var(--ease);
   }
 
-  i.on.good {
+  i.on::after {
+    transform: none;
+  }
+
+  i.good::after {
     background: var(--good);
   }
 

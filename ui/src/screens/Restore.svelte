@@ -369,7 +369,11 @@
     border-radius: 4px;
     background: var(--accent);
     transform-origin: left;
-    transition: transform 180ms ease-out;
+    transition: transform 220ms var(--ease);
+
+    @starting-style {
+      transform: scaleX(0);
+    }
   }
 
   .match {

@@ -1,10 +1,12 @@
 <script lang="ts">
+  import Choice from "../components/Choice.svelte";
   import Dialog from "../components/Dialog.svelte";
   import Folder from "../components/Folder.svelte";
   import Icon from "../components/Icon.svelte";
   import ThemeToggle from "../components/ThemeToggle.svelte";
   import Value from "../components/Value.svelte";
   import { api, type Change, type Detail, type Mode } from "../lib/api";
+  import { slider } from "../lib/motion";
   import { ago, count, list, matchedBy } from "../lib/text";
   import { vault } from "../lib/vault.svelte";
 
@@ -15,6 +17,8 @@
   let isBusy = $state(false);
   let review = $state.raw<Change[] | null>(null);
   let conflict = $state.raw<{ kind: "disk" | "vault"; details: string[] } | null>(null);
+
+  const [send, receive] = slider();
 
   const project = $derived(detail?.project);
   const file = $derived(detail?.files.find(({ name }) => name === selected) ?? detail?.files[0]);
@@ -145,7 +149,10 @@
               aria-selected={name === file.name}
               onclick={() => (selected = name)}
             >
-              {name}
+              {#if name === file.name}
+                <i in:receive={{ key: "tab" }} out:send={{ key: "tab" }}></i>
+              {/if}
+              <span>{name}</span>
               {#if state && state !== "same"}<span class="dot warning"></span>{/if}
             </button>
           {/each}
@@ -155,7 +162,7 @@
             <span role="columnheader">Variable</span><span role="columnheader">Value</span>
           </div>
           {#each file.variables as variable (variable.id)}
-            <div class="row" role="row">
+            <div class="row variable-row" role="row">
               <div class="variable" role="cell">
                 <span class="key mono">
                   {variable.key}
@@ -199,14 +206,15 @@
     <aside>
       <section class="card side">
         <h2>How variables reach the project</h2>
-        <div class="modes">
-          <button aria-pressed={project.delivery === "files"} onclick={() => setMode("files")}>
-            Write files
-          </button>
-          <button aria-pressed={project.delivery === "run"} onclick={() => setMode("run")}>
-            Run with wrapper
-          </button>
-        </div>
+        <Choice
+          label="How variables reach the project"
+          options={[
+            { value: "files", label: "Write files" },
+            { value: "run", label: "Run with wrapper" },
+          ]}
+          value={project.delivery}
+          onchoose={setMode}
+        />
         {#if project.delivery === "run"}
           <p class="muted">
             Starts the project with its variables in memory, without writing any file. Run this in a
@@ -450,9 +458,19 @@
     font-size: 13.5px;
   }
 
-  .tabs button[aria-selected="true"] {
-    border-color: var(--active-edge);
+  .tabs button > * {
+    position: relative;
+  }
+
+  .tabs i {
+    position: absolute;
+    inset: -1px;
+    border: 1px solid var(--active-edge);
+    border-radius: 13px;
     background: var(--active);
+  }
+
+  .tabs button[aria-selected="true"] {
     color: var(--text);
   }
 
@@ -467,6 +485,28 @@
     gap: 16px;
     min-height: 65px;
     padding: 11px 20px 11px 21px;
+  }
+
+  .variable-row {
+    position: relative;
+    animation: appear 160ms var(--ease);
+  }
+
+  .variable-row > * {
+    position: relative;
+  }
+
+  .variable-row::before {
+    position: absolute;
+    inset: 0;
+    background: var(--hover);
+    content: "";
+    opacity: 0;
+    transition: opacity 140ms var(--ease);
+  }
+
+  .variable-row:hover::before {
+    opacity: 1;
   }
 
   .row + .row,
@@ -537,33 +577,6 @@
 
   .side h2 {
     font-size: 15.5px;
-  }
-
-  .modes {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    padding: 3px;
-    border: 1px solid var(--edge);
-    border-radius: 15px;
-    background: var(--chip);
-  }
-
-  .modes button {
-    min-height: 48px;
-    padding: 4px 14px;
-    border: 1px solid transparent;
-    border-radius: 12px;
-    color: var(--muted);
-    font-size: 13.5px;
-    font-weight: 500;
-    line-height: 1.15;
-  }
-
-  .modes button[aria-pressed="true"] {
-    border-color: var(--active-edge);
-    background: var(--active);
-    color: var(--text);
-    font-weight: 600;
   }
 
   .state {

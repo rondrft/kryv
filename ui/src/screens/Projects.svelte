@@ -10,6 +10,14 @@
   let search = $state("");
   let added = $state.raw<Exclude<Added, { kind: "project" }> | null>(null);
   let isBusy = $state(false);
+  /** The cards enter one after another only when the screen opens. */
+  let isEntering = $state(true);
+
+  $effect(() => {
+    if (shown.length === 0) return;
+    const timer = setTimeout(() => (isEntering = false), 600);
+    return () => clearTimeout(timer);
+  });
 
   const now = $derived.by(() => {
     void vault.version;
@@ -128,10 +136,13 @@
 {/each}
 
 {#if vault.projects.length > 0}
-  <div class="grid">
-    {#each shown as project (project.id)}
+  <div class={["grid", { entering: isEntering }]}>
+    {#each shown as project, index (project.id)}
       {const { tone, text } = $derived(status(project, now))}
-      <button class="project card" onclick={() => open(project.id)}>
+      <button
+        class="project card"
+        style:--order={Math.min(index, 8)}
+        onclick={() => open(project.id)}>
         <Folder size={51} />
         <h2>{project.name}</h2>
         <span class="remote mono">{project.remote ?? "No remote · linked by kryv-id"}</span>
@@ -247,7 +258,7 @@
     gap: 10px;
     margin-bottom: 22px;
     padding: 17px 22px;
-    animation: enter 180ms ease-out;
+    animation: enter 200ms var(--ease);
   }
 
   .banner div {
@@ -280,6 +291,8 @@
   }
 
   .project {
+    position: relative;
+    isolation: isolate;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -287,12 +300,40 @@
     min-height: 190px;
     padding: 20px;
     text-align: left;
-    transition: transform 140ms ease-out;
+    transition: transform 160ms var(--ease);
+  }
+
+  .project::before {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--hover);
+    box-shadow: var(--lift);
+    content: "";
+    opacity: 0;
+    transition: opacity 160ms var(--ease);
+  }
+
+  .project:hover::before {
+    opacity: 1;
+  }
+
+  .grid.entering {
+    animation: none;
+  }
+
+  .entering .project {
+    animation: enter 220ms var(--ease) backwards;
+    animation-delay: calc(var(--order) * 30ms);
   }
 
   .project:hover {
-    background: var(--card-hover);
     transform: translateY(-2px);
+  }
+
+  .project:active {
+    transform: scale(0.99);
   }
 
   .project h2 {
@@ -325,6 +366,17 @@
     align-items: center;
     gap: 8px;
     margin-top: auto;
+  }
+
+  .empty :global(svg) {
+    animation: arrive 220ms var(--ease);
+  }
+
+  @keyframes arrive {
+    from {
+      opacity: 0;
+      transform: scale(var(--small));
+    }
   }
 
   .empty {
