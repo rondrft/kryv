@@ -3,6 +3,7 @@
 use tauri_build::{AppManifest, Attributes};
 
 const COMMANDS: &[&str] = &[
+    "set_appearance",
     "vault_state",
     "password_strength",
     "create_vault",

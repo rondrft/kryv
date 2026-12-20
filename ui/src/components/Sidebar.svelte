@@ -26,7 +26,7 @@
       "Projects",
       "folder",
       { name: "projects" },
-      vault.screen.name === "projects" || vault.screen.name === "detail",
+      vault.shown.name === "projects" || vault.shown.name === "detail",
     )}
     {@render item(
       "Restore",
@@ -35,7 +35,7 @@
       false,
     )}
     <h3>Account</h3>
-    {@render item("Security", "shield", { name: "security" }, vault.screen.name === "security")}
+    {@render item("Security", "shield", { name: "security" }, vault.shown.name === "security")}
   </nav>
   <div class="state card">
     <span class="open"><Icon name="unlock" /></span>

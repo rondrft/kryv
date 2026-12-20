@@ -11,6 +11,7 @@ use tauri::ipc::Invoke;
 use tauri::{Runtime, State, WebviewWindow};
 
 use crate::app::App;
+use crate::appearance::{Appearance, SavedAppearance};
 use crate::clipboard::LIFETIME;
 use crate::error::Result;
 use crate::input::{Mode, Proof, Secret};
@@ -18,7 +19,7 @@ use crate::output::{
     Added, ChangeView, DetailView, DetectionView, Loaded, MatchView, ProjectView, StrengthView,
     VaultState,
 };
-use crate::window::Glass;
+use crate::window;
 
 type Shared<'a> = State<'a, Arc<App>>;
 
@@ -34,6 +35,7 @@ impl Serialize for Revealed {
 /// Returns the handler for every command.
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
+        set_appearance,
         vault_state,
         password_strength,
         create_vault,
@@ -65,8 +67,19 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
 }
 
 #[tauri::command(async)]
-fn vault_state(app: Shared<'_>, glass: State<'_, Glass>) -> Result<VaultState> {
-    app.vault_state(glass.0)
+fn set_appearance<R: Runtime>(
+    window: WebviewWindow<R>,
+    saved: State<'_, SavedAppearance>,
+    appearance: Appearance,
+) -> Result<()> {
+    saved.set(appearance)?;
+    window::apply(&window, appearance);
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn vault_state(app: Shared<'_>) -> Result<VaultState> {
+    app.vault_state()
 }
 
 #[tauri::command(async)]

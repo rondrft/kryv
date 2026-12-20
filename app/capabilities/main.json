@@ -10,6 +10,7 @@
     "core:window:allow-start-dragging",
     "core:window:allow-toggle-maximize",
     "core:window:allow-internal-toggle-maximize",
+    "allow-set-appearance",
     "allow-vault-state",
     "allow-password-strength",
     "allow-create-vault",

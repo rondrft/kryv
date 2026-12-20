@@ -1,5 +1,7 @@
+import { flushSync } from "svelte";
 import { listen } from "@tauri-apps/api/event";
 import { api, asFailure, type Detection, type Failure, type Project } from "./api";
+import { transition } from "./motion";
 
 export type Screen =
   | { name: "loading" | "create" | "unlock" | "projects" | "security" }
@@ -11,7 +13,10 @@ export type Screen =
 const TOUCH_INTERVAL = 30_000;
 
 class Vault {
-  screen = $state.raw<Screen>({ name: "loading" });
+  /** What the page shows, which follows `screen` with a transition. */
+  shown = $state.raw<Screen>({ name: "loading" });
+  /** Hides every revealed value at once, before any transition starts. */
+  isConcealed = $state(false);
   projects = $state.raw<Project[]>([]);
   detections = $state.raw<Detection[]>([]);
   notice = $state.raw<{ text: string; isError: boolean } | null>(null);
@@ -22,8 +27,17 @@ class Vault {
   /** Grows when the folders change, for the screens that show them. */
   version = $state(0);
 
+  #screen: Screen = { name: "loading" };
   #touchedAt = 0;
   #noticeTimer = 0;
+
+  get screen() {
+    return this.#screen;
+  }
+
+  set screen(next) {
+    this.#show(next);
+  }
 
   get isOpen() {
     const { name } = this.screen;
@@ -55,7 +69,6 @@ class Vault {
   async check() {
     const state = await this.attempt(() => api.vaultState());
     if (!state) return;
-    document.documentElement.classList.toggle("glass", state.glass);
     if (state.unlocked) {
       this.deadline = performance.now() + state.remaining * 1000;
       if (this.screen.name === "loading" || this.screen.name === "unlock") {
@@ -63,8 +76,7 @@ class Vault {
       }
       if (this.isOpen) await this.refresh();
     } else if (this.isOpen || this.screen.name === "loading") {
-      this.locked();
-      if (!state.exists) this.screen = { name: "create" };
+      this.locked(state.exists ? "unlock" : "create");
     }
   }
 
@@ -86,12 +98,16 @@ class Vault {
     this.locked();
   }
 
-  locked() {
-    this.projects = [];
-    this.detections = [];
+  locked(name: "unlock" | "create" = "unlock") {
+    this.isConcealed = true;
     this.notice = null;
     this.canResetPassword = false;
-    this.screen = { name: "unlock" };
+    flushSync();
+    this.#show({ name }, () => {
+      this.projects = [];
+      this.detections = [];
+      this.isConcealed = false;
+    });
   }
 
   say(text: string, isError = false) {
@@ -118,6 +134,18 @@ class Vault {
       }
       return undefined;
     }
+  }
+
+  #show(next: Screen, alongside = () => {}) {
+    this.#screen = next;
+    const update = () => {
+      this.shown = next;
+      alongside();
+      flushSync();
+    };
+    // The first screen fades in with the page.
+    if (this.shown.name === "loading") update();
+    else transition(update);
   }
 
   #touch() {

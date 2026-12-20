@@ -1,22 +1,124 @@
+use kryv_platform::{before_first_window, show_through};
+use raw_window_handle::HasWindowHandle;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App as TauriApp, AppHandle, Emitter, Manager, Runtime, Webview};
-use window_vibrancy::apply_mica;
+use tauri::window::Color;
+use tauri::{
+    App as TauriApp, AppHandle, Emitter, Manager, Runtime, Webview, WebviewWindow,
+    WebviewWindowBuilder,
+};
+use window_vibrancy::{apply_acrylic, apply_mica, apply_tabbed, clear_mica};
+use windows_version::OsVersion;
+use winreg::RegKey;
+use winreg::enums::HKEY_CURRENT_USER;
 
 use crate::SharedApp;
 use crate::app::Event;
+use crate::appearance::{Appearance, Material, Theme};
 
 const WINDOW: &str = "main";
 const TRAY: &str = "main";
 
-/// Whether the system draws a translucent background behind the window.
-#[derive(Debug, Clone, Copy)]
-pub struct Glass(pub bool);
+/// First Windows 11 build with documented window materials.
+const MATERIALS_BUILD: u32 = 22_523;
 
-/// Applies the system material. The interface uses solid colors where there is none.
-pub fn apply_glass<R: Runtime>(app: &TauriApp<R>) -> Glass {
-    let window = app.get_webview_window(WINDOW);
-    Glass(window.is_some_and(|window| apply_mica(&window, None).is_ok()))
+/// Without it, the system shows whatever was in memory until the page paints.
+const NOTHING: Color = Color(0, 0, 0, 0);
+
+/// Opens the window, which appears with its final background long before the page is ready.
+pub fn open<R: Runtime>(app: &TauriApp<R>, appearance: Appearance) -> tauri::Result<()> {
+    let Some(config) = app.config().app.windows.first() else {
+        return Ok(());
+    };
+    let is_dark = is_dark(appearance);
+    let page = serde_json::json!({
+        "theme": if is_dark { Theme::Dark } else { Theme::Light },
+        "translucent": appearance.translucent,
+        "material": appearance.material,
+        "isSupported": has_materials(),
+    });
+    let mut builder = WebviewWindowBuilder::from_config(app, config)?
+        .theme(Some(window_theme(is_dark)))
+        .initialization_script(format!("window.kryvAppearance = {page}"));
+    if is_translucent(appearance) {
+        builder = builder.transparent(true).background_color(NOTHING);
+        before_first_window(move |window| set_material(&window, appearance.material, is_dark));
+    } else {
+        builder = builder.background_color(background(is_dark));
+    }
+    builder.build()?;
+    Ok(())
+}
+
+/// Changes the background of the open window.
+pub fn apply<R: Runtime>(window: &WebviewWindow<R>, appearance: Appearance) {
+    let is_dark = is_dark(appearance);
+    // Nothing here can fail while the window is open, and the page is readable without it.
+    let _ = window.set_theme(Some(window_theme(is_dark)));
+    if is_translucent(appearance) {
+        let _ = window.set_background_color(Some(NOTHING));
+        if let Ok(handle) = window.window_handle() {
+            show_through(handle);
+        }
+        set_material(window, appearance.material, is_dark);
+    } else {
+        let _ = clear_mica(window);
+        let _ = window.set_background_color(Some(background(is_dark)));
+    }
+}
+
+fn set_material(window: &impl HasWindowHandle, material: Material, is_dark: bool) {
+    // An older system keeps the solid color of the page.
+    let _ = match material {
+        // Also sets the tone of the material, which acrylic takes from the window.
+        Material::Acrylic => {
+            apply_mica(window, Some(is_dark)).and_then(|()| apply_acrylic(window, None))
+        }
+        Material::Mica => apply_tabbed(window, Some(is_dark)),
+    };
+}
+
+fn is_translucent(appearance: Appearance) -> bool {
+    appearance.translucent && has_materials() && has_transparency()
+}
+
+fn has_materials() -> bool {
+    OsVersion::current().build >= MATERIALS_BUILD
+}
+
+/// Reads "Transparency effects" in the system settings.
+fn has_transparency() -> bool {
+    personalization("EnableTransparency").is_none_or(|value| value != 0)
+}
+
+fn is_dark(appearance: Appearance) -> bool {
+    match appearance.theme {
+        Some(theme) => theme == Theme::Dark,
+        None => personalization("AppsUseLightTheme") == Some(0),
+    }
+}
+
+fn personalization(name: &str) -> Option<u32> {
+    let path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(path).ok()?;
+    key.get_value(name).ok()
+}
+
+/// The `--backdrop` color of the page.
+fn background(is_dark: bool) -> Color {
+    if is_dark {
+        Color(0x07, 0x07, 0x09, 0xff)
+    } else {
+        Color(0xd9, 0xd9, 0xe1, 0xff)
+    }
+}
+
+fn window_theme(is_dark: bool) -> tauri::Theme {
+    if is_dark {
+        tauri::Theme::Dark
+    } else {
+        tauri::Theme::Light
+    }
 }
 
 /// Adds the tray icon, which keeps the application reachable while its window is closed.

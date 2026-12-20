@@ -15,17 +15,20 @@
   --sans: "Inter Variable", "Segoe UI Variable", "Segoe UI", sans-serif;
   --mono: "JetBrains Mono Variable", "Cascadia Mono", Consolas, monospace;
   --accent: #4f8cff;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --shift: 7px;
+  --small: 0.94;
 
   color-scheme: dark;
   --backdrop: #070709;
-  --backdrop-glass: rgb(7 7 9 / 0.82);
   --sidebar: linear-gradient(#242426, #171719 60%);
   --panel: #141416;
   --glow: rgb(255 255 255 / 0.055);
   --glow-blue: rgb(60 100 220 / 0.17);
   --panel-edge: rgb(255 255 255 / 0.09);
   --card: rgb(255 255 255 / 0.048);
-  --card-hover: rgb(255 255 255 / 0.075);
+  --hover: rgb(255 255 255 / 0.03);
+  --lift: 0 10px 28px rgb(0 0 0 / 0.32);
   --edge: rgb(255 255 255 / 0.1);
   --line: rgb(255 255 255 / 0.075);
   --raised: #2b2b2e;
@@ -47,14 +50,14 @@
 :root[data-theme="light"] {
   color-scheme: light;
   --backdrop: #d9d9e1;
-  --backdrop-glass: rgb(217 217 225 / 0.8);
   --sidebar: linear-gradient(#fcfcfc, #f4f5f9 60%);
   --panel: #f0f1f5;
   --glow: rgb(255 255 255 / 0.75);
   --glow-blue: rgb(120 150 230 / 0.2);
   --panel-edge: rgb(255 255 255 / 0.85);
   --card: rgb(255 255 255 / 0.8);
-  --card-hover: #ffffff;
+  --hover: rgb(0 0 0 / 0.025);
+  --lift: 0 10px 28px rgb(30 40 80 / 0.13);
   --edge: rgb(0 0 0 / 0.07);
   --line: rgb(0 0 0 / 0.07);
   --raised: #ffffff;
@@ -69,9 +72,35 @@
   --on-primary: #ffffff;
   --outline: rgb(0 0 0 / 0.18);
   --good: #14803d;
-  --warning: #bb5104;
+  --warning: #a94703;
   --accent: #2f6df6;
   --link: #2458cf;
+}
+
+/* Windows draws the material behind the page, and these colors keep the text readable over it. */
+@media (prefers-reduced-transparency: no-preference) {
+  :root.glass {
+    --backdrop: transparent;
+    --tint: rgb(7 7 9 / 0.35);
+    --sidebar: linear-gradient(rgb(36 36 38 / 0.8), rgb(23 23 25 / 0.8) 60%);
+    --panel: rgb(20 20 22 / 0.8);
+    --well: rgb(0 0 0 / 0.32);
+    --muted: #bdbdc3;
+    --faint: #a9a9af;
+    --link: #a3c1ff;
+  }
+
+  :root.glass[data-theme="light"] {
+    --tint: rgb(217 217 225 / 0.3);
+    --sidebar: linear-gradient(rgb(252 252 252 / 0.82), rgb(244 245 249 / 0.82) 60%);
+    --panel: rgb(240 241 245 / 0.82);
+    --well: rgb(0 0 0 / 0.05);
+    --muted: #484850;
+    --faint: #54545b;
+    --good: #0c6630;
+    --warning: #8a3a02;
+    --link: #1d48ad;
+  }
 }
 
 * {
@@ -85,26 +114,34 @@ body {
   overflow: hidden;
 }
 
+html {
+  background: var(--backdrop);
+}
+
 body {
   display: flex;
   gap: 14px;
   padding: 14px;
-  background: var(--backdrop);
   color: var(--text);
   font: 400 14px/1.45 var(--sans);
   -webkit-font-smoothing: antialiased;
   user-select: none;
   cursor: default;
+  /* The browser holds the first frame for half a second if everything in it is fully invisible. */
+  opacity: 0.01;
+  transition: opacity 200ms var(--ease);
 }
 
-.glass body {
-  background: var(--backdrop-glass);
+body.ready {
+  opacity: 1;
 }
 
-@media (prefers-reduced-transparency: reduce) {
-  .glass body {
-    background: var(--backdrop);
-  }
+body::before {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  background: var(--tint, none);
+  content: "";
 }
 
 button,
@@ -199,8 +236,8 @@ code,
   font-weight: 600;
   white-space: nowrap;
   transition:
-    transform 120ms ease-out,
-    opacity 120ms ease-out;
+    transform 120ms var(--ease),
+    opacity 120ms var(--ease);
 }
 
 .button:hover:enabled {
@@ -321,19 +358,45 @@ code,
   font-size: 13.5px;
 }
 
+/* Every screen replaces the content of the main panel. */
+main > * {
+  animation: enter 200ms var(--ease);
+}
+
 @keyframes enter {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(var(--shift));
   }
 }
 
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The browser would also animate the size, which never changes. */
+::view-transition-group(root) {
+  animation: none;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
+  animation-timing-function: var(--ease);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  :root {
+    --shift: 0px;
+    --small: 1;
+  }
+
   *,
   ::before,
-  ::after,
-  ::backdrop {
-    animation: none !important;
-    transition: none !important;
+  ::after {
+    animation-delay: 0s !important;
+    transition-property: opacity !important;
   }
 }

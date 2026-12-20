@@ -13,8 +13,6 @@ pub struct VaultState {
     pub unlocked: bool,
     /// Seconds until the vault locks itself.
     pub remaining: u64,
-    /// Whether the window has a translucent background.
-    pub glass: bool,
 }
 
 #[derive(Debug, Serialize)]

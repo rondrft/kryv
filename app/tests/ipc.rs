@@ -8,7 +8,7 @@ use std::fs;
 use std::time::Duration;
 
 use common::{Machine, PASSWORD, unlocked};
-use kryv_app::{Glass, commands};
+use kryv_app::{Appearance, SavedAppearance, commands};
 use serde_json::{Value, json};
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
@@ -28,7 +28,9 @@ fn window() -> Window {
     let app = mock_builder()
         .invoke_handler(commands::handler())
         .manage(machine.app.clone())
-        .manage(Glass(false))
+        .manage(SavedAppearance::load(
+            machine.dir.path().join("settings/appearance.json"),
+        ))
         .build(context)
         .unwrap();
     let window = WebviewWindowBuilder::new(&app, "main", Default::default());
@@ -259,5 +261,42 @@ fn other_pages_and_undeclared_commands_are_refused() {
     assert!(remote.is_err());
     for command in ["plugin:window|create", "plugin:webview|create_webview", "x"] {
         assert!(window.send(command, json!({})).is_err(), "{command}");
+    }
+}
+
+#[test]
+fn only_known_appearances_are_accepted_and_kept() {
+    let window = window();
+    let file = window.machine.dir.path().join("settings/appearance.json");
+    let valid = json!({ "theme": "light", "translucent": false, "material": "mica" });
+    for (name, value) in [
+        ("theme", json!("blue")),
+        ("theme", json!("Dark")),
+        ("theme", json!(1)),
+        ("translucent", json!("yes")),
+        ("translucent", json!(1)),
+        ("translucent", json!(null)),
+        ("material", json!("glass")),
+        ("material", json!("")),
+        ("material", json!("a".repeat(1_000_000))),
+        ("path", json!("C:\\elsewhere.json")),
+    ] {
+        let mut appearance = valid.clone();
+        appearance[name] = value;
+        let arguments = json!({ "appearance": appearance });
+        assert!(window.send("set_appearance", arguments).is_err(), "{name}");
+    }
+    assert!(window.send("set_appearance", json!({})).is_err());
+    assert!(!file.exists());
+
+    let arguments = json!({ "appearance": valid });
+    window.send("set_appearance", arguments).unwrap();
+    let saved = SavedAppearance::load(file.clone()).get();
+    assert_eq!(serde_json::to_value(saved).unwrap(), valid);
+
+    for damaged in ["", "{", "[]", r#"{"theme":"blue"}"#, "\0\0\0"] {
+        fs::write(&file, damaged).unwrap();
+        let appearance = SavedAppearance::load(file.clone()).get();
+        assert_eq!(appearance, Appearance::default(), "{damaged}");
     }
 }

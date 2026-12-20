@@ -17,11 +17,20 @@ export type Status =
 
 export type Signal = "remote" | "rootCommit";
 
+export type Theme = "dark" | "light";
+
+export type Material = "acrylic" | "mica";
+
+export interface Appearance {
+  theme: Theme;
+  translucent: boolean;
+  material: Material;
+}
+
 export interface VaultState {
   exists: boolean;
   unlocked: boolean;
   remaining: number;
-  glass: boolean;
 }
 
 export interface Strength {
@@ -135,6 +144,7 @@ export function asFailure(error: unknown): Failure {
 }
 
 export const api = {
+  setAppearance: (appearance: Appearance) => invoke<void>("set_appearance", { appearance }),
   vaultState: () => invoke<VaultState>("vault_state"),
   passwordStrength: (password: string) => invoke<Strength>("password_strength", { password }),
   createVault: (password: string) => invoke<string>("create_vault", { password }),

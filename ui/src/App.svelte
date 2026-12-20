@@ -1,5 +1,6 @@
 <script lang="ts">
   import Sidebar from "./components/Sidebar.svelte";
+  import { settle } from "./lib/motion";
   import { vault } from "./lib/vault.svelte";
   import Create from "./screens/Create.svelte";
   import Detail from "./screens/Detail.svelte";
@@ -9,9 +10,7 @@
   import Security from "./screens/Security.svelte";
   import Unlock from "./screens/Unlock.svelte";
 
-  const screen = $derived(vault.screen);
-
-  void vault.start();
+  const screen = $derived(vault.shown);
 </script>
 
 <!-- The system menu offers to copy, print or save what is on the screen. -->
@@ -42,7 +41,11 @@
 
 <div class="notice" role="status">
   {#if vault.notice}
-    <p class={["pill", { error: vault.notice.isError }]}>
+    <p
+      class={["pill", { error: vault.notice.isError }]}
+      in:settle={{ y: 8, duration: 200 }}
+      out:settle={{ y: 8, duration: 140 }}
+    >
       <span class={["dot", vault.notice.isError ? "warning" : "good"]}></span>
       {vault.notice.text}
     </p>
@@ -65,7 +68,6 @@
     padding: 10px 16px;
     background: var(--raised);
     box-shadow: 0 12px 32px rgb(0 0 0 / 0.3);
-    animation: enter 160ms ease-out;
     overflow-wrap: anywhere;
   }
 </style>

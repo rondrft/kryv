@@ -53,6 +53,11 @@ watching the folders you chose and still locks itself after 15 minutes without u
 When a project from the vault is cloned into a watched folder, Kryv offers to write its files. It
 never writes them without asking, and it cannot recognize a project while the vault is locked.
 
+On Windows 11 the window is translucent. The Security screen has an Appearance section to choose the
+material, Acrylic or Mica Alt, or solid colors. Kryv also uses solid colors on Windows 10 and while
+"Transparency effects" is off in the Windows settings. These choices and the theme are kept in
+`%LOCALAPPDATA%\dev.kryv.desktop\appearance.json`, outside the vault.
+
 ### How projects are recognized
 
 `kryv project add` writes a random id to `.git/kryv-id`, or to `.kryv-id` outside a repository,

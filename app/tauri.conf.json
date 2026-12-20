@@ -12,6 +12,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Kryv",
         "width": 1280,
         "height": 800,
@@ -19,7 +20,6 @@
         "minHeight": 600,
         "center": true,
         "decorations": false,
-        "transparent": true,
         "dragDropEnabled": false,
         "generalAutofillEnabled": false
       }

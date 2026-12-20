@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod appearance;
 mod auto_lock;
 mod clipboard;
 pub mod commands;
@@ -17,8 +18,8 @@ use kryv_core::{Kryv, SystemStore};
 use tauri::{Manager, RunEvent, WindowEvent};
 
 pub use app::{App, Event};
+pub use appearance::{Appearance, Material, SavedAppearance, Theme};
 pub use error::{Failure, Kind};
-pub use window::Glass;
 
 pub(crate) type SharedApp = Arc<App>;
 
@@ -30,11 +31,15 @@ pub fn run() -> tauri::Result<()> {
         }))
         .invoke_handler(commands::handler())
         .setup(|app| {
-            app.manage(window::apply_glass(app));
             let home = Kryv::default_home().ok_or("KRYV_HOME is not an absolute path")?;
             let handle = app.handle().clone();
             let kryv = Kryv::new(home, Box::new(SystemStore));
             app.manage(App::new(kryv, move |event| window::emit(&handle, &event)));
+            let settings = app.path().app_local_data_dir()?.join("appearance.json");
+            let saved = SavedAppearance::load(settings);
+            let appearance = saved.get();
+            app.manage(saved);
+            window::open(app, appearance)?;
             window::add_tray(app)?;
             Ok(())
         })

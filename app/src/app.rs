@@ -85,7 +85,7 @@ impl App {
     }
 
     /// Says which screen to show. Does not count as activity.
-    pub fn vault_state(&self, glass: bool) -> Result<VaultState> {
+    pub fn vault_state(&self) -> Result<VaultState> {
         let mut inner = self.inner();
         let remaining = match inner.kryv.peek() {
             Ok((_, remaining)) => Some(remaining),
@@ -106,7 +106,6 @@ impl App {
             exists: inner.kryv.exists()?,
             unlocked: remaining.is_some(),
             remaining: remaining.unwrap_or_default().as_secs(),
-            glass,
         })
     }
 

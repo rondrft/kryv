@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import Choice from "../components/Choice.svelte";
   import NewPassword from "../components/NewPassword.svelte";
   import PasswordField from "../components/PasswordField.svelte";
   import ThemeToggle from "../components/ThemeToggle.svelte";
   import { api, type Proof } from "../lib/api";
+  import { appearance, setAppearance } from "../lib/appearance.svelte";
   import { vault } from "../lib/vault.svelte";
 
   let kind = $state<"password" | "recovery">("password");
@@ -57,7 +59,7 @@
 </header>
 
 <div class="columns">
-  <section class="card">
+  <section class="card password">
     <h2>Master password</h2>
     <p class="muted">
       {vault.canResetPassword
@@ -105,6 +107,40 @@
     </p>
     <button class="button primary" disabled={isBusy} onclick={save}>Export backup…</button>
   </section>
+
+  <section class="card">
+    <h2>Appearance</h2>
+    <label class="switch">
+      <span>Translucent background</span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={appearance.current.translucent}
+        disabled={appearance.obstacle !== null}
+        onchange={({ currentTarget }) => setAppearance({ translucent: currentTarget.checked })}
+      />
+    </label>
+    <p class="muted">
+      {#if appearance.obstacle === "system"}
+        This version of Windows has no translucent windows, so Kryv uses solid colors.
+      {:else if appearance.obstacle === "setting"}
+        “Transparency effects” is off in Windows, so Kryv uses solid colors.
+      {:else}
+        Acrylic blurs what is behind the window. Mica Alt takes the tones of your wallpaper and uses
+        less graphics power.
+      {/if}
+    </p>
+    <Choice
+      label="Material"
+      options={[
+        { value: "acrylic", label: "Acrylic" },
+        { value: "mica", label: "Mica Alt" },
+      ]}
+      value={appearance.current.material}
+      disabled={appearance.obstacle !== null || !appearance.current.translucent}
+      onchoose={(material) => setAppearance({ material })}
+    />
+  </section>
 </div>
 
 <style>
@@ -128,12 +164,58 @@
   .columns {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
     align-items: start;
     gap: 16px;
   }
 
   section {
     padding: 22px;
+  }
+
+  .password {
+    grid-row: span 2;
+  }
+
+  .switch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 14px;
+    font-weight: 500;
+  }
+
+  .switch input {
+    position: relative;
+    width: 40px;
+    height: 23px;
+    margin: 0;
+    border-radius: 12px;
+    background: var(--outline);
+    appearance: none;
+  }
+
+  .switch input:checked {
+    background: var(--accent);
+  }
+
+  .switch input:disabled {
+    opacity: 0.5;
+  }
+
+  .switch input::after {
+    position: absolute;
+    inset: 3px auto auto 3px;
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    background: #ffffff;
+    content: "";
+    transition: transform 160ms var(--ease);
+  }
+
+  .switch input:checked::after {
+    transform: translateX(17px);
   }
 
   section > p {
