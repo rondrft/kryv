@@ -129,6 +129,7 @@ export interface Failure {
     | "diskChanged"
     | "vaultChanged"
     | "stale"
+    | "newerVault"
     | "tracked"
     | "other";
   message: string;

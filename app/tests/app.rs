@@ -166,3 +166,24 @@ fn a_backup_is_restored_on_another_machine() {
     assert_eq!(loaded[0].error, None);
     assert!(clone.join(".env").exists());
 }
+
+#[test]
+fn a_vault_from_a_newer_version_is_reported_and_left_untouched() {
+    let machine = unlocked(LONG);
+    machine.app.lock().unwrap();
+    let path = machine.dir.path().join("home/vault.db");
+    let mut vault = fs::read(&path).unwrap();
+    // The schema version, as every SQLite file stores it.
+    vault[60..64].copy_from_slice(&1000u32.to_be_bytes());
+    fs::write(&path, &vault).unwrap();
+
+    let errors = [
+        machine.app.vault_state().unwrap_err(),
+        machine.app.unlock(password(PASSWORD)).unwrap_err(),
+    ];
+    for error in errors {
+        assert_eq!(error.kind, Kind::NewerVault);
+        assert!(error.message.contains("newer version of Kryv"));
+    }
+    assert!(fs::read(&path).unwrap() == vault);
+}

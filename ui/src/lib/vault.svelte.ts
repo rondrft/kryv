@@ -4,7 +4,7 @@ import { api, asFailure, type Detection, type Failure, type Project } from "./ap
 import { transition } from "./motion";
 
 export type Screen =
-  | { name: "loading" | "create" | "unlock" | "projects" | "security" }
+  | { name: "loading" | "create" | "unlock" | "newer" | "projects" | "security" }
   | { name: "recoveryKey"; key: string }
   | { name: "detail"; project: string }
   | { name: "restore"; step: "backup" | "match"; isFresh: boolean };
@@ -67,15 +67,22 @@ class Vault {
 
   /** Asks whether the vault is still unlocked, which another program may have changed. */
   async check() {
-    const state = await this.attempt(() => api.vaultState());
+    const state = await this.attempt(
+      () => api.vaultState(),
+      (failure) => {
+        if (failure.kind !== "newerVault") return false;
+        if (this.screen.name !== "newer") this.locked("newer");
+        return true;
+      },
+    );
     if (!state) return;
     if (state.unlocked) {
       this.deadline = performance.now() + state.remaining * 1000;
-      if (this.screen.name === "loading" || this.screen.name === "unlock") {
+      if (["loading", "unlock", "newer"].includes(this.screen.name)) {
         this.screen = { name: "projects" };
       }
       if (this.isOpen) await this.refresh();
-    } else if (this.isOpen || this.screen.name === "loading") {
+    } else if (this.isOpen || ["loading", "newer"].includes(this.screen.name)) {
       this.locked(state.exists ? "unlock" : "create");
     }
   }
@@ -98,7 +105,7 @@ class Vault {
     this.locked();
   }
 
-  locked(name: "unlock" | "create" = "unlock") {
+  locked(name: "unlock" | "create" | "newer" = "unlock") {
     this.isConcealed = true;
     this.notice = null;
     this.canResetPassword = false;

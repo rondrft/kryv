@@ -22,6 +22,19 @@ pub(crate) fn configure(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Rejects a vault that this version cannot read, without writing to it.
+pub(crate) fn check(conn: &Connection) -> Result<()> {
+    let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 0 {
+        // Its creation never finished.
+        return Err(Error::NotAVault);
+    }
+    if !(1..=i64::from(LATEST)).contains(&version) {
+        return Err(Error::UnsupportedVersion);
+    }
+    Ok(())
+}
+
 pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current: u32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;

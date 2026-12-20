@@ -124,6 +124,7 @@ fn hint(error: &Error) -> Option<String> {
         Error::NoVault => "create one with `kryv init`, or restore a backup with `kryv import`",
         Error::VaultExists => "to replace it with a backup, use `kryv import --replace`",
         Error::Locked | Error::SessionExpired => "unlock it with `kryv unlock`",
+        Error::Vault(VaultError::UnsupportedVersion) => "update Kryv to open it",
         Error::ProjectNotFound(_) => "see them with `kryv project list`, or add `--deleted`",
         Error::AmbiguousProject(..) => "use the start of the id instead of the name",
         Error::NotAProject(_) => "go to the project folder, or add it with `kryv project add`",

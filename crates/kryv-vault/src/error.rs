@@ -20,7 +20,7 @@ pub enum Error {
     #[error("the file is not a Kryv vault")]
     NotAVault,
     /// The vault was written by a newer version of Kryv.
-    #[error("the vault was created by a newer version of Kryv")]
+    #[error("the vault needs a newer version of Kryv, and nothing in it was changed")]
     UnsupportedVersion,
     /// The record does not exist or was deleted.
     #[error("record not found")]

@@ -24,6 +24,8 @@ pub enum Kind {
     VaultChanged,
     /// Something changed after the user reviewed it.
     Stale,
+    /// The vault was written by a newer version of Kryv.
+    NewerVault,
     /// Git tracks a private file.
     Tracked,
     /// Anything else.
@@ -78,6 +80,7 @@ impl From<Error> for Failure {
             Error::DiskChanged(_) => Kind::DiskChanged,
             Error::VaultChanged(_) => Kind::VaultChanged,
             Error::ChangedMeanwhile | Error::Vault(VaultError::Conflict { .. }) => Kind::Stale,
+            Error::Vault(VaultError::UnsupportedVersion) => Kind::NewerVault,
             Error::TrackedByGit(_) => Kind::Tracked,
             _ => Kind::Other,
         };

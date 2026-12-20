@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use kryv_crypto::{KdfParams, RecoveryKey, SessionKey, SessionWindow, VaultKey, WrappedKey};
+use rusqlite::config::DbConfig;
 use rusqlite::{
     Connection, ErrorCode, OpenFlags, Savepoint, Transaction, TransactionBehavior, params,
 };
@@ -80,7 +81,9 @@ impl LockedVault {
     pub fn open(path: &Path) -> Result<Self> {
         std::fs::metadata(path)?;
         let mut conn = connect(path)?;
-        // Checked before anything writes, so a foreign database is left untouched.
+        // Nothing may write until the file is known to be a vault that this version understands.
+        // Without this, closing the connection would still fold the write-ahead log into it.
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         let application_id: i32 = conn
             .pragma_query_value(None, "application_id", |row| row.get(0))
             .map_err(|error| match error.sqlite_error_code() {
@@ -90,9 +93,11 @@ impl LockedVault {
         if application_id != APPLICATION_ID {
             return Err(Error::NotAVault);
         }
+        schema::check(&conn)?;
+        read_header(&conn)?;
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         schema::configure(&conn)?;
         schema::migrate(&mut conn)?;
-        read_header(&conn)?;
         Ok(Self { conn })
     }
 

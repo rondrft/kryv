@@ -7,6 +7,7 @@ use std::fs;
 use common::{PASSWORD, TestVault, password, project, variable};
 use kryv_vault::{Error, LockedVault};
 use rusqlite::Connection;
+use rusqlite::config::DbConfig;
 use secrecy::{ExposeSecret, SecretString};
 
 #[test]
@@ -148,17 +149,32 @@ fn files_that_are_not_vaults_are_rejected_and_left_untouched() {
 }
 
 #[test]
-fn newer_vault_formats_are_rejected() {
+fn newer_vault_formats_are_rejected_and_left_untouched() {
     for change in [
         "UPDATE vault_header SET format_version = 2",
         "PRAGMA user_version = 1000",
+        // What another version might do to the parts that this one reads.
+        "PRAGMA user_version = 1000; DROP TABLE vault_header",
+        "PRAGMA user_version = 1000; PRAGMA journal_mode = DELETE",
+        "PRAGMA user_version = -1",
     ] {
-        let test = TestVault::new();
-        test.raw().execute_batch(change).unwrap();
-        assert!(matches!(
-            LockedVault::open(&test.path),
-            Err(Error::UnsupportedVersion)
-        ));
+        for has_pending_log in [false, true] {
+            let test = TestVault::new();
+            let path = test.path.clone();
+            let raw = test.raw();
+            raw.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, has_pending_log)
+                .unwrap();
+            drop(test.vault);
+            raw.execute_batch(change).unwrap();
+            drop(raw);
+
+            let log = path.with_extension("kryvdb-wal");
+            let before = (fs::read(&path).unwrap(), fs::read(&log).unwrap_or_default());
+            let opened = LockedVault::open(&path);
+            assert!(matches!(opened, Err(Error::UnsupportedVersion)), "{change}");
+            let after = (fs::read(&path).unwrap(), fs::read(&log).unwrap_or_default());
+            assert!(before == after, "{change}");
+        }
     }
 }
 
