@@ -1,0 +1,20 @@
+/// Result alias for this crate.
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Failures while looking at a project folder.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// No git executable was found in the absolute folders of `PATH`.
+    #[error("git is not installed or not in PATH")]
+    GitMissing,
+    /// Git refused to answer, for example because another user owns the repository.
+    #[error("git could not read the repository")]
+    GitFailed,
+    /// The folder could not be read or written.
+    #[error("cannot access the project folder")]
+    Io(#[from] std::io::Error),
+    /// The vault failed.
+    #[error(transparent)]
+    Vault(#[from] kryv_vault::Error),
+}
