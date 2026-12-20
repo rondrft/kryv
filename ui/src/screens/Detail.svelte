@@ -179,11 +179,19 @@
         </div>
       {:else}
         <div class="table card">
-          <p class="none muted">
-            {project.status === "notStored"
-              ? "Save the files of this project to see their variables here."
-              : "This project has no variable files."}
-          </p>
+          {#if project.status === "notStored"}
+            <div class="unsaved">
+              <h2>Nothing saved yet</h2>
+              <p class="muted">
+                Save {list(project.affected)} to the vault to see the variables here.
+              </p>
+              <button class="button primary" disabled={isBusy} onclick={() => preview(false)}>
+                Save to vault…
+              </button>
+            </div>
+          {:else}
+            <p class="none muted">This project has no variable files.</p>
+          {/if}
         </div>
       {/if}
     </div>
@@ -494,6 +502,18 @@
 
   .none {
     padding: 22px;
+  }
+
+  .unsaved {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    padding: 44px 24px;
+    text-align: center;
+  }
+
+  .unsaved .button {
+    margin-top: 10px;
   }
 
   .missing {
