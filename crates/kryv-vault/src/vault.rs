@@ -113,13 +113,22 @@ impl LockedVault {
         })
     }
 
-    /// Unlocks the vault with a session made by [`Vault::seal_session`].
+    /// Unlocks the vault with a session made by [`Vault::seal_session`]. Also returns how long
+    /// the session still lasts.
     pub fn unlock_with_session(
         self,
         sealed: &[u8],
         key: &SessionKey,
-    ) -> Result<Vault, UnlockError> {
-        self.unlock_with(|header| VaultKey::open_session(sealed, key, &header.wrapped_vk, now_ms()))
+    ) -> Result<(Vault, Duration), UnlockError> {
+        let mut remaining = Duration::ZERO;
+        let vault = self.unlock_with(|header| {
+            let now = now_ms();
+            let (key, window) = VaultKey::open_session(sealed, key, &header.wrapped_vk, now)?;
+            let left = window.expires_at.saturating_sub(now);
+            remaining = Duration::from_millis(left.try_into().unwrap_or(0));
+            Ok(key)
+        })?;
+        Ok((vault, remaining))
     }
 
     fn unlock_with(

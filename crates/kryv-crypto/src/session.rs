@@ -65,7 +65,12 @@ impl VaultKey {
     }
 
     /// Recovers the key from a session, unless `now` is outside its window.
-    pub fn open_session(sealed: &[u8], key: &SessionKey, context: &[u8], now: i64) -> Result<Self> {
+    pub fn open_session(
+        sealed: &[u8],
+        key: &SessionKey,
+        context: &[u8],
+        now: i64,
+    ) -> Result<(Self, SessionWindow)> {
         let plaintext = aead::open(
             &subkey(&key.0, SESSION_KEK_INFO)?,
             &[SESSION_AAD, context].concat(),
@@ -73,10 +78,14 @@ impl VaultKey {
         )?;
         let (issued_at, rest) = plaintext.split_first_chunk().ok_or(Error::Decrypt)?;
         let (expires_at, vault_key) = rest.split_first_chunk().ok_or(Error::Decrypt)?;
+        let window = SessionWindow {
+            issued_at: i64::from_le_bytes(*issued_at),
+            expires_at: i64::from_le_bytes(*expires_at),
+        };
         // The lower bound stops a clock set back from extending the session.
-        if !(i64::from_le_bytes(*issued_at)..i64::from_le_bytes(*expires_at)).contains(&now) {
+        if !(window.issued_at..window.expires_at).contains(&now) {
             return Err(Error::SessionExpired);
         }
-        Self::from_slice(vault_key)
+        Ok((Self::from_slice(vault_key)?, window))
     }
 }

@@ -172,7 +172,7 @@ fn sessions_expire_and_end_with_the_password() {
     let vault = test.vault.lock();
     let failure = vault.unlock_with_session(&expired, &key).unwrap_err();
     assert!(matches!(failure.error, Error::SessionExpired));
-    test.vault = failure.vault.unlock_with_session(&session, &key).unwrap();
+    test.vault = failure.vault.unlock_with_session(&session, &key).unwrap().0;
 
     let other = TestVault::new();
     let failure = other.vault.lock().unlock_with_session(&session, &key);

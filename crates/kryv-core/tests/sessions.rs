@@ -188,3 +188,45 @@ fn damaged_backups_are_rejected() {
     assert!(machine.kryv.import(&backup, credential, true).is_err());
     machine.open();
 }
+
+#[test]
+fn the_password_changes_with_either_credential() {
+    let machine = unlocked();
+    let (old, new) = (password(), SecretString::from("fake cedar lantern orbit"));
+    let recovery = Credential::Recovery(&machine.recovery);
+
+    let wrong = SecretString::from("not the password");
+    let result = machine
+        .kryv
+        .change_password(Credential::Password(&wrong), &new);
+    assert!(matches!(
+        result,
+        Err(Error::Vault(kryv_vault::Error::InvalidCredentials))
+    ));
+    let weak = SecretString::from("x9$Kq!2vZ");
+    let result = machine.kryv.change_password(recovery, &weak);
+    assert!(matches!(result, Err(Error::WeakPassword(Some(hint))) if hint.contains("12")));
+    machine.open();
+
+    machine.kryv.change_password(recovery, &new).unwrap();
+    machine.open();
+    machine.kryv.lock().unwrap();
+    assert!(machine.kryv.unlock(Credential::Password(&old)).is_err());
+    let credential = Credential::Password(&new);
+    machine.kryv.change_password(credential, &old).unwrap();
+    assert!(matches!(machine.kryv.open(), Err(Error::Locked)));
+    machine.kryv.unlock(recovery).unwrap();
+    machine.kryv.unlock(Credential::Password(&old)).unwrap();
+}
+
+#[test]
+fn background_work_does_not_renew_the_session() {
+    let machine = unlocked();
+    let sealed = fs::read(machine.session()).unwrap();
+    let (_, remaining) = machine.kryv.peek().unwrap();
+    assert!(remaining <= Duration::from_secs(15 * 60));
+    assert!(remaining > Duration::from_secs(14 * 60));
+    assert_eq!(fs::read(machine.session()).unwrap(), sealed);
+    machine.open();
+    assert_ne!(fs::read(machine.session()).unwrap(), sealed);
+}

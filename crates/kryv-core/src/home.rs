@@ -14,6 +14,9 @@ use crate::{Error, Result, Workspace};
 /// How long the vault stays unlocked without being used.
 const SESSION: Duration = Duration::from_secs(15 * 60);
 
+/// Shortest master password accepted, in characters.
+const MIN_PASSWORD: usize = 12;
+
 const VAULT: &str = "vault.db";
 const SESSION_FILE: &str = "session";
 const DEVICE_FILE: &str = "device";
@@ -121,6 +124,26 @@ impl Kryv {
     /// minutes.
     pub fn unlock(&self, credential: Credential<'_>) -> Result<()> {
         let vault = credential.unlock(self.open_locked()?)?;
+        self.start_session(&vault)
+    }
+
+    /// Replaces the master password. Always asks for a credential, even if the vault is
+    /// unlocked, so that an unattended computer is not enough to take the vault over. The
+    /// recovery key stays valid, and an unlocked vault stays unlocked.
+    pub fn change_password(&self, current: Credential<'_>, new: &SecretString) -> Result<()> {
+        check_password(new)?;
+        let was_unlocked = self.peek().is_ok();
+        let mut vault = current.unlock(self.open_locked()?)?;
+        vault.change_password(new)?;
+        // The change ended the old session, which is tied to the wrapped key.
+        if was_unlocked {
+            self.start_session(&vault)
+        } else {
+            self.lock()
+        }
+    }
+
+    fn start_session(&self, vault: &Vault) -> Result<()> {
         let key = SessionKey::generate()?;
         let sealed = vault.seal_session(&key, SESSION)?;
         // Key first: a session without its key is useless, and the opposite order could leave
@@ -146,6 +169,19 @@ impl Kryv {
     /// Opens the unlocked vault and renews the session. Never asks for a password: if the vault
     /// is locked, this fails.
     pub fn open(&self) -> Result<Workspace> {
+        let (workspace, key, _) = self.resume()?;
+        self.write_session(&workspace.vault.seal_session(&key, SESSION)?)?;
+        Ok(workspace)
+    }
+
+    /// Opens the unlocked vault without renewing the session, for work that the user did not ask
+    /// for. Also returns how long the session still lasts.
+    pub fn peek(&self) -> Result<(Workspace, Duration)> {
+        let (workspace, _, remaining) = self.resume()?;
+        Ok((workspace, remaining))
+    }
+
+    fn resume(&self) -> Result<(Workspace, SessionKey, Duration)> {
         let vault = self.open_locked()?;
         let sealed = match fs::read(self.home.join(SESSION_FILE)) {
             Ok(sealed) => sealed,
@@ -159,13 +195,12 @@ impl Kryv {
         let opened = SessionKey::from_bytes(&key)
             .map_err(Error::from)
             .and_then(|key| match vault.unlock_with_session(&sealed, &key) {
-                Ok(vault) => Ok((vault, key)),
+                Ok((vault, remaining)) => Ok((vault, key, remaining)),
                 Err(UnlockError { error, .. }) => Err(error.into()),
             });
         match opened {
-            Ok((vault, key)) => {
-                self.write_session(&vault.seal_session(&key, SESSION)?)?;
-                Ok(Workspace::new(vault, self.device()?))
+            Ok((vault, key, remaining)) => {
+                Ok((Workspace::new(vault, self.device()?), key, remaining))
             }
             Err(error) => {
                 self.lock()?;
@@ -286,18 +321,49 @@ impl Kryv {
     }
 }
 
-/// Rejects passwords that could be guessed from a stolen vault.
-pub fn check_password(password: &SecretString) -> Result<()> {
-    let estimate = zxcvbn::zxcvbn(password.expose_secret(), &["kryv"]);
-    if u8::from(estimate.score()) >= 3 {
-        return Ok(());
+/// How hard a password is to guess.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Strength {
+    /// From 0, trivial, to 4, very strong.
+    pub score: u8,
+    /// Whether it can be used as the master password.
+    pub is_enough: bool,
+    /// How to improve it.
+    pub hint: Option<String>,
+}
+
+/// Estimates how hard a password is to guess from a stolen vault.
+pub fn password_strength(password: &SecretString) -> Strength {
+    let password = password.expose_secret();
+    let estimate = zxcvbn::zxcvbn(password, &["kryv"]);
+    let score = u8::from(estimate.score());
+    if password.chars().count() < MIN_PASSWORD {
+        return Strength {
+            score,
+            is_enough: false,
+            hint: Some(format!("Use at least {MIN_PASSWORD} characters.")),
+        };
     }
     let feedback = estimate.feedback();
     let hint = feedback.and_then(|feedback| {
         let suggestion = feedback.suggestions().first().map(ToString::to_string);
         feedback.warning().map(|w| w.to_string()).or(suggestion)
     });
-    Err(Error::WeakPassword(hint))
+    Strength {
+        score,
+        is_enough: score >= 3,
+        hint,
+    }
+}
+
+/// Rejects passwords that are too short or too easy to guess.
+pub fn check_password(password: &SecretString) -> Result<()> {
+    let strength = password_strength(password);
+    if strength.is_enough {
+        Ok(())
+    } else {
+        Err(Error::WeakPassword(strength.hint))
+    }
 }
 
 fn check_backup(path: &Path, credential: Credential<'_>) -> Result<usize> {

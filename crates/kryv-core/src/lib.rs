@@ -10,7 +10,10 @@ mod sync;
 mod workspace;
 
 pub use error::{Error, Result};
-pub use home::{Credential, ImportReport, Kryv, SecretStore, SystemStore, check_password};
+pub use home::{
+    Credential, ImportReport, Kryv, SecretStore, Strength, SystemStore, check_password,
+    password_strength,
+};
 pub use kryv_crypto::RecoveryKey;
 pub use kryv_inject::{Duplicate, Guard, ParseError, run};
 pub use kryv_project::{Match, Signal, Signals};

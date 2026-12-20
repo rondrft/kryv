@@ -20,7 +20,8 @@ fn a_session_opens_only_inside_its_window() {
     let stored = SessionKey::from_bytes(session.expose()).unwrap();
 
     for now in [1_000, 1_999] {
-        let opened = VaultKey::open_session(&sealed, &stored, b"vault", now).unwrap();
+        let (opened, window) = VaultKey::open_session(&sealed, &stored, b"vault", now).unwrap();
+        assert_eq!(window, WINDOW);
         assert_eq!(probe(&opened), probe(&key));
     }
     for now in [i64::MIN, 999, 2_000, i64::MAX] {
