@@ -1,10 +1,11 @@
 use kryv_crypto::Aad;
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use secrecy::{ExposeSecret, SecretString};
 
 use super::audit::{self, AuditAction, AuditObject};
 use super::{check_rev, env_file};
 use crate::codec::{self, Malformed};
+use crate::id::DeletionId;
 use crate::seal::{Keys, now_ms};
 use crate::{EnvFileId, Error, Result, VariableId, Vault, VersionId};
 
@@ -82,7 +83,7 @@ impl Variables<'_> {
         };
         let (tx, keys) = self.vault.write()?;
         env_file::load(&tx, keys, env_file_id)?;
-        save(&tx, keys, &variable, false)?;
+        save(&tx, keys, &variable, None)?;
         audit::record(
             &tx,
             keys,
@@ -104,7 +105,7 @@ impl Variables<'_> {
         let (conn, keys) = self.vault.read();
         Ok(list(conn, keys, env_file_id)?
             .into_iter()
-            .filter_map(|(variable, deleted)| (!deleted).then_some(variable))
+            .filter_map(|(variable, deleted)| deleted.is_none().then_some(variable))
             .collect())
     }
 
@@ -113,7 +114,7 @@ impl Variables<'_> {
         let (conn, keys) = self.vault.read();
         Ok(list(conn, keys, env_file_id)?
             .into_iter()
-            .filter(|(_, deleted)| *deleted)
+            .filter(|(_, deleted)| deleted.is_some())
             .map(|(variable, _)| DeletedVariable {
                 id: variable.id,
                 rev: variable.rev,
@@ -145,7 +146,7 @@ impl Variables<'_> {
         let (tx, keys) = self.vault.write()?;
         let variable = load_live(&tx, keys, id)?;
         check_rev(expected_rev, variable.rev)?;
-        delete(&tx, keys, variable)?;
+        delete(&tx, keys, variable, DeletionId::generate()?)?;
         tx.commit()?;
         Ok(())
     }
@@ -154,18 +155,7 @@ impl Variables<'_> {
     pub fn history(&self, id: VariableId) -> Result<Vec<VariableVersion>> {
         let (conn, keys) = self.vault.read();
         load(conn, keys, id)?;
-        let mut statement = conn.prepare(
-            "SELECT id, payload, changed_at FROM variable_version
-             WHERE variable_id = ?1 ORDER BY rowid DESC",
-        )?;
-        let rows = statement.query_map([id], |row| {
-            Ok((row.get(0)?, row.get::<_, Vec<u8>>(1)?, row.get(2)?))
-        })?;
-        rows.map(|row| {
-            let (version_id, payload, changed_at) = row?;
-            open_version(keys, version_id, id, changed_at, &payload)
-        })
-        .collect()
+        history(conn, keys, id)
     }
 
     /// Makes a previous value current again, undeleting the variable if needed.
@@ -192,10 +182,10 @@ impl Variables<'_> {
             value: open_version(keys, version_id, id, changed_at, &payload)?.value,
             ..current.data.clone()
         };
-        let variable = if deleted {
+        let variable = if deleted.is_some() {
             // The value was moved to the history on deletion; there is nothing to archive.
             let variable = next(current, data);
-            save(&tx, keys, &variable, false)?;
+            save(&tx, keys, &variable, None)?;
             variable
         } else {
             replace(&tx, keys, current, data)?
@@ -234,13 +224,13 @@ impl Sealed {
             .int(self.deleted)
     }
 
-    fn open(self, keys: &Keys) -> Result<(Variable, bool)> {
-        let data = keys.open(
+    fn open(self, keys: &Keys) -> Result<(Variable, Option<DeletionId>)> {
+        let (data, deletion) = keys.open(
             TABLE,
             &self.aad(),
             &self.payload,
-            |[key, value, description, is_secret]| {
-                Ok(VariableData {
+            |[key, value, description, is_secret, deletion]| {
+                let data = VariableData {
                     key: codec::text(key)?.to_owned(),
                     value: SecretString::from(codec::text(value)?),
                     description: codec::optional_text(description)?,
@@ -249,7 +239,8 @@ impl Sealed {
                         1 => true,
                         _ => return Err(Malformed),
                     },
-                })
+                };
+                Ok((data, codec::deletion(self.deleted, deletion)?))
             },
         )?;
         let variable = Variable {
@@ -259,21 +250,63 @@ impl Sealed {
             updated_at: self.updated_at,
             data,
         };
-        Ok((variable, self.deleted != 0))
+        Ok((variable, deletion))
     }
 }
 
 /// Marks every variable of an env file as deleted.
-pub(super) fn delete_all(tx: &Transaction<'_>, keys: &Keys, env_file_id: EnvFileId) -> Result<()> {
+pub(super) fn delete_all(
+    tx: &Connection,
+    keys: &Keys,
+    env_file_id: EnvFileId,
+    deletion: DeletionId,
+) -> Result<()> {
     for (variable, deleted) in list(tx, keys, env_file_id)? {
-        if !deleted {
-            delete(tx, keys, variable)?;
+        if deleted.is_none() {
+            delete(tx, keys, variable, deletion)?;
         }
     }
     Ok(())
 }
 
-fn load(conn: &Connection, keys: &Keys, id: VariableId) -> Result<(Variable, bool)> {
+/// Brings back the variables of an env file that were deleted by `deletion`.
+pub(super) fn restore_all(
+    tx: &Connection,
+    keys: &Keys,
+    env_file_id: EnvFileId,
+    deletion: DeletionId,
+) -> Result<()> {
+    for (variable, deleted_by) in list(tx, keys, env_file_id)? {
+        if deleted_by == Some(deletion) {
+            let id = variable.id;
+            // Deleting a variable always archives its value, so the newest entry is that value.
+            let last = history(tx, keys, id)?.into_iter().next();
+            let data = VariableData {
+                value: last
+                    .ok_or(Error::Integrity {
+                        table: VERSION_TABLE,
+                    })?
+                    .value,
+                ..variable.data.clone()
+            };
+            save(tx, keys, &next(variable, data), None)?;
+            audit::record(tx, keys, AuditAction::Restored, AuditObject::Variable(id))?;
+        }
+    }
+    Ok(())
+}
+
+/// Decrypts every variable and its history, deleted ones included.
+pub(super) fn verify(conn: &Connection, keys: &Keys) -> Result<()> {
+    let mut statement = conn.prepare(&format!("SELECT {COLUMNS} FROM variable"))?;
+    for row in statement.query_map([], Sealed::from_row)? {
+        let (variable, _) = row?.open(keys)?;
+        history(conn, keys, variable.id)?;
+    }
+    Ok(())
+}
+
+fn load(conn: &Connection, keys: &Keys, id: VariableId) -> Result<(Variable, Option<DeletionId>)> {
     conn.query_row(
         &format!("SELECT {COLUMNS} FROM variable WHERE id = ?1"),
         [id],
@@ -286,12 +319,16 @@ fn load(conn: &Connection, keys: &Keys, id: VariableId) -> Result<(Variable, boo
 
 fn load_live(conn: &Connection, keys: &Keys, id: VariableId) -> Result<Variable> {
     match load(conn, keys, id)? {
-        (variable, false) => Ok(variable),
-        (_, true) => Err(Error::NotFound),
+        (variable, None) => Ok(variable),
+        (_, Some(_)) => Err(Error::NotFound),
     }
 }
 
-fn list(conn: &Connection, keys: &Keys, env_file_id: EnvFileId) -> Result<Vec<(Variable, bool)>> {
+fn list(
+    conn: &Connection,
+    keys: &Keys,
+    env_file_id: EnvFileId,
+) -> Result<Vec<(Variable, Option<DeletionId>)>> {
     let mut statement = conn.prepare(&format!(
         "SELECT {COLUMNS} FROM variable WHERE env_file_id = ?1 ORDER BY rowid"
     ))?;
@@ -309,7 +346,7 @@ fn next(current: Variable, data: VariableData) -> Variable {
 }
 
 fn replace(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     keys: &Keys,
     current: Variable,
     data: VariableData,
@@ -318,18 +355,18 @@ fn replace(
         archive(tx, keys, &current)?;
     }
     let variable = next(current, data);
-    save(tx, keys, &variable, false)?;
+    save(tx, keys, &variable, None)?;
     Ok(variable)
 }
 
-fn delete(tx: &Transaction<'_>, keys: &Keys, variable: Variable) -> Result<()> {
+fn delete(tx: &Connection, keys: &Keys, variable: Variable, deletion: DeletionId) -> Result<()> {
     archive(tx, keys, &variable)?;
     let data = VariableData {
         value: SecretString::default(),
         ..variable.data.clone()
     };
     let tombstone = next(variable, data);
-    save(tx, keys, &tombstone, true)?;
+    save(tx, keys, &tombstone, Some(deletion))?;
     audit::record(
         tx,
         keys,
@@ -338,7 +375,12 @@ fn delete(tx: &Transaction<'_>, keys: &Keys, variable: Variable) -> Result<()> {
     )
 }
 
-fn save(tx: &Transaction<'_>, keys: &Keys, variable: &Variable, deleted: bool) -> Result<()> {
+fn save(
+    tx: &Connection,
+    keys: &Keys,
+    variable: &Variable,
+    deletion: Option<DeletionId>,
+) -> Result<()> {
     let data = &variable.data;
     let mut row = Sealed {
         id: variable.id,
@@ -346,7 +388,7 @@ fn save(tx: &Transaction<'_>, keys: &Keys, variable: &Variable, deleted: bool) -
         payload: Vec::new(),
         rev: variable.rev,
         updated_at: variable.updated_at,
-        deleted: deleted.into(),
+        deleted: deletion.is_some().into(),
     };
     row.payload = keys.seal(
         &row.aad(),
@@ -355,6 +397,7 @@ fn save(tx: &Transaction<'_>, keys: &Keys, variable: &Variable, deleted: bool) -
             Some(data.value.expose_secret().as_bytes()),
             data.description.as_deref().map(str::as_bytes),
             Some(&[data.is_secret.into()]),
+            deletion.as_ref().map(|id| id.as_bytes().as_slice()),
         ],
     )?;
     tx.execute(
@@ -378,7 +421,7 @@ fn save(tx: &Transaction<'_>, keys: &Keys, variable: &Variable, deleted: bool) -
 }
 
 /// Adds the current value of a variable to its history.
-fn archive(tx: &Transaction<'_>, keys: &Keys, variable: &Variable) -> Result<()> {
+fn archive(tx: &Connection, keys: &Keys, variable: &Variable) -> Result<()> {
     let id = VersionId::generate()?;
     let changed_at = now_ms();
     let payload = keys.seal(
@@ -416,4 +459,19 @@ fn open_version(
         changed_at,
         value,
     })
+}
+
+fn history(conn: &Connection, keys: &Keys, id: VariableId) -> Result<Vec<VariableVersion>> {
+    let mut statement = conn.prepare(
+        "SELECT id, payload, changed_at FROM variable_version
+         WHERE variable_id = ?1 ORDER BY rowid DESC",
+    )?;
+    let rows = statement.query_map([id], |row| {
+        Ok((row.get(0)?, row.get::<_, Vec<u8>>(1)?, row.get(2)?))
+    })?;
+    rows.map(|row| {
+        let (version_id, payload, changed_at) = row?;
+        open_version(keys, version_id, id, changed_at, &payload)
+    })
+    .collect()
 }

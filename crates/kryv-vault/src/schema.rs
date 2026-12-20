@@ -36,6 +36,19 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
+/// Whether the database has exactly the objects created by the migrations.
+pub(crate) fn is_pristine(conn: &Connection) -> Result<bool> {
+    let mut reference = Connection::open_in_memory()?;
+    migrate(&mut reference)?;
+    Ok(objects(conn)? == objects(&reference)?)
+}
+
+fn objects(conn: &Connection) -> Result<Vec<(String, String, Option<String>)>> {
+    let mut statement = conn.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY name")?;
+    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

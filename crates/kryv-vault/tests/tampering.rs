@@ -21,6 +21,8 @@ fn read(vault: &mut Vault, table: &str, device: DeviceId, ids: &Ids) -> Result<(
         "variable" => vault.variables().get(ids.variable).map(drop),
         "variable_version" => vault.variables().history(ids.variable).map(drop),
         "project_location" => vault.locations().get(ids.project, device).map(drop),
+        "env_file_state" => vault.file_states().get(ids.file, device).map(drop),
+        "scan_root" => vault.scan_roots().list().map(drop),
         "audit_event" => vault.audit().recent(100).map(drop),
         _ => unreachable!(),
     }
@@ -50,6 +52,11 @@ fn every_stored_column_is_authenticated() {
         .locations()
         .set(project.id, device, r"C:\Projects\carrito")
         .unwrap();
+    test.vault
+        .file_states()
+        .set(file.id, device, &[7; 32])
+        .unwrap();
+    test.vault.scan_roots().set(r"C:\Projects", 3).unwrap();
     let ids = Ids {
         project: project.id,
         file: file.id,
@@ -64,7 +71,7 @@ fn every_stored_column_is_authenticated() {
     let truncate = "payload = substr(payload, 1, length(payload) - 1)";
     let payload = [flip_nonce, flip_body, flip_tag, truncate, "payload = x''"];
 
-    let columns: [(&str, &[&str]); 6] = [
+    let columns: [(&str, &[&str]); 8] = [
         (
             "project",
             &[
@@ -95,6 +102,8 @@ fn every_stored_column_is_authenticated() {
         ),
         ("variable_version", &["changed_at = changed_at + 1"]),
         ("project_location", &["last_seen = last_seen + 1"]),
+        ("env_file_state", &["written_at = written_at + 1"]),
+        ("scan_root", &["id = randomblob(16)"]),
         ("audit_event", &["at = at + 1", "id = id + 100"]),
     ];
 

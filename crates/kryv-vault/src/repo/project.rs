@@ -1,9 +1,10 @@
 use kryv_crypto::{Aad, IndexField};
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::audit::{self, AuditAction, AuditObject};
 use super::{check_rev, env_file};
 use crate::codec;
+use crate::id::DeletionId;
 use crate::seal::{Keys, now_ms};
 use crate::{Error, ProjectId, Result, Vault};
 
@@ -52,7 +53,7 @@ impl Projects<'_> {
             data,
         };
         let (tx, keys) = self.vault.write()?;
-        save(&tx, keys, &project, false)?;
+        save(&tx, keys, &project, None)?;
         audit::record(
             &tx,
             keys,
@@ -71,7 +72,12 @@ impl Projects<'_> {
 
     /// Returns all projects in creation order.
     pub fn list(&self) -> Result<Vec<Project>> {
-        self.select("1", [])
+        self.select("1", [], false)
+    }
+
+    /// Returns the deleted projects, which can be restored.
+    pub fn list_deleted(&self) -> Result<Vec<Project>> {
+        self.select("deleted <> 0", [], true)
     }
 
     /// Returns the projects with this normalized remote.
@@ -100,7 +106,7 @@ impl Projects<'_> {
             updated_at: now_ms(),
             data,
         };
-        save(&tx, keys, &project, false)?;
+        save(&tx, keys, &project, None)?;
         audit::record(&tx, keys, AuditAction::Updated, AuditObject::Project(id))?;
         tx.commit()?;
         Ok(project)
@@ -111,22 +117,45 @@ impl Projects<'_> {
         let (tx, keys) = self.vault.write()?;
         let mut project = load(&tx, keys, id)?;
         check_rev(expected_rev, project.rev)?;
-        env_file::delete_all(&tx, keys, id)?;
+        let deletion = DeletionId::generate()?;
+        env_file::delete_all(&tx, keys, id, deletion)?;
         tx.execute("DELETE FROM project_location WHERE project_id = ?1", [id])?;
         project.rev += 1;
         project.updated_at = now_ms();
-        save(&tx, keys, &project, true)?;
+        save(&tx, keys, &project, Some(deletion))?;
         audit::record(&tx, keys, AuditAction::Deleted, AuditObject::Project(id))?;
         tx.commit()?;
         Ok(())
     }
 
-    fn find(&self, filter: &str, field: IndexField, value: &str) -> Result<Vec<Project>> {
-        let (_, keys) = self.vault.read();
-        self.select(filter, [keys.index.blind_index(field, value.as_bytes())])
+    /// Brings back a deleted project with the env files and variables that were deleted along
+    /// with it. What had been deleted earlier stays deleted.
+    pub fn restore(&mut self, id: ProjectId, expected_rev: u32) -> Result<Project> {
+        let (tx, keys) = self.vault.write()?;
+        let (mut project, deletion) = load_any(&tx, keys, id)?;
+        let deletion = deletion.ok_or(Error::NotFound)?;
+        check_rev(expected_rev, project.rev)?;
+        project.rev += 1;
+        project.updated_at = now_ms();
+        save(&tx, keys, &project, None)?;
+        env_file::restore_all(&tx, keys, id, deletion)?;
+        audit::record(&tx, keys, AuditAction::Restored, AuditObject::Project(id))?;
+        tx.commit()?;
+        Ok(project)
     }
 
-    fn select(&self, filter: &str, params: impl rusqlite::Params) -> Result<Vec<Project>> {
+    fn find(&self, filter: &str, field: IndexField, value: &str) -> Result<Vec<Project>> {
+        let (_, keys) = self.vault.read();
+        let index = keys.index.blind_index(field, value.as_bytes());
+        self.select(filter, [index], false)
+    }
+
+    fn select(
+        &self,
+        filter: &str,
+        params: impl rusqlite::Params,
+        deleted: bool,
+    ) -> Result<Vec<Project>> {
         let (conn, keys) = self.vault.read();
         let mut statement = conn.prepare(&format!(
             "SELECT {COLUMNS} FROM project WHERE {filter} ORDER BY rowid"
@@ -134,8 +163,8 @@ impl Projects<'_> {
         let rows = statement.query_map(params, Sealed::from_row)?;
         let mut projects = Vec::new();
         for row in rows {
-            let (project, deleted) = row?.open(keys)?;
-            if !deleted {
+            let (project, deletion) = row?.open(keys)?;
+            if deletion.is_some() == deleted {
                 projects.push(project);
             }
         }
@@ -176,18 +205,19 @@ impl Sealed {
             .int(self.deleted)
     }
 
-    fn open(self, keys: &Keys) -> Result<(Project, bool)> {
-        let data = keys.open(
+    fn open(self, keys: &Keys) -> Result<(Project, Option<DeletionId>)> {
+        let (data, deletion) = keys.open(
             TABLE,
             &self.aad(),
             &self.payload,
-            |[name, remote, root_commit, notes]| {
-                Ok(ProjectData {
+            |[name, remote, root_commit, notes, deletion]| {
+                let data = ProjectData {
                     name: codec::text(name)?.to_owned(),
                     remote: codec::optional_text(remote)?,
                     root_commit: codec::optional_text(root_commit)?,
                     notes: codec::optional_text(notes)?,
-                })
+                };
+                Ok((data, codec::deletion(self.deleted, deletion)?))
             },
         )?;
         let project = Project {
@@ -196,26 +226,47 @@ impl Sealed {
             updated_at: self.updated_at,
             data,
         };
-        Ok((project, self.deleted != 0))
+        Ok((project, deletion))
     }
+}
+
+fn load_any(
+    conn: &Connection,
+    keys: &Keys,
+    id: ProjectId,
+) -> Result<(Project, Option<DeletionId>)> {
+    conn.query_row(
+        &format!("SELECT {COLUMNS} FROM project WHERE id = ?1"),
+        [id],
+        Sealed::from_row,
+    )
+    .optional()?
+    .ok_or(Error::NotFound)?
+    .open(keys)
+}
+
+/// Decrypts every project, deleted ones included.
+pub(super) fn verify(conn: &Connection, keys: &Keys) -> Result<()> {
+    let mut statement = conn.prepare(&format!("SELECT {COLUMNS} FROM project"))?;
+    for row in statement.query_map([], Sealed::from_row)? {
+        row?.open(keys)?;
+    }
+    Ok(())
 }
 
 pub(super) fn load(conn: &Connection, keys: &Keys, id: ProjectId) -> Result<Project> {
-    let sealed = conn
-        .query_row(
-            &format!("SELECT {COLUMNS} FROM project WHERE id = ?1"),
-            [id],
-            Sealed::from_row,
-        )
-        .optional()?
-        .ok_or(Error::NotFound)?;
-    match sealed.open(keys)? {
-        (project, false) => Ok(project),
-        (_, true) => Err(Error::NotFound),
+    match load_any(conn, keys, id)? {
+        (project, None) => Ok(project),
+        (_, Some(_)) => Err(Error::NotFound),
     }
 }
 
-fn save(tx: &Transaction<'_>, keys: &Keys, project: &Project, deleted: bool) -> Result<()> {
+fn save(
+    tx: &Connection,
+    keys: &Keys,
+    project: &Project,
+    deletion: Option<DeletionId>,
+) -> Result<()> {
     let data = &project.data;
     let index = |field, value: &Option<String>| {
         let value = value.as_ref()?;
@@ -228,7 +279,7 @@ fn save(tx: &Transaction<'_>, keys: &Keys, project: &Project, deleted: bool) -> 
         payload: Vec::new(),
         rev: project.rev,
         updated_at: project.updated_at,
-        deleted: deleted.into(),
+        deleted: deletion.is_some().into(),
     };
     row.payload = keys.seal(
         &row.aad(),
@@ -237,6 +288,7 @@ fn save(tx: &Transaction<'_>, keys: &Keys, project: &Project, deleted: bool) -> 
             data.remote.as_deref().map(str::as_bytes),
             data.root_commit.as_deref().map(str::as_bytes),
             data.notes.as_deref().map(str::as_bytes),
+            deletion.as_ref().map(|id| id.as_bytes().as_slice()),
         ],
     )?;
     tx.execute(

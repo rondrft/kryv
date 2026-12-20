@@ -1,0 +1,73 @@
+use std::io;
+use std::path::{Path, PathBuf};
+
+use rusqlite::Connection;
+
+use crate::vault::{connect, remove_files};
+use crate::{Error, Result, Vault, repo, schema};
+
+/// Tables that only make sense on the device that wrote them.
+const LOCAL_TABLES: [&str; 4] = [
+    "project_location",
+    "env_file_state",
+    "scan_root",
+    "audit_event",
+];
+
+impl Vault {
+    /// Writes an encrypted copy of the vault to `path`, which must not exist. It opens with the
+    /// same password and recovery key, and leaves out everything tied to this device.
+    pub fn export(&self, path: &Path) -> Result<()> {
+        if path.try_exists()? {
+            return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
+        }
+        let mut partial = path.as_os_str().to_owned();
+        partial.push(format!(
+            ".{:08x}.partial",
+            u32::from_le_bytes(kryv_crypto::random_bytes()?)
+        ));
+        let partial = PathBuf::from(partial);
+        let result = self
+            .copy_to(&partial)
+            .and_then(|()| Ok(std::fs::rename(&partial, path)?));
+        if result.is_err() {
+            remove_files(&partial);
+        }
+        result
+    }
+
+    /// Decrypts every synchronized record and checks the database structure. Meant for vaults
+    /// that come from outside, such as a backup.
+    pub fn verify(&self) -> Result<()> {
+        let (conn, keys) = self.read();
+        let report: String = conn.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
+        let mut foreign_keys = conn.prepare("PRAGMA foreign_key_check")?;
+        // A trigger or view added to the file would run as part of later writes.
+        if report != "ok" || foreign_keys.exists([])? || !schema::is_pristine(conn)? {
+            return Err(Error::Integrity { table: "schema" });
+        }
+        repo::verify(conn, keys)
+    }
+
+    fn copy_to(&self, path: &Path) -> Result<()> {
+        let target = path
+            .to_str()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+        self.read().0.execute("VACUUM INTO ?1", [target])?;
+        let copy = connect(path)?;
+        strip_local_data(&copy)?;
+        copy.close().map_err(|(_, error)| error)?;
+        Ok(())
+    }
+}
+
+fn strip_local_data(copy: &Connection) -> Result<()> {
+    // A single file is easier to move around than one with a write-ahead log.
+    copy.pragma_update(None, "journal_mode", "DELETE")?;
+    copy.pragma_update(None, "secure_delete", "ON")?;
+    for table in LOCAL_TABLES {
+        copy.execute(&format!("DELETE FROM {table}"), [])?;
+    }
+    copy.execute_batch("VACUUM")?;
+    Ok(())
+}

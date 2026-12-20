@@ -1,9 +1,10 @@
 use kryv_crypto::Aad;
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::audit::{self, AuditAction, AuditObject};
 use super::{check_rev, project, variable};
 use crate::codec;
+use crate::id::DeletionId;
 use crate::seal::{Keys, now_ms};
 use crate::{EnvFileId, Error, ProjectId, Result, Vault};
 
@@ -17,6 +18,8 @@ pub struct EnvFileData {
     pub path: String,
     /// Kind of environment, such as `local` or `production`.
     pub environment: String,
+    /// The file without its values: comments, order and quoting.
+    pub layout: Option<String>,
 }
 
 /// A stored env file.
@@ -52,7 +55,7 @@ impl EnvFiles<'_> {
         };
         let (tx, keys) = self.vault.write()?;
         project::load(&tx, keys, project_id)?;
-        save(&tx, keys, &file, false)?;
+        save(&tx, keys, &file, None)?;
         audit::record(
             &tx,
             keys,
@@ -91,7 +94,7 @@ impl EnvFiles<'_> {
             data,
             ..current
         };
-        save(&tx, keys, &file, false)?;
+        save(&tx, keys, &file, None)?;
         audit::record(&tx, keys, AuditAction::Updated, AuditObject::EnvFile(id))?;
         tx.commit()?;
         Ok(file)
@@ -102,7 +105,7 @@ impl EnvFiles<'_> {
         let (tx, keys) = self.vault.write()?;
         let file = load(&tx, keys, id)?;
         check_rev(expected_rev, file.rev)?;
-        delete(&tx, keys, file)?;
+        delete(&tx, keys, file, DeletionId::generate()?)?;
         tx.commit()?;
         Ok(())
     }
@@ -136,13 +139,20 @@ impl Sealed {
             .int(self.deleted)
     }
 
-    fn open(self, keys: &Keys) -> Result<(EnvFile, bool)> {
-        let data = keys.open(TABLE, &self.aad(), &self.payload, |[path, environment]| {
-            Ok(EnvFileData {
-                path: codec::text(path)?.to_owned(),
-                environment: codec::text(environment)?.to_owned(),
-            })
-        })?;
+    fn open(self, keys: &Keys) -> Result<(EnvFile, Option<DeletionId>)> {
+        let (data, deletion) = keys.open(
+            TABLE,
+            &self.aad(),
+            &self.payload,
+            |[path, environment, layout, deletion]| {
+                let data = EnvFileData {
+                    path: codec::text(path)?.to_owned(),
+                    environment: codec::text(environment)?.to_owned(),
+                    layout: codec::optional_text(layout)?,
+                };
+                Ok((data, codec::deletion(self.deleted, deletion)?))
+            },
+        )?;
         let file = EnvFile {
             id: self.id,
             project_id: self.project_id,
@@ -150,7 +160,7 @@ impl Sealed {
             updated_at: self.updated_at,
             data,
         };
-        Ok((file, self.deleted != 0))
+        Ok((file, deletion))
     }
 }
 
@@ -164,39 +174,81 @@ pub(super) fn load(conn: &Connection, keys: &Keys, id: EnvFileId) -> Result<EnvF
         .optional()?
         .ok_or(Error::NotFound)?;
     match sealed.open(keys)? {
-        (file, false) => Ok(file),
-        (_, true) => Err(Error::NotFound),
+        (file, None) => Ok(file),
+        (_, Some(_)) => Err(Error::NotFound),
     }
 }
 
 /// Marks every env file of a project as deleted.
-pub(super) fn delete_all(tx: &Transaction<'_>, keys: &Keys, project_id: ProjectId) -> Result<()> {
+pub(super) fn delete_all(
+    tx: &Connection,
+    keys: &Keys,
+    project_id: ProjectId,
+    deletion: DeletionId,
+) -> Result<()> {
     for file in list(tx, keys, project_id)? {
-        delete(tx, keys, file)?;
+        delete(tx, keys, file, deletion)?;
+    }
+    Ok(())
+}
+
+/// Brings back the env files of a project that were deleted by `deletion`.
+pub(super) fn restore_all(
+    tx: &Connection,
+    keys: &Keys,
+    project_id: ProjectId,
+    deletion: DeletionId,
+) -> Result<()> {
+    for (mut file, deleted_by) in list_any(tx, keys, project_id)? {
+        if deleted_by == Some(deletion) {
+            file.rev += 1;
+            file.updated_at = now_ms();
+            save(tx, keys, &file, None)?;
+            variable::restore_all(tx, keys, file.id, deletion)?;
+            audit::record(
+                tx,
+                keys,
+                AuditAction::Restored,
+                AuditObject::EnvFile(file.id),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Decrypts every env file, deleted ones included.
+pub(super) fn verify(conn: &Connection, keys: &Keys) -> Result<()> {
+    let mut statement = conn.prepare(&format!("SELECT {COLUMNS} FROM env_file"))?;
+    for row in statement.query_map([], Sealed::from_row)? {
+        row?.open(keys)?;
     }
     Ok(())
 }
 
 fn list(conn: &Connection, keys: &Keys, project_id: ProjectId) -> Result<Vec<EnvFile>> {
+    Ok(list_any(conn, keys, project_id)?
+        .into_iter()
+        .filter_map(|(file, deletion)| deletion.is_none().then_some(file))
+        .collect())
+}
+
+fn list_any(
+    conn: &Connection,
+    keys: &Keys,
+    project_id: ProjectId,
+) -> Result<Vec<(EnvFile, Option<DeletionId>)>> {
     let mut statement = conn.prepare(&format!(
         "SELECT {COLUMNS} FROM env_file WHERE project_id = ?1 ORDER BY rowid"
     ))?;
     let rows = statement.query_map([project_id], Sealed::from_row)?;
-    let mut files = Vec::new();
-    for row in rows {
-        let (file, deleted) = row?.open(keys)?;
-        if !deleted {
-            files.push(file);
-        }
-    }
-    Ok(files)
+    rows.map(|row| row?.open(keys)).collect()
 }
 
-fn delete(tx: &Transaction<'_>, keys: &Keys, mut file: EnvFile) -> Result<()> {
-    variable::delete_all(tx, keys, file.id)?;
+fn delete(tx: &Connection, keys: &Keys, mut file: EnvFile, deletion: DeletionId) -> Result<()> {
+    variable::delete_all(tx, keys, file.id, deletion)?;
     file.rev += 1;
     file.updated_at = now_ms();
-    save(tx, keys, &file, true)?;
+    save(tx, keys, &file, Some(deletion))?;
     audit::record(
         tx,
         keys,
@@ -205,20 +257,22 @@ fn delete(tx: &Transaction<'_>, keys: &Keys, mut file: EnvFile) -> Result<()> {
     )
 }
 
-fn save(tx: &Transaction<'_>, keys: &Keys, file: &EnvFile, deleted: bool) -> Result<()> {
+fn save(tx: &Connection, keys: &Keys, file: &EnvFile, deletion: Option<DeletionId>) -> Result<()> {
     let mut row = Sealed {
         id: file.id,
         project_id: file.project_id,
         payload: Vec::new(),
         rev: file.rev,
         updated_at: file.updated_at,
-        deleted: deleted.into(),
+        deleted: deletion.is_some().into(),
     };
     row.payload = keys.seal(
         &row.aad(),
         [
             Some(file.data.path.as_bytes()),
             Some(file.data.environment.as_bytes()),
+            file.data.layout.as_deref().map(str::as_bytes),
+            deletion.as_ref().map(|id| id.as_bytes().as_slice()),
         ],
     )?;
     tx.execute(

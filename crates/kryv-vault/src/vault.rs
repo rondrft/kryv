@@ -1,15 +1,20 @@
 use std::fs::OpenOptions;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use kryv_crypto::{KdfParams, RecoveryKey, VaultKey, WrappedKey};
-use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior, params};
+use kryv_crypto::{KdfParams, RecoveryKey, SessionKey, SessionWindow, VaultKey, WrappedKey};
+use rusqlite::{
+    Connection, ErrorCode, OpenFlags, Savepoint, Transaction, TransactionBehavior, params,
+};
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::repo::audit::{self, Audit, AuditAction, AuditObject};
 use crate::repo::env_file::EnvFiles;
+use crate::repo::file_state::FileStates;
 use crate::repo::location::Locations;
 use crate::repo::project::Projects;
+use crate::repo::scan_root::ScanRoots;
 use crate::repo::variable::Variables;
 use crate::schema::{self, APPLICATION_ID};
 use crate::seal::{Keys, now_ms};
@@ -29,6 +34,7 @@ pub struct LockedVault {
 pub struct Vault {
     conn: Connection,
     keys: Keys,
+    in_batch: bool,
 }
 
 struct Header {
@@ -62,7 +68,7 @@ impl LockedVault {
 
         OpenOptions::new().write(true).create_new(true).open(path)?;
         match initialize(path, &header, &keys) {
-            Ok(conn) => Ok((Vault { conn, keys }, recovery)),
+            Ok(conn) => Ok((Vault::new(conn, keys), recovery)),
             Err(error) => {
                 remove_files(path);
                 Err(error)
@@ -107,6 +113,15 @@ impl LockedVault {
         })
     }
 
+    /// Unlocks the vault with a session made by [`Vault::seal_session`].
+    pub fn unlock_with_session(
+        self,
+        sealed: &[u8],
+        key: &SessionKey,
+    ) -> Result<Vault, UnlockError> {
+        self.unlock_with(|header| VaultKey::open_session(sealed, key, &header.wrapped_vk, now_ms()))
+    }
+
     fn unlock_with(
         self,
         unwrap: impl FnOnce(&Header) -> kryv_crypto::Result<VaultKey>,
@@ -114,21 +129,64 @@ impl LockedVault {
         let keys = read_header(&self.conn).and_then(|header| {
             let key = unwrap(&header).map_err(|error| match error {
                 kryv_crypto::Error::Decrypt => Error::InvalidCredentials,
+                kryv_crypto::Error::SessionExpired => Error::SessionExpired,
                 error => error.into(),
             })?;
             Keys::new(key)
         });
         match keys {
-            Ok(keys) => Ok(Vault {
-                conn: self.conn,
-                keys,
-            }),
+            Ok(keys) => Ok(Vault::new(self.conn, keys)),
             Err(error) => Err(UnlockError { vault: self, error }),
         }
     }
 }
 
 impl Vault {
+    fn new(conn: Connection, keys: Keys) -> Self {
+        Self {
+            conn,
+            keys,
+            in_batch: false,
+        }
+    }
+
+    /// Encrypts the vault key so that the vault can be unlocked again with `key` for the next
+    /// `duration`. The session also ends when the password changes.
+    pub fn seal_session(&self, key: &SessionKey, duration: Duration) -> Result<Vec<u8>> {
+        let issued_at = now_ms();
+        let duration = i64::try_from(duration.as_millis()).unwrap_or(i64::MAX);
+        let window = SessionWindow {
+            issued_at,
+            expires_at: issued_at.saturating_add(duration),
+        };
+        let header = read_header(&self.conn)?;
+        Ok(self
+            .keys
+            .vault
+            .seal_session(key, &header.wrapped_vk, window)?)
+    }
+
+    /// Runs several operations as one: either all of them are saved or none is.
+    pub fn atomically<T, E: From<Error>>(
+        &mut self,
+        work: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        if self.in_batch {
+            return work(self);
+        }
+        self.conn
+            .execute_batch("BEGIN IMMEDIATE")
+            .map_err(Error::from)?;
+        self.in_batch = true;
+        let result = work(self);
+        self.in_batch = false;
+        let end = if result.is_ok() { "COMMIT" } else { "ROLLBACK" };
+        let ended = self.conn.execute_batch(end).map_err(Error::from);
+        let value = result?;
+        ended?;
+        Ok(value)
+    }
+
     /// Locks the vault, erasing the keys from memory.
     pub fn lock(self) -> LockedVault {
         LockedVault { conn: self.conn }
@@ -172,6 +230,16 @@ impl Vault {
         Locations { vault: self }
     }
 
+    /// What was last written to disk on each device.
+    pub fn file_states(&mut self) -> FileStates<'_> {
+        FileStates { vault: self }
+    }
+
+    /// Folders where projects are looked for.
+    pub fn scan_roots(&mut self) -> ScanRoots<'_> {
+        ScanRoots { vault: self }
+    }
+
     /// Log of changes made to the vault.
     pub fn audit(&mut self) -> Audit<'_> {
         Audit { vault: self }
@@ -183,11 +251,41 @@ impl Vault {
 
     // Immediate, because the app and the CLI may have the vault open at the same time and a
     // revision check is only meaningful if nobody else can write after it.
-    pub(crate) fn write(&mut self) -> Result<(Transaction<'_>, &Keys)> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    pub(crate) fn write(&mut self) -> Result<(Write<'_>, &Keys)> {
+        let tx = if self.in_batch {
+            Write::Nested(self.conn.savepoint()?)
+        } else {
+            let behavior = TransactionBehavior::Immediate;
+            Write::Alone(self.conn.transaction_with_behavior(behavior)?)
+        };
         Ok((tx, &self.keys))
+    }
+}
+
+/// A change in progress. Undone unless committed.
+pub(crate) enum Write<'a> {
+    Alone(Transaction<'a>),
+    Nested(Savepoint<'a>),
+}
+
+impl Write<'_> {
+    pub(crate) fn commit(self) -> Result<()> {
+        match self {
+            Self::Alone(tx) => tx.commit()?,
+            Self::Nested(savepoint) => savepoint.commit()?,
+        }
+        Ok(())
+    }
+}
+
+impl Deref for Write<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        match self {
+            Self::Alone(tx) => tx,
+            Self::Nested(savepoint) => savepoint,
+        }
     }
 }
 
@@ -198,7 +296,7 @@ fn reject_empty(password: &SecretString) -> Result<()> {
     Ok(())
 }
 
-fn connect(path: &Path) -> Result<Connection> {
+pub(crate) fn connect(path: &Path) -> Result<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     Ok(Connection::open_with_flags(path, flags)?)
 }
@@ -252,7 +350,7 @@ fn read_header(conn: &Connection) -> Result<Header> {
 }
 
 /// Best effort: the original error matters more than a leftover file.
-fn remove_files(path: &Path) {
+pub(crate) fn remove_files(path: &Path) {
     for suffix in ["", "-wal", "-shm"] {
         let mut name = path.as_os_str().to_owned();
         name.push(suffix);

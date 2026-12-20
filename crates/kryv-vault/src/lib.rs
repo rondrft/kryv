@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+mod backup;
 mod codec;
 mod error;
 mod id;
@@ -17,10 +18,12 @@ mod seal;
 mod vault;
 
 pub use error::{Error, Result, UnlockError};
-pub use id::{DeviceId, EnvFileId, ProjectId, VariableId, VersionId};
+pub use id::{DeviceId, EnvFileId, ProjectId, ScanRootId, VariableId, VersionId};
 pub use repo::audit::{Audit, AuditAction, AuditEvent, AuditObject};
 pub use repo::env_file::{EnvFile, EnvFileData, EnvFiles};
+pub use repo::file_state::FileStates;
 pub use repo::location::{Location, Locations};
 pub use repo::project::{Project, ProjectData, Projects};
+pub use repo::scan_root::{ScanRoot, ScanRoots};
 pub use repo::variable::{DeletedVariable, Variable, VariableData, VariableVersion, Variables};
 pub use vault::{LockedVault, Vault};

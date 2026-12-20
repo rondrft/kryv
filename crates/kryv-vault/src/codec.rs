@@ -5,6 +5,8 @@
 
 use zeroize::Zeroizing;
 
+use crate::id::DeletionId;
+
 const VERSION: u8 = 1;
 const FIELD_HEADER: usize = 1 + size_of::<u32>();
 
@@ -65,6 +67,18 @@ pub(crate) fn optional_text(field: Option<&[u8]>) -> Result<Option<String>> {
     field
         .map(|field| text(Some(field)).map(str::to_owned))
         .transpose()
+}
+
+/// Reads the id of the deletion that produced a tombstone. Only deleted records have one.
+pub(crate) fn deletion(deleted: i64, field: Option<&[u8]>) -> Result<Option<DeletionId>> {
+    match (deleted, field) {
+        (0, None) => Ok(None),
+        (1, Some(id)) => {
+            let id = id.try_into().map_err(|_| Malformed)?;
+            Ok(Some(DeletionId::from_bytes(id)))
+        }
+        _ => Err(Malformed),
+    }
 }
 
 /// Reads a mandatory one-byte field.

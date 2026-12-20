@@ -67,6 +67,7 @@ pub fn env_file(path: &str) -> EnvFileData {
     EnvFileData {
         path: path.into(),
         environment: "local".into(),
+        layout: None,
     }
 }
 

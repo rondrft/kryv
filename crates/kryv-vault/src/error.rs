@@ -13,6 +13,9 @@ pub enum Error {
     /// The password or recovery key is wrong, or the vault header was modified.
     #[error("wrong password or recovery key")]
     InvalidCredentials,
+    /// The session is not valid any more.
+    #[error("the session has expired")]
+    SessionExpired,
     /// The file is not a Kryv vault.
     #[error("the file is not a Kryv vault")]
     NotAVault,

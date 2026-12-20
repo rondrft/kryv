@@ -1,5 +1,5 @@
 use kryv_crypto::Aad;
-use rusqlite::{Transaction, params};
+use rusqlite::{Connection, params};
 
 use crate::codec::{self, Malformed};
 use crate::seal::{Keys, now_ms};
@@ -80,7 +80,7 @@ impl Audit<'_> {
 }
 
 pub(crate) fn record(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     keys: &Keys,
     action: AuditAction,
     object: AuditObject,

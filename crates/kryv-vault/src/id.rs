@@ -64,6 +64,14 @@ id!(
     VersionId
 );
 id!(
+    /// Identifies a watched root folder.
+    ScanRootId
+);
+id!(
+    /// Groups the records deleted by one operation, so that they can be restored together.
+    DeletionId
+);
+id!(
     /// Identifies an installation of Kryv.
     DeviceId
 );
