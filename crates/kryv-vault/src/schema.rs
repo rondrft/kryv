@@ -6,7 +6,10 @@ use crate::{Error, Result};
 pub(crate) const APPLICATION_ID: i32 = 0x4b52_5956;
 
 /// Each entry upgrades the schema by one version. Released entries must never change.
-const MIGRATIONS: &[&str] = &[include_str!("migrations/0001_initial.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/0001_initial.sql"),
+    include_str!("migrations/0002_delivery_mode.sql"),
+];
 const LATEST: u32 = MIGRATIONS.len() as u32;
 
 pub(crate) fn configure(conn: &Connection) -> Result<()> {

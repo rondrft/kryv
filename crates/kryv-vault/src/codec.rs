@@ -1,7 +1,8 @@
 //! Binary layout of decrypted payloads: a version byte followed by `tag | length | bytes` fields.
 //!
 //! Unknown tags are an error rather than ignored: an older build that skipped a field would
-//! silently drop it when saving the record again. Adding a field means bumping the version.
+//! silently drop it when saving the record again. A new field takes the next tag and is optional, so
+//! that older payloads stay readable, and comes with a migration that keeps older builds out.
 
 use zeroize::Zeroizing;
 

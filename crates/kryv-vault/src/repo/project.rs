@@ -11,6 +11,16 @@ use crate::{Error, ProjectId, Result, Vault};
 const TABLE: &str = "project";
 const COLUMNS: &str = "id, remote_idx, root_commit_idx, payload, rev, updated_at, deleted";
 
+/// How the variables of a project reach its programs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Delivery {
+    /// Env files in the project folder.
+    #[default]
+    Files,
+    /// Only in memory, with `kryv run`.
+    Run,
+}
+
 /// Encrypted contents of a project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectData {
@@ -22,6 +32,8 @@ pub struct ProjectData {
     pub root_commit: Option<String>,
     /// Free-form notes.
     pub notes: Option<String>,
+    /// How its variables are used.
+    pub delivery: Delivery,
 }
 
 /// A stored project.
@@ -210,12 +222,17 @@ impl Sealed {
             TABLE,
             &self.aad(),
             &self.payload,
-            |[name, remote, root_commit, notes, deletion]| {
+            |[name, remote, root_commit, notes, deletion, delivery]| {
                 let data = ProjectData {
                     name: codec::text(name)?.to_owned(),
                     remote: codec::optional_text(remote)?,
                     root_commit: codec::optional_text(root_commit)?,
                     notes: codec::optional_text(notes)?,
+                    delivery: match delivery {
+                        None => Delivery::Files,
+                        Some([1]) => Delivery::Run,
+                        Some(_) => return Err(codec::Malformed),
+                    },
                 };
                 Ok((data, codec::deletion(self.deleted, deletion)?))
             },
@@ -289,6 +306,10 @@ fn save(
             data.root_commit.as_deref().map(str::as_bytes),
             data.notes.as_deref().map(str::as_bytes),
             deletion.as_ref().map(|id| id.as_bytes().as_slice()),
+            match data.delivery {
+                Delivery::Files => None,
+                Delivery::Run => Some(&[1]),
+            },
         ],
     )?;
     tx.execute(

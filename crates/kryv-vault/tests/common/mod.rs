@@ -60,6 +60,7 @@ pub fn project(name: &str) -> ProjectData {
         remote: Some(format!("github.com/acme/{}", name.to_lowercase())),
         root_commit: Some("0000000000000000000000000000000000000001".into()),
         notes: None,
+        delivery: Default::default(),
     }
 }
 

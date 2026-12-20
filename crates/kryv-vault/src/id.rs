@@ -1,8 +1,14 @@
 use std::fmt;
+use std::str::FromStr;
 
 use rusqlite::types::{Assign, FromSql, FromSqlResult, ToSql, ValueRef};
 
 use crate::Result;
+
+/// The text is not an id, which has 32 hexadecimal digits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("malformed id")]
+pub struct MalformedId;
 
 macro_rules! id {
     ($(#[$doc:meta])* $name:ident) => {
@@ -29,7 +35,26 @@ macro_rules! id {
 
         impl fmt::Debug for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(f, "{}({:032x})", stringify!($name), u128::from_be_bytes(self.0))
+                write!(f, "{}({self})", stringify!($name))
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "{:032x}", u128::from_be_bytes(self.0))
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = MalformedId;
+
+            fn from_str(text: &str) -> std::result::Result<Self, MalformedId> {
+                let is_hex = text.bytes().all(|byte| byte.is_ascii_hexdigit());
+                if text.len() != 32 || !is_hex {
+                    return Err(MalformedId);
+                }
+                let id = u128::from_str_radix(text, 16).map_err(|_| MalformedId)?;
+                Ok(Self(id.to_be_bytes()))
             }
         }
 

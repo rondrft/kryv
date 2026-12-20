@@ -1,0 +1,2 @@
+-- Projects gain a delivery mode inside their encrypted payload. No table changes, but the new
+-- version makes older builds refuse the vault instead of failing to read those projects.

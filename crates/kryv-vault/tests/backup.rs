@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use common::{TestVault, env_file, password, project, variable};
 use kryv_crypto::SessionKey;
-use kryv_vault::{DeviceId, Error, LockedVault, ProjectId, Vault};
-use secrecy::ExposeSecret;
+use kryv_vault::{Delivery, DeviceId, Error, LockedVault, ProjectData, ProjectId, Vault};
+use secrecy::{ExposeSecret, SecretString};
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -198,4 +198,47 @@ fn scan_roots_are_unique_by_path() {
     assert_eq!(roots.list().unwrap(), std::slice::from_ref(&root));
     roots.remove(root.id).unwrap();
     assert!(roots.list().unwrap().is_empty());
+}
+
+#[test]
+fn vaults_from_before_delivery_modes_still_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.kryvdb");
+    let password = SecretString::from("not-a-real-password");
+    let params = kryv_crypto::KdfParams::floor().unwrap();
+    let (mut vault, _) = LockedVault::create_with_params(&path, &password, &params).unwrap();
+    let data = ProjectData {
+        name: "shop".into(),
+        remote: None,
+        root_commit: None,
+        notes: None,
+        delivery: Delivery::Files,
+    };
+    let project = vault.projects().create(data.clone()).unwrap();
+    drop(vault);
+    // A project with the default mode is stored exactly as before the mode existed.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.pragma_update(None, "user_version", 1).unwrap();
+    drop(conn);
+
+    let mut vault = LockedVault::open(&path).unwrap().unlock(&password).unwrap();
+    vault.verify().unwrap();
+    assert_eq!(vault.projects().get(project.id).unwrap(), project);
+    let data = ProjectData {
+        delivery: Delivery::Run,
+        ..data
+    };
+    vault.projects().update(project.id, 1, data).unwrap();
+    let project = vault.projects().get(project.id).unwrap();
+    assert_eq!(project.data.delivery, Delivery::Run);
+}
+
+#[test]
+fn ids_have_one_text_form_and_reject_anything_else() {
+    let id = ProjectId::generate().unwrap();
+    assert_eq!(id.to_string().parse(), Ok(id));
+    for text in ["", "1", "+0000000000000000000000000000001", "zz", "é"] {
+        assert!(text.parse::<ProjectId>().is_err(), "{text:?}");
+    }
+    assert!(format!("{id}0").parse::<ProjectId>().is_err());
 }
