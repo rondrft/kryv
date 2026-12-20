@@ -1,6 +1,8 @@
 <script lang="ts">
+  import Sidebar from "./components/Sidebar.svelte";
   import { vault } from "./lib/vault.svelte";
   import Create from "./screens/Create.svelte";
+  import Projects from "./screens/Projects.svelte";
   import RecoveryKey from "./screens/RecoveryKey.svelte";
   import Unlock from "./screens/Unlock.svelte";
 
@@ -18,8 +20,13 @@
   <RecoveryKey recoveryKey={screen.key} />
 {:else if screen.name === "unlock"}
   <Unlock />
-{:else}
+{:else if screen.name === "loading"}
   <main class="panel content" data-tauri-drag-region></main>
+{:else}
+  <Sidebar />
+  <main class="panel content">
+    <Projects />
+  </main>
 {/if}
 
 <div class="notice" role="status">
