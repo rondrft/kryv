@@ -1,4 +1,6 @@
-use kryv_platform::{before_first_window, show_through};
+use std::thread;
+
+use kryv_platform::{before_first_window, show_through, watch_user_key};
 use raw_window_handle::HasWindowHandle;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -15,9 +17,13 @@ use winreg::enums::HKEY_CURRENT_USER;
 use crate::SharedApp;
 use crate::app::Event;
 use crate::appearance::{Appearance, Material, Theme};
+use crate::tray_icon::tray_icon;
 
 const WINDOW: &str = "main";
 const TRAY: &str = "main";
+
+/// Registry key with the colors that the user chose for the system.
+const PERSONALIZATION: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
 /// First Windows 11 build with documented window materials.
 const MATERIALS_BUILD: u32 = 22_523;
@@ -99,8 +105,8 @@ fn is_dark(appearance: Appearance) -> bool {
 }
 
 fn personalization(name: &str) -> Option<u32> {
-    let path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
-    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(path).ok()?;
+    let user = RegKey::predef(HKEY_CURRENT_USER);
+    let key = user.open_subkey(PERSONALIZATION).ok()?;
     key.get_value(name).ok()
 }
 
@@ -126,8 +132,13 @@ pub fn add_tray<R: Runtime>(app: &TauriApp<R>) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open Kryv", true, None::<&str>)?;
     let lock = MenuItem::with_id(app, "lock", "Lock now", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let mut tray = TrayIconBuilder::with_id(TRAY)
+    let scale = app
+        .primary_monitor()?
+        .map_or(1.0, |monitor| monitor.scale_factor());
+    let is_light = is_taskbar_light();
+    TrayIconBuilder::with_id(TRAY)
         .tooltip("Kryv")
+        .icon(tray_icon(scale, is_light)?)
         .menu(&Menu::with_items(app, &[&open, &lock, &quit])?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -149,12 +160,31 @@ pub fn add_tray<R: Runtime>(app: &TauriApp<R>) -> tauri::Result<()> {
             {
                 show(tray.app_handle());
             }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
-    tray.build(app)?;
+        })
+        .build(app)?;
+    let app = app.handle().clone();
+    thread::spawn(move || follow_taskbar(&app, scale, is_light));
     Ok(())
+}
+
+/// Redraws the tray icon when the taskbar changes between light and dark. The theme events of the
+/// window do not help, because they follow the theme of the applications.
+fn follow_taskbar<R: Runtime>(app: &AppHandle<R>, scale: f64, mut is_light: bool) {
+    // If the key cannot be watched, the icon keeps the color that it had at the start.
+    let _ = watch_user_key(PERSONALIZATION, || {
+        let is_light_now = is_taskbar_light();
+        if is_light_now != is_light
+            && let Some(tray) = app.tray_by_id(TRAY)
+            && let Ok(icon) = tray_icon(scale, is_light_now)
+            && tray.set_icon(Some(icon)).is_ok()
+        {
+            is_light = is_light_now;
+        }
+    });
+}
+
+fn is_taskbar_light() -> bool {
+    personalization("SystemUsesLightTheme") == Some(1)
 }
 
 /// Brings the window to the front.

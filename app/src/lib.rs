@@ -10,6 +10,7 @@ pub mod commands;
 mod error;
 pub mod input;
 mod output;
+mod tray_icon;
 mod window;
 
 use std::sync::Arc;

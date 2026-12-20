@@ -55,3 +55,34 @@ fn names_with_an_embedded_nul_are_rejected() {
         ErrorKind::InvalidInput
     );
 }
+
+#[cfg(feature = "window")]
+#[test]
+fn a_change_in_a_registry_key_is_noticed() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let path = format!(r"Software\KryvTest-{}", std::process::id());
+    let reg = |arguments: &[&str]| {
+        let key = format!(r"HKCU\{path}");
+        let mut command = Command::new("reg.exe");
+        command.arg(arguments[0]).arg(key).args(&arguments[1..]);
+        assert!(command.output().unwrap().status.success());
+    };
+    assert!(kryv_platform::watch_user_key(&path, || {}).is_err());
+
+    reg(&["add", "/f"]);
+    let (sender, receiver) = mpsc::channel();
+    let watched = path.clone();
+    std::thread::spawn(move || {
+        kryv_platform::watch_user_key(&watched, || sender.send(()).unwrap_or_default())
+    });
+    let mut changes = 0;
+    for value in 0..20 {
+        reg(&["add", "/v", "Light", "/d", &value.to_string(), "/f"]);
+        changes += usize::from(receiver.recv_timeout(Duration::from_millis(500)).is_ok());
+    }
+    reg(&["delete", "/f"]);
+    // The first ones can come before the thread starts to watch.
+    assert!(changes >= 10, "{changes}");
+}
