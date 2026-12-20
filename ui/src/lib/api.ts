@@ -1,0 +1,173 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type Proof =
+  | { kind: "password" | "recovery"; secret: string }
+  | { kind: "recentRecovery" };
+
+export type Mode = "files" | "run";
+
+export type Status =
+  | "noFolder"
+  | "empty"
+  | "different"
+  | "notWritten"
+  | "notStored"
+  | "missing"
+  | "upToDate";
+
+export type Signal = "remote" | "rootCommit";
+
+export interface VaultState {
+  exists: boolean;
+  unlocked: boolean;
+  remaining: number;
+  glass: boolean;
+}
+
+export interface Strength {
+  score: number;
+  isEnough: boolean;
+  hint: string | null;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  remote: string | null;
+  folder: string | null;
+  files: string[];
+  variables: number;
+  status: Status;
+  affected: string[];
+  changedAt: number;
+  delivery: Mode;
+}
+
+export interface Variable {
+  id: string;
+  key: string;
+  description: string | null;
+}
+
+export interface EnvFile {
+  name: string;
+  state: "same" | "onlyInVault" | "diskChanged" | "vaultChanged" | null;
+  changedKeys: string[];
+  variables: Variable[];
+}
+
+export interface Detail {
+  project: Project;
+  stack: string | null;
+  setting: string | null;
+  runCommand: string;
+  signal: Signal | null;
+  files: EnvFile[];
+  lastChange: { key: string; at: number } | null;
+}
+
+export interface Change {
+  file: string;
+  isNew: boolean;
+  added: string[];
+  changed: string[];
+  removed: string[];
+  duplicates: string[];
+  tracked: boolean;
+  unchanged: boolean;
+}
+
+export interface Folder {
+  token: number;
+  folder: string;
+  remote: string | null;
+  signal: Signal;
+}
+
+export interface Detection {
+  project: string;
+  name: string;
+  files: string[];
+  folder: Folder;
+}
+
+export interface Match {
+  project: string;
+  name: string;
+  remote: string | null;
+  linked: string | null;
+  folders: Folder[];
+}
+
+export type Added =
+  | { kind: "project"; id: string }
+  | { kind: "looksKnown"; token: number; folder: string; projects: { id: string; name: string }[] }
+  | { kind: "container"; token: number; folder: string; count: number };
+
+export interface Loaded {
+  token: number;
+  error: string | null;
+}
+
+export interface Failure {
+  kind:
+    | "locked"
+    | "credentials"
+    | "weakPassword"
+    | "invalid"
+    | "notFound"
+    | "diskChanged"
+    | "vaultChanged"
+    | "stale"
+    | "tracked"
+    | "other";
+  message: string;
+  details: string[];
+}
+
+/** Tauri reports malformed arguments as text and the commands report a `Failure`. */
+export function asFailure(error: unknown): Failure {
+  if (typeof error === "object" && error !== null && "kind" in error) {
+    return error as Failure;
+  }
+  return { kind: "other", message: String(error), details: [] };
+}
+
+export const api = {
+  vaultState: () => invoke<VaultState>("vault_state"),
+  passwordStrength: (password: string) => invoke<Strength>("password_strength", { password }),
+  createVault: (password: string) => invoke<string>("create_vault", { password }),
+  unlock: (proof: Proof) => invoke<void>("unlock", { proof }),
+  lock: () => invoke<void>("lock"),
+  touch: () => invoke<number>("touch"),
+  changePassword: (proof: Proof, password: string) =>
+    invoke<void>("change_password", { proof, password }),
+
+  listProjects: () => invoke<Project[]>("list_projects"),
+  projectDetail: (project: string) => invoke<Detail>("project_detail", { project }),
+  addFolder: (asNew?: number) => invoke<Added | null>("add_folder", { asNew }),
+  linkFolder: (project: string) => invoke<boolean>("link_folder", { project }),
+  previewSave: (project: string, replace: boolean) =>
+    invoke<Change[]>("preview_save", { project, replace }),
+  saveToVault: (project: string) => invoke<void>("save_to_vault", { project }),
+  writeFiles: (project: string, overwrite: boolean) =>
+    invoke<number>("write_files", { project, overwrite }),
+  setDelivery: (project: string, mode: Mode) => invoke<void>("set_delivery", { project, mode }),
+
+  revealValue: (variable: string) => invoke<string>("reveal_value", { variable }),
+  copyValue: (variable: string) => invoke<void>("copy_value", { variable }),
+  copyRunCommand: (project: string) => invoke<void>("copy_run_command", { project }),
+
+  detections: () => invoke<Detection[]>("detections"),
+  acceptDetection: (project: string, token: number) =>
+    invoke<number>("accept_detection", { project, token }),
+  dismissDetection: (token: number) => invoke<void>("dismiss_detection", { token }),
+  addWatchFolder: (token?: number) => invoke<boolean>("add_watch_folder", { token }),
+
+  chooseBackup: () => invoke<string | null>("choose_backup"),
+  restoreBackup: (proof: Proof, replace: boolean) =>
+    invoke<number>("restore_backup", { proof, replace }),
+  restoreMatches: () => invoke<Match[]>("restore_matches"),
+  loadProjects: (choices: [string, number][]) => invoke<Loaded[]>("load_projects", { choices }),
+  exportBackup: () => invoke<boolean>("export_backup"),
+};

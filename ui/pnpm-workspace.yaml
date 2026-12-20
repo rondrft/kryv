@@ -1,0 +1,7 @@
+# Package scripts never run during installation.
+ignoreScripts: true
+engineStrict: true
+savePrefix: ""
+# Malicious releases are usually found within days.
+minimumReleaseAge: 4320
+minimumReleaseAgeStrict: true
