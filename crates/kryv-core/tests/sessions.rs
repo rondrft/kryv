@@ -6,7 +6,7 @@ use std::fs;
 use std::time::Duration;
 
 use common::{add, locked, password, push, unlocked};
-use kryv_core::{Credential, Error, Kryv};
+use kryv_core::{Credential, Error, Kryv, password_strength};
 use kryv_crypto::SessionKey;
 use kryv_vault::LockedVault;
 use secrecy::{ExposeSecret, SecretString};
@@ -206,6 +206,9 @@ fn the_password_changes_with_either_credential() {
     let weak = SecretString::from("x9$Kq!2vZ");
     let result = machine.kryv.change_password(recovery, &weak);
     assert!(matches!(result, Err(Error::WeakPassword(Some(hint))) if hint.contains("12")));
+    let strength = password_strength(&"xK9#vQ2!mZ7".into());
+    assert!(!strength.is_long && !strength.is_enough);
+    assert!(strength.score <= 1, "eleven random characters look good");
     machine.open();
 
     machine.kryv.change_password(recovery, &new).unwrap();

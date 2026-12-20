@@ -341,6 +341,8 @@ impl Kryv {
 pub struct Strength {
     /// From 0, trivial, to 4, very strong.
     pub score: u8,
+    /// Whether it reaches the minimum length.
+    pub is_long: bool,
     /// Whether it can be used as the master password.
     pub is_enough: bool,
     /// How to improve it.
@@ -352,9 +354,12 @@ pub fn password_strength(password: &SecretString) -> Strength {
     let password = password.expose_secret();
     let estimate = zxcvbn::zxcvbn(password, &["kryv"]);
     let score = u8::from(estimate.score());
-    if password.chars().count() < MIN_PASSWORD {
+    let is_long = password.chars().count() >= MIN_PASSWORD;
+    if !is_long {
         return Strength {
-            score,
+            // However unpredictable it is, a short password must not look good.
+            score: score.min(1),
+            is_long,
             is_enough: false,
             hint: Some(format!("Use at least {MIN_PASSWORD} characters.")),
         };
@@ -366,6 +371,7 @@ pub fn password_strength(password: &SecretString) -> Strength {
     });
     Strength {
         score,
+        is_long,
         is_enough: score >= 3,
         hint,
     }

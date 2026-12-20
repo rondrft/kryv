@@ -2,6 +2,7 @@
   import { onDestroy } from "svelte";
   import { api, type Strength } from "../lib/api";
   import { vault } from "../lib/vault.svelte";
+  import Icon from "./Icon.svelte";
   import PasswordField from "./PasswordField.svelte";
 
   interface Props {
@@ -40,6 +41,15 @@
   });
   onDestroy(() => (repeated = ""));
 
+  const isLong = $derived(strength?.isLong === true);
+  const rating = $derived.by(() => {
+    if (!strength) return "Enter a password";
+    return isLong ? (NAMES[strength.score] ?? "") : "Too short";
+  });
+  const advice = $derived.by(() => {
+    if (!strength) return "A few random words work well";
+    return isLong ? (strength.hint ?? "") : "";
+  });
   const isDifferent = $derived(repeated !== "" && !password.startsWith(repeated));
 </script>
 
@@ -49,8 +59,12 @@
     <i class={{ on: strength && strength.score >= level, good: strength?.isEnough }}></i>
   {/each}
   <p>
-    <span>{strength ? (NAMES[strength.score] ?? "") : "Enter a password"}</span>
-    <span class="hint">{strength?.hint ?? (strength?.isEnough ? "" : "A few random words work well")}</span>
+    <span>{rating}</span>
+    <span class="hint">{advice}</span>
+  </p>
+  <p class={["rule", { met: isLong }]}>
+    <Icon name={isLong ? "check" : "warning"} size={15} />
+    At least 12 characters
   </p>
 </div>
 <PasswordField label="Repeat it" placeholder="Repeat the password" reveal={false} bind:value={repeated} />
@@ -87,6 +101,16 @@
     grid-column: 1 / -1;
     justify-content: space-between;
     gap: 16px;
+  }
+
+  .meter .rule {
+    justify-content: flex-start;
+    gap: 7px;
+    color: var(--warning);
+  }
+
+  .meter .rule.met {
+    color: var(--good);
   }
 
   .hint {

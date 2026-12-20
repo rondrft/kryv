@@ -21,6 +21,7 @@ pub struct VaultState {
 #[serde(rename_all = "camelCase")]
 pub struct StrengthView {
     pub score: u8,
+    pub is_long: bool,
     pub is_enough: bool,
     pub hint: Option<String>,
 }
@@ -29,6 +30,7 @@ impl From<Strength> for StrengthView {
     fn from(strength: Strength) -> Self {
         Self {
             score: strength.score,
+            is_long: strength.is_long,
             is_enough: strength.is_enough,
             hint: strength.hint,
         }

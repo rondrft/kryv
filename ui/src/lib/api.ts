@@ -26,6 +26,7 @@ export interface VaultState {
 
 export interface Strength {
   score: number;
+  isLong: boolean;
   isEnough: boolean;
   hint: string | null;
 }
