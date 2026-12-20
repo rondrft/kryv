@@ -25,8 +25,30 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo test --workspace --all-features --locked
+
+  interface:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ui/.node-version
+          package-manager-cache: false
+      - run: npm install --global pnpm@12.30.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit
+      - run: pnpm check
+      - run: pnpm test
+      - run: rustup toolchain install
+      - run: pnpm tauri build --no-bundle
 
   dependencies:
     runs-on: windows-latest
@@ -40,4 +62,6 @@ jobs:
         with:
           tool: cargo-deny,cargo-audit
       - run: cargo deny --locked check
+      - run: cargo deny --locked --manifest-path crates/kryv-crypto/Cargo.toml --config deny-vault.toml check
+      - run: cargo deny --locked --manifest-path crates/kryv-vault/Cargo.toml --config deny-vault.toml check
       - run: cargo audit --deny warnings
