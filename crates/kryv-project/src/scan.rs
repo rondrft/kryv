@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::Result;
 
-const MARKERS: [&str; 7] = [
+pub(crate) const MARKERS: [&str; 7] = [
     ".git",
     ".kryv-id",
     "pom.xml",
@@ -15,6 +15,10 @@ const MARKERS: [&str; 7] = [
 
 /// Folders full of other people's manifests.
 const SKIPPED: [&str; 6] = ["node_modules", "target", "build", "dist", "vendor", "venv"];
+
+pub(crate) fn is_skipped(name: &str) -> bool {
+    SKIPPED.contains(&name)
+}
 
 /// Whether a folder looks like the root of a project.
 pub fn is_project(folder: &Path) -> bool {
@@ -50,13 +54,13 @@ pub fn subfolders(folder: &Path) -> Vec<PathBuf> {
             // `file_type` does not follow links, so links and junctions are not folders here.
             entry.file_type().is_ok_and(|kind| kind.is_dir())
                 && !name.starts_with('.')
-                && !SKIPPED.contains(&name.as_ref())
+                && !is_skipped(&name)
         })
         .map(|entry| entry.path())
         .collect()
 }
 
-fn has_solution(folder: &Path) -> bool {
+pub(crate) fn has_solution(folder: &Path) -> bool {
     let mut entries = fs::read_dir(folder).into_iter().flatten().flatten();
     entries.any(|entry| {
         let path = entry.path();

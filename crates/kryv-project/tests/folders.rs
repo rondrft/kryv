@@ -58,6 +58,7 @@ fn data(name: &str, remote: Option<&str>, root_commit: Option<&str>) -> ProjectD
         remote: remote.map(Into::into),
         root_commit: root_commit.map(Into::into),
         notes: None,
+        delivery: Default::default(),
     }
 }
 
