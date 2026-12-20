@@ -58,6 +58,13 @@ material, Acrylic or Mica Alt, or solid colors. Kryv also uses solid colors on W
 "Transparency effects" is off in the Windows settings. These choices and the theme are kept in
 `%LOCALAPPDATA%\dev.kryv.desktop\appearance.json`, outside the vault.
 
+The installer works without administrator rights and puts the program in
+`%LOCALAPPDATA%\Programs\Kryv`, apart from the vault. Updating keeps the vault and the settings,
+closes Kryv if it is open, and refuses to replace a newer version. The uninstaller keeps them too,
+unless you choose to delete them and confirm it. Both accept `/S` to run without any window, which
+never deletes the vault. They only use the network to download WebView2 from Microsoft if Windows
+lacks it.
+
 ### How projects are recognized
 
 `kryv project add` writes a random id to `.git/kryv-id`, or to `.kryv-id` outside a repository,
@@ -104,6 +111,9 @@ pnpm check && pnpm test
 pnpm tauri dev              # run it
 pnpm tauri build            # target/release/kryv-app.exe and its installer
 ```
+
+The installer is in `app/installer`. Its images come from the logo of the application; after changing
+it, run `powershell -ExecutionPolicy Bypass -File app\installer\images.ps1`.
 
 The parser and the payload decoder have fuzz targets, which use a pinned nightly toolchain. On
 Windows, run them from a Developer PowerShell, which puts the sanitizer library in `PATH`:

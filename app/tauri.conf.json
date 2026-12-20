@@ -49,7 +49,10 @@
     "shortDescription": "Encrypted vault for the private files of your projects",
     "windows": {
       "nsis": {
+        "template": "installer/installer.nsi",
         "installMode": "currentUser",
+        "headerImage": "installer/images/header-100.bmp",
+        "sidebarImage": "installer/images/sidebar-100.bmp",
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico"
       },
