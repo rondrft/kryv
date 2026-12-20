@@ -1,3 +1,5 @@
+use std::fmt;
+
 use kryv_crypto::Aad;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -12,7 +14,7 @@ const TABLE: &str = "env_file";
 const COLUMNS: &str = "id, project_id, payload, rev, updated_at, deleted";
 
 /// Encrypted contents of an env file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct EnvFileData {
     /// Path relative to the project folder, such as `.env.local`.
     pub path: String,
@@ -20,6 +22,16 @@ pub struct EnvFileData {
     pub environment: String,
     /// The file without its values: comments, order and quoting.
     pub layout: Option<String>,
+}
+
+/// Leaves out the layout, because a commented-out line can hold a value.
+impl fmt::Debug for EnvFileData {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EnvFileData")
+            .field("path", &self.path)
+            .field("environment", &self.environment)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A stored env file.
