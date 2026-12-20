@@ -1,0 +1,63 @@
+use std::io::{self, IsTerminal, Write};
+
+use secrecy::SecretString;
+use zeroize::Zeroizing;
+
+/// How commands talk to the user.
+pub trait Terminal {
+    /// Prints a result.
+    fn print(&mut self, text: &str);
+    /// Prints a notice or an error, apart from the results.
+    fn warn(&mut self, text: &str);
+    /// Asks for a secret without showing it.
+    fn secret(&mut self, prompt: &str) -> io::Result<SecretString>;
+    /// Asks a yes or no question. Returns `None` if there is nobody to answer.
+    fn confirm(&mut self, question: &str) -> io::Result<Option<bool>>;
+}
+
+/// The real console.
+#[derive(Debug, Clone, Copy)]
+pub struct Console;
+
+impl Terminal for Console {
+    fn print(&mut self, text: &str) {
+        // Fails when the reader is gone, as in `kryv project list | head`.
+        let _ = writeln!(io::stdout(), "{}", printable(text));
+    }
+
+    fn warn(&mut self, text: &str) {
+        let _ = writeln!(io::stderr(), "{}", printable(text));
+    }
+
+    fn secret(&mut self, prompt: &str) -> io::Result<SecretString> {
+        // Reads the console even if the input is redirected, so a script cannot pipe it in.
+        let text = Zeroizing::new(rpassword::prompt_password(prompt)?);
+        Ok(SecretString::from(text.as_str()))
+    }
+
+    fn confirm(&mut self, question: &str) -> io::Result<Option<bool>> {
+        if !io::stdin().is_terminal() {
+            return Ok(None);
+        }
+        write!(io::stderr(), "{} [y/N] ", printable(question))?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        let answer = answer.trim().to_ascii_lowercase();
+        Ok(Some(matches!(answer.as_str(), "y" | "yes")))
+    }
+}
+
+/// Names come from folders and backups made by others, so they must not control the terminal.
+fn printable(text: &str) -> String {
+    text.replace(|c: char| c.is_control() && c != '\n', "\u{fffd}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::printable;
+
+    #[test]
+    fn control_characters_are_replaced() {
+        assert_eq!(printable("a\x1b[2Jb\r\nc"), "a\u{fffd}[2Jb\u{fffd}\nc");
+    }
+}

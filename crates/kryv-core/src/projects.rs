@@ -17,6 +17,21 @@ pub struct Candidates {
     pub names: Vec<String>,
 }
 
+impl From<&Match> for Candidates {
+    fn from(matched: &Match) -> Self {
+        let (signal, projects) = match matched {
+            Match::Candidate(signal, project) => (*signal, std::slice::from_ref(project)),
+            Match::Ambiguous(signal, projects) => (*signal, projects.as_slice()),
+            Match::Known(_) | Match::Unknown => return Self::default(),
+        };
+        let names = projects.iter().map(|project| project.data.name.clone());
+        Self {
+            signal: Some(signal),
+            names: names.collect(),
+        }
+    }
+}
+
 /// A project folder and what is known about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
@@ -60,23 +75,35 @@ impl Workspace {
             if nearest.is_none() && is_project(folder) {
                 nearest = Some(folder.to_owned());
             }
+            // A repository cloned inside a linked folder is not part of it, and must not get its
+            // secrets.
+            if folder.join(".git").exists() {
+                break;
+            }
         }
         let folder = nearest.ok_or(Error::NotAProject(start))?;
-        let candidates = match self.detect(&folder)?.matched {
-            Match::Candidate(signal, project) => Candidates {
-                signal: Some(signal),
-                names: vec![project.data.name],
-            },
-            Match::Ambiguous(signal, projects) => Candidates {
-                signal: Some(signal),
-                names: projects.into_iter().map(|found| found.data.name).collect(),
-            },
-            Match::Known(_) | Match::Unknown => Candidates::default(),
-        };
+        let candidates = Candidates::from(&self.detect(&folder)?.matched);
         Err(Error::NotLinked(folder, candidates))
     }
 
-    /// Adds a folder as a new project. With no name, it takes the name of the folder.
+    /// Adds a folder as a new project, unless it is linked to one or looks like one.
+    pub fn add_project(&mut self, found: &Found, name: Option<&str>) -> Result<Project> {
+        match &found.matched {
+            Match::Unknown => self.create_project(found, name),
+            Match::Known(project) => {
+                // Fails with a better explanation if the folder is a copy.
+                self.remember_location(&found.folder, project)?;
+                let name = project.data.name.clone();
+                Err(Error::AlreadyLinked(found.folder.clone(), name))
+            }
+            matched => {
+                let candidates = Candidates::from(matched);
+                Err(Error::LooksKnown(found.folder.clone(), candidates))
+            }
+        }
+    }
+
+    /// Adds a folder as a new project, whatever it looks like. With no name, it takes the name of the folder.
     pub fn create_project(&mut self, found: &Found, name: Option<&str>) -> Result<Project> {
         let folder_name = found.folder.file_name().and_then(|name| name.to_str());
         let name = name.or(folder_name).unwrap_or("project");

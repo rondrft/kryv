@@ -18,10 +18,12 @@ kryv-project = { path = "crates/kryv-project" }
 kryv-vault = { path = "crates/kryv-vault" }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+clap = { version = "4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 getrandom = "0.4.4"
 hkdf = "0.13.0"
 hmac = { version = "0.13.0", features = ["zeroize"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+rpassword = "7.5.5"
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 secrecy = "0.10.3"
 sha2 = { version = "0.11.3", default-features = false, features = ["zeroize"] }

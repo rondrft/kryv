@@ -7,15 +7,16 @@ use secrecy::{ExposeSecret, SecretString};
 
 use crate::{Error, Result};
 
-/// Runs a program with extra environment variables and waits for it. The variables override the
+/// Runs a program in `folder` with extra environment variables and waits for it. The variables override the
 /// inherited ones and exist only in the memory of the two processes.
 pub fn run(
     program: &OsStr,
     arguments: &[OsString],
+    folder: &Path,
     variables: Vec<(String, SecretString)>,
 ) -> Result<ExitStatus> {
-    let mut command = Command::new(find_program(program)?);
-    command.args(arguments);
+    let mut command = Command::new(find_program(program, folder)?);
+    command.args(arguments).current_dir(folder);
     for (key, value) in &variables {
         if key.is_empty() || key.contains(['=', '\0']) {
             return Err(Error::InvalidKey(key.clone()));
@@ -37,11 +38,11 @@ pub fn run(
 
 /// Finds a program like a shell would, so that `mvn` finds `mvn.cmd`. The current folder is not
 /// searched: a cloned project could contain a program with the name of a common tool.
-fn find_program(program: &OsStr) -> Result<PathBuf> {
+fn find_program(program: &OsStr, folder: &Path) -> Result<PathBuf> {
     let path = Path::new(program);
     let not_found = || Error::ProgramNotFound(path.display().to_string());
     if path.components().count() > 1 || path.is_absolute() {
-        return with_extension(path).ok_or_else(not_found);
+        return with_extension(&folder.join(path)).ok_or_else(not_found);
     }
     let folders = env::var_os("PATH").unwrap_or_default();
     env::split_paths(&folders)

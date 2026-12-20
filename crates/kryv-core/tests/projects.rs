@@ -16,6 +16,9 @@ fn a_matching_remote_is_a_suggestion_and_never_a_link() {
     let original = machine.repository("shop");
     git(&original, &["remote", "add", "origin", REMOTE]);
     let project = add(&mut workspace, &original);
+    let found = workspace.detect(&original).unwrap();
+    let result = workspace.add_project(&found, None);
+    assert!(matches!(result, Err(Error::AlreadyLinked(_, name)) if name == "shop"));
 
     let other = machine.repository("untrusted");
     git(&other, &["remote", "add", "origin", REMOTE]);
@@ -31,8 +34,12 @@ fn a_matching_remote_is_a_suggestion_and_never_a_link() {
         found.matched,
         Match::Candidate(Signal::Remote, project.clone())
     );
+    let result = workspace.add_project(&found, None);
+    assert!(matches!(result, Err(Error::LooksKnown(..))));
     workspace.link_project(&found, project.id).unwrap();
     assert_eq!(workspace.project_at(&other).unwrap().1.id, project.id);
+    let result = workspace.project_at(&original);
+    assert!(matches!(result, Err(Error::CopiedFolder(..))));
 }
 
 #[test]
@@ -46,6 +53,19 @@ fn subfolders_belong_to_the_project_and_loose_folders_to_none() {
     let loose = machine.folder("loose");
     let result = workspace.project_at(&loose);
     assert!(matches!(result, Err(Error::NotAProject(_))), "{result:?}");
+}
+
+#[test]
+fn repositories_inside_a_linked_folder_are_not_part_of_it() {
+    let machine = unlocked();
+    let mut workspace = machine.open();
+    let outer = machine.folder("outer");
+    add(&mut workspace, &outer);
+    let clone = machine.repository("outer/clone");
+    let inner = machine.folder("outer/clone/src");
+    let result = workspace.project_at(&inner);
+    assert!(matches!(result, Err(Error::NotLinked(folder, _)) if folder == clone));
+    workspace.project_at(&outer).unwrap();
 }
 
 #[test]
@@ -67,6 +87,8 @@ fn moved_folders_are_followed_and_copies_are_reported() {
     workspace.project_at(&moved).unwrap();
 
     let found = workspace.detect(&copy).unwrap();
+    let result = workspace.add_project(&found, None);
+    assert!(matches!(result, Err(Error::CopiedFolder(..))));
     let second = workspace.create_project(&found, Some("second")).unwrap();
     assert_ne!(second.id, project.id);
     assert_eq!(workspace.project_at(&copy).unwrap().1, second);

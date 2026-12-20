@@ -1,0 +1,360 @@
+#![allow(clippy::unwrap_used, missing_docs)]
+
+use std::collections::{HashMap, VecDeque};
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+
+use kryv_cli::{Terminal, execute};
+use kryv_core::SecretStore;
+use secrecy::SecretString;
+use tempfile::TempDir;
+use zeroize::Zeroizing;
+
+const PASSWORD: &str = "fake plum tractor umbrella";
+
+#[derive(Clone, Default)]
+struct MemoryStore(Arc<Mutex<HashMap<String, Vec<u8>>>>);
+
+impl SecretStore for MemoryStore {
+    fn store(&self, name: &str, secret: &[u8]) -> io::Result<()> {
+        let mut secrets = self.0.lock().unwrap();
+        secrets.insert(name.to_owned(), secret.to_vec());
+        Ok(())
+    }
+
+    fn load(&self, name: &str) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+        let secrets = self.0.lock().unwrap();
+        Ok(secrets.get(name).cloned().map(Zeroizing::new))
+    }
+
+    fn delete(&self, name: &str) -> io::Result<()> {
+        self.0.lock().unwrap().remove(name);
+        Ok(())
+    }
+}
+
+/// A user who answers from a script.
+#[derive(Default)]
+struct User {
+    secrets: VecDeque<String>,
+    answer: Option<bool>,
+    output: String,
+    errors: String,
+}
+
+impl Terminal for User {
+    fn print(&mut self, text: &str) {
+        self.output.push_str(text);
+        self.output.push('\n');
+    }
+
+    fn warn(&mut self, text: &str) {
+        self.errors.push_str(text);
+        self.errors.push('\n');
+    }
+
+    fn secret(&mut self, _prompt: &str) -> io::Result<SecretString> {
+        let secret = self.secrets.pop_front();
+        secret
+            .map(SecretString::from)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "an unexpected question"))
+    }
+
+    fn confirm(&mut self, _question: &str) -> io::Result<Option<bool>> {
+        Ok(self.answer)
+    }
+}
+
+struct Setup {
+    dir: TempDir,
+    store: MemoryStore,
+    user: User,
+}
+
+impl Setup {
+    fn new() -> Self {
+        Self {
+            dir: tempfile::tempdir().unwrap(),
+            store: MemoryStore::default(),
+            user: User::default(),
+        }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    /// Runs a command in a folder and returns the exit code. The output of the previous one is
+    /// cleared.
+    fn run_in(&mut self, folder: &str, arguments: &[&str]) -> i32 {
+        self.user.output.clear();
+        self.user.errors.clear();
+        let folder = self.path(folder);
+        fs::create_dir_all(&folder).unwrap();
+        let start = [OsString::from("kryv"), "-C".into(), folder.into()];
+        execute(
+            start
+                .into_iter()
+                .chain(arguments.iter().map(OsString::from)),
+            Some(self.path("home")),
+            Box::new(self.store.clone()),
+            &mut self.user,
+        )
+    }
+
+    fn ok(&mut self, arguments: &[&str]) -> String {
+        let code = self.run_in("shop", arguments);
+        assert_eq!(code, 0, "{arguments:?}: {}", self.user.errors);
+        self.user.output.clone()
+    }
+
+    fn fails(&mut self, arguments: &[&str], expected: i32) -> String {
+        let code = self.run_in("shop", arguments);
+        assert_eq!(code, expected, "{arguments:?}: {}", self.user.errors);
+        self.user.errors.clone()
+    }
+
+    fn types(&mut self, secrets: &[&str]) {
+        self.user.secrets = secrets.iter().map(ToString::to_string).collect();
+    }
+
+    /// Creates and unlocks a vault, and returns the recovery key.
+    fn vault(&mut self) -> String {
+        self.types(&[PASSWORD, PASSWORD, PASSWORD]);
+        let output = self.ok(&["init"]);
+        self.ok(&["unlock"]);
+        let mut lines = output.lines();
+        lines
+            .find(|line| line.len() > 40 && line.contains('-') && !line.contains(' '))
+            .unwrap()
+            .to_owned()
+    }
+
+    /// Also adds the `shop` repository as a project.
+    fn project(&mut self) {
+        self.vault();
+        git(&self.path("shop"), &["init", "-q"]);
+        self.ok(&["project", "add"]);
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        fs::write(self.path("shop").join(file), text).unwrap();
+    }
+
+    fn read(&self, file: &str) -> String {
+        fs::read_to_string(self.path("shop").join(file)).unwrap()
+    }
+}
+
+fn git(folder: &Path, arguments: &[&str]) {
+    let status = Command::new("git")
+        .args(arguments)
+        .current_dir(folder)
+        .stdin(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn a_lost_computer_is_recovered_from_a_backup() {
+    let mut setup = Setup::new();
+    let recovery = setup.vault();
+    git(&setup.path("shop"), &["init", "-q"]);
+    setup.ok(&["project", "add"]);
+    let source = "# Payments\nKEY='fake value' # rotate yearly\nexport URL=\"a\\nb\"\n";
+    setup.write(".env", source);
+    setup.write(".env.local", "KEY=local\n");
+    setup.ok(&["push"]);
+    setup.ok(&["export", "../backup.kryv"]);
+    let backup = fs::read(setup.path("backup.kryv")).unwrap();
+    for text in ["fake value", "Payments", "shop", ".env"] {
+        let found = backup
+            .windows(text.len())
+            .any(|part| part == text.as_bytes());
+        assert!(!found, "the backup shows {text:?}");
+    }
+
+    fs::remove_dir_all(setup.path("home")).unwrap();
+    fs::remove_dir_all(setup.path("shop")).unwrap();
+    setup.store.0.lock().unwrap().clear();
+
+    setup.types(&[&recovery.to_lowercase(), &recovery]);
+    let output = setup.ok(&["import", "../backup.kryv", "--recovery"]);
+    assert!(output.contains("1 project."), "{output}");
+    setup.fails(&["status"], 3);
+    setup.ok(&["unlock", "--recovery"]);
+
+    // A new clone does not carry the id.
+    git(&setup.path("shop"), &["init", "-q"]);
+    setup.fails(&["pull"], 4);
+    setup.ok(&["project", "link", "shop"]);
+    setup.ok(&["pull"]);
+    assert_eq!(setup.read(".env"), source);
+    assert_eq!(setup.read(".env.local"), "KEY=local\n");
+    assert_eq!(setup.read(".gitignore"), "/.env\n/.env.local\n");
+}
+
+#[test]
+fn commands_never_unlock_the_vault_by_themselves() {
+    let mut setup = Setup::new();
+    for command in [&["unlock"][..], &["status"], &["push"], &["export", "x"]] {
+        assert!(setup.fails(command, 4).contains("kryv init"));
+    }
+    setup.project();
+    setup.ok(&["lock"]);
+    setup.types(&[PASSWORD]);
+    for command in [
+        &["status"][..],
+        &["push"],
+        &["pull"],
+        &["export", "x"],
+        &["project", "list"],
+        &["project", "add"],
+    ] {
+        assert!(setup.fails(command, 3).contains("kryv unlock"));
+    }
+    setup.fails(&["run", "--", "cmd"], 125);
+    assert_eq!(
+        setup.user.secrets.len(),
+        1,
+        "a command asked for the password"
+    );
+}
+
+#[test]
+fn credentials_are_checked_and_never_taken_from_arguments() {
+    let mut setup = Setup::new();
+    setup.types(&["password1"]);
+    let errors = setup.fails(&["init"], 3);
+    assert!(errors.contains("too easy"), "{errors}");
+    setup.types(&[PASSWORD, "something else"]);
+    setup.fails(&["init"], 2);
+    assert!(!setup.path("home").exists());
+
+    setup.vault();
+    setup.fails(&["init"], 6);
+    setup.types(&["not the password"]);
+    setup.fails(&["unlock"], 3);
+    setup.types(&["not a key"]);
+    setup.fails(&["unlock", "--recovery"], 3);
+    setup.fails(&["unlock", PASSWORD], 2);
+    setup.fails(&["unlock", "--password", PASSWORD], 2);
+}
+
+#[test]
+fn push_shows_names_only_and_asks_before_removing() {
+    let mut setup = Setup::new();
+    setup.project();
+    setup.write(".env", "A=fake1\nB=fake2\nA=fake3\n");
+    let errors = setup.fails(&["push", "--strict"], 6);
+    assert!(errors.contains("A on lines 1, 3"), "{errors}");
+    let output = setup.ok(&["push"]);
+    assert!(output.contains(".env (new)\n  + B\n  + A\n"), "{output}");
+    assert!(setup.user.errors.contains("A on lines 1, 3"));
+    assert!(!format!("{output}{}", setup.user.errors).contains("fake"));
+
+    setup.write(".env", "A=fake4\n");
+    assert!(setup.ok(&["status"]).contains("edited on disk: A, B"));
+    setup.fails(&["push"], 2);
+    setup.user.answer = Some(false);
+    setup.fails(&["push"], 1);
+    assert!(setup.ok(&["status"]).contains("edited on disk: A, B"));
+    let errors = setup.fails(&["pull"], 6);
+    assert!(errors.contains(".env: A, B") && !errors.contains("fake"));
+    setup.user.answer = Some(true);
+    assert!(setup.ok(&["push"]).contains("  ~ A\n  - B\n"));
+    assert!(setup.ok(&["status"]).contains(".env: up to date"));
+    assert!(setup.ok(&["push"]).contains("already up to date"));
+
+    setup.write(".env", "A=fake4\nfake-token\n");
+    let errors = setup.fails(&["push"], 1);
+    assert!(errors.contains("`.env`: line 2"), "{errors}");
+    assert!(!errors.contains("fake-token"));
+}
+
+#[test]
+fn files_in_git_have_their_own_exit_code() {
+    let mut setup = Setup::new();
+    setup.project();
+    setup.write(".env", "A=1\n");
+    git(&setup.path("shop"), &["add", "-f", ".env"]);
+    setup.ok(&["push"]);
+    assert!(setup.user.errors.contains("git tracks .env"));
+    setup.write(".env", "A=2\n");
+    let errors = setup.fails(&["pull", "--force"], 7);
+    assert!(errors.contains("git rm --cached"), "{errors}");
+}
+
+#[test]
+fn projects_are_managed() {
+    let mut setup = Setup::new();
+    setup.project();
+    setup.write(".env", "A=1\n");
+    setup.ok(&["push"]);
+    setup.fails(&["project", "add"], 6);
+    assert!(setup.ok(&["project", "list"]).contains("shop ["));
+
+    setup.fails(&["project", "remove", "shop"], 2);
+    setup.ok(&["project", "remove", "SHOP", "--yes"]);
+    assert_eq!(setup.ok(&["project", "list"]), "No projects.\n");
+    assert!(
+        setup
+            .ok(&["project", "list", "--deleted"])
+            .contains("shop [")
+    );
+    setup.fails(&["status"], 4);
+    setup.ok(&["project", "restore", "shop"]);
+    assert!(setup.ok(&["status"]).contains(".env: up to date"));
+    setup.fails(&["project", "restore", "shop"], 4);
+    setup.fails(&["project", "link", "other"], 4);
+
+    let scanned = setup.ok(&["project", "scan", "..", "--depth", "1"]);
+    assert!(scanned.contains("linked to shop ["), "{scanned}");
+    assert_eq!(setup.ok(&["project", "scan"]), scanned);
+    setup.fails(&["project", "scan", "--depth", "1"], 2);
+
+    assert_eq!(setup.run_in("loose", &["status"]), 4);
+}
+
+#[test]
+fn lookalike_folders_need_a_decision() {
+    let mut setup = Setup::new();
+    setup.project();
+    let remote = ["remote", "add", "origin", "https://github.com/acme/shop"];
+    git(&setup.path("shop"), &remote);
+    setup.write(".env", "A=1\n");
+    setup.ok(&["push"]);
+
+    let clone = setup.path("clone");
+    fs::create_dir(&clone).unwrap();
+    git(&clone, &["init", "-q"]);
+    git(&clone, &remote);
+    for command in [&["pull"][..], &["project", "add"]] {
+        assert_eq!(setup.run_in("clone", command), 5);
+        assert!(setup.user.errors.contains("same git remote as shop"));
+    }
+    assert_eq!(setup.run_in("clone", &["run", "--", "cmd"]), 125);
+    assert!(!clone.join(".env").exists());
+    let add = ["project", "add", "--new", "--name", "fork"];
+    assert_eq!(setup.run_in("clone", &add), 0);
+    assert!(setup.ok(&["project", "list"]).contains("fork ["));
+}
+
+#[test]
+fn replacing_the_vault_is_explicit() {
+    let mut setup = Setup::new();
+    setup.project();
+    setup.ok(&["export", "backup.kryv"]);
+    setup.fails(&["export", "backup.kryv"], 1);
+    setup.fails(&["import", "backup.kryv"], 6);
+    setup.fails(&["import", "missing.kryv", "--replace"], 1);
+    setup.types(&[PASSWORD]);
+    let output = setup.ok(&["import", "backup.kryv", "--replace"]);
+    assert!(output.contains("previous vault is now"), "{output}");
+    setup.fails(&["status"], 3);
+}

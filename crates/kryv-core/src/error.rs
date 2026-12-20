@@ -39,6 +39,9 @@ pub enum Error {
     /// The folder is a project, but it is not linked to one in the vault.
     #[error("{} is not linked to a project in the vault", .0.display())]
     NotLinked(PathBuf, Candidates),
+    /// A new project could be one that is already in the vault.
+    #[error("{} looks like a project that is already in the vault", .0.display())]
+    LooksKnown(PathBuf, Candidates),
     /// Two folders carry the same project id, so one is a copy of the other.
     #[error("{} and {} are copies with the same project id", .0.display(), .1.display())]
     CopiedFolder(PathBuf, PathBuf),

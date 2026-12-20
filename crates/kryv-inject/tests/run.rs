@@ -3,6 +3,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::path::Path;
 
 use kryv_inject::{Error, run};
 use secrecy::SecretString;
@@ -28,6 +29,7 @@ fn the_program_gets_the_variables_and_its_exit_code_is_returned() {
     let status = run(
         dir.path().join("show").as_os_str(),
         &[output.clone().into_os_string(), "two words".into()],
+        dir.path(),
         vec![variable("KRYV_A", "fake value"), variable("OS", "replaced")],
     )
     .unwrap();
@@ -39,9 +41,20 @@ fn the_program_gets_the_variables_and_its_exit_code_is_returned() {
 
 #[test]
 fn programs_are_found_in_path_only() {
-    let status = run(OsStr::new("cmd"), &arguments(&["/c", "exit 3"]), vec![]).unwrap();
+    let status = run(
+        OsStr::new("cmd"),
+        &arguments(&["/c", "exit 3"]),
+        Path::new("."),
+        vec![],
+    )
+    .unwrap();
     assert_eq!(status.code(), Some(3));
-    let missing = run(OsStr::new("kryv-no-such-program"), &[], vec![]);
+    let missing = run(
+        OsStr::new("kryv-no-such-program"),
+        &[],
+        Path::new("."),
+        vec![],
+    );
     assert!(matches!(missing, Err(Error::ProgramNotFound(_))));
 }
 
@@ -49,9 +62,9 @@ fn programs_are_found_in_path_only() {
 fn impossible_variables_are_rejected() {
     let program = OsStr::new("cmd");
     for (key, value) in [("", "x"), ("A=B", "x"), ("A\0", "x")] {
-        let result = run(program, &[], vec![variable(key, value)]);
+        let result = run(program, &[], Path::new("."), vec![variable(key, value)]);
         assert!(matches!(result, Err(Error::InvalidKey(_))), "{key:?}");
     }
-    let result = run(program, &[], vec![variable("A", "x\0y")]);
+    let result = run(program, &[], Path::new("."), vec![variable("A", "x\0y")]);
     assert!(matches!(result, Err(Error::InvalidValue(_))));
 }

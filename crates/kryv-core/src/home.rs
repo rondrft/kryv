@@ -101,9 +101,14 @@ impl Kryv {
         env::var_os(variable).map(|base| PathBuf::from(base).join(folder))
     }
 
+    /// Whether there is a vault on this computer.
+    pub fn exists(&self) -> Result<bool> {
+        Ok(self.vault_path().try_exists()?)
+    }
+
     /// Creates the vault, which stays locked. The recovery key is not stored: show it once.
     pub fn init(&self, password: &SecretString) -> Result<RecoveryKey> {
-        if self.vault_path().try_exists()? {
+        if self.exists()? {
             return Err(Error::VaultExists);
         }
         check_password(password)?;
@@ -185,8 +190,7 @@ impl Kryv {
         credential: Credential<'_>,
         replace: bool,
     ) -> Result<ImportReport> {
-        let path = self.vault_path();
-        let exists = path.try_exists()?;
+        let exists = self.exists()?;
         if exists && !replace {
             return Err(Error::VaultExists);
         }
@@ -236,11 +240,10 @@ impl Kryv {
     }
 
     fn open_locked(&self) -> Result<LockedVault> {
-        let path = self.vault_path();
-        if !path.try_exists()? {
+        if !self.exists()? {
             return Err(Error::NoVault);
         }
-        Ok(LockedVault::open(&path)?)
+        Ok(LockedVault::open(&self.vault_path())?)
     }
 
     fn vault_path(&self) -> PathBuf {

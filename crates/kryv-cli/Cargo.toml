@@ -1,0 +1,25 @@
+[package]
+name = "kryv-cli"
+description = "Command line interface of Kryv"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "kryv"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+kryv-core.workspace = true
+rpassword.workspace = true
+secrecy.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
