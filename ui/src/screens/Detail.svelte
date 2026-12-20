@@ -1,0 +1,592 @@
+<script lang="ts">
+  import Dialog from "../components/Dialog.svelte";
+  import Folder from "../components/Folder.svelte";
+  import Icon from "../components/Icon.svelte";
+  import ThemeToggle from "../components/ThemeToggle.svelte";
+  import Value from "../components/Value.svelte";
+  import { api, type Change, type Detail, type Mode } from "../lib/api";
+  import { ago, count, list, matchedBy } from "../lib/text";
+  import { vault } from "../lib/vault.svelte";
+
+  let { id }: { id: string } = $props();
+
+  let detail = $state.raw<Detail | null>(null);
+  let selected = $state("");
+  let isBusy = $state(false);
+  let review = $state.raw<Change[] | null>(null);
+  let conflict = $state.raw<{ kind: "disk" | "vault"; details: string[] } | null>(null);
+
+  const project = $derived(detail?.project);
+  const file = $derived(detail?.files.find(({ name }) => name === selected) ?? detail?.files[0]);
+  const changes = $derived(review?.filter((change) => !change.unchanged) ?? []);
+
+  const summary = $derived.by(() => {
+    if (!project || !detail) return null;
+    const { status, affected } = project;
+    if (status === "noFolder") return { tone: "warning", text: "No folder on this PC" };
+    if (status === "notStored")
+      return { tone: "warning", text: `${list(affected)} not in the vault yet` };
+    if (status === "empty") return { tone: "warning", text: "No variable files in the folder" };
+    if (status === "notWritten")
+      return { tone: "warning", text: `${list(affected)} not written to the folder` };
+    if (status === "different")
+      return { tone: "warning", text: `${list(affected)} on disk differs from the vault` };
+    return { tone: "good", text: "Files on disk match the vault" };
+  });
+
+  async function load() {
+    const loaded = await vault.attempt(
+      () => api.projectDetail(id),
+      (failure) => {
+        if (failure.kind !== "notFound") return false;
+        vault.screen = { name: "projects" };
+        return true;
+      },
+    );
+    if (loaded) detail = loaded;
+  }
+
+  $effect(() => {
+    void vault.version;
+    void load();
+  });
+
+  async function act(action: () => Promise<unknown>, done?: string) {
+    isBusy = true;
+    const isDone = await vault.attempt(async () => {
+      const result = await action();
+      return result !== false;
+    });
+    isBusy = false;
+    if (isDone && done) vault.say(done);
+    await load();
+  }
+
+  async function preview(replace: boolean) {
+    isBusy = true;
+    conflict = null;
+    const result = await vault.attempt(
+      () => api.previewSave(id, replace),
+      ({ kind, details }) => {
+        if (kind !== "vaultChanged") return false;
+        conflict = { kind: "vault", details };
+        return true;
+      },
+    );
+    isBusy = false;
+    if (result) review = result;
+  }
+
+  async function save() {
+    review = null;
+    await act(() => api.saveToVault(id), "Saved to the vault");
+  }
+
+  async function write(overwrite: boolean) {
+    isBusy = true;
+    conflict = null;
+    const written = await vault.attempt(
+      () => api.writeFiles(id, overwrite),
+      ({ kind, details }) => {
+        if (kind !== "diskChanged") return false;
+        conflict = { kind: "disk", details };
+        return true;
+      },
+    );
+    isBusy = false;
+    if (written !== undefined) {
+      vault.say(written ? `${count(written, "file")} written` : "The files were already up to date");
+    }
+    await load();
+  }
+
+  function setMode(mode: Mode) {
+    if (project && project.delivery !== mode) void act(() => api.setDelivery(id, mode));
+  }
+</script>
+
+<header data-tauri-drag-region>
+  <p class="path">
+    <button onclick={() => (vault.screen = { name: "projects" })}>Projects</button>
+    <span class="muted">/ {project?.name}</span>
+  </p>
+  <ThemeToggle />
+</header>
+
+{#if detail && project && summary}
+  <section class="hero card">
+    <Folder size={85} />
+    <div class="about">
+      {#if detail.stack}<span class="stack">{detail.stack}</span>{/if}
+      <h1>{project.name}</h1>
+      <p class="mono muted">{project.remote ?? "No remote"}</p>
+      <p class="where">
+        <span class="mono muted">{project.folder ?? "No folder on this PC"}</span>
+        {#if project.folder}
+          <span class="matched">
+            <Icon name="check" size={14} />
+            {detail.signal ? matchedBy(detail.signal) : "Linked by kryv-id"}
+          </span>
+        {/if}
+      </p>
+    </div>
+    <div class="stat"><strong>{detail.files.length}</strong> files</div>
+    <div class="stat"><strong>{project.variables}</strong> variables</div>
+  </section>
+
+  <div class="columns">
+    <div class="left">
+      {#if file}
+        <div class="tabs" role="tablist">
+          {#each detail.files as { name, state } (name)}
+            <button
+              role="tab"
+              class="mono"
+              aria-selected={name === file.name}
+              onclick={() => (selected = name)}
+            >
+              {name}
+              {#if state && state !== "same"}<span class="dot warning"></span>{/if}
+            </button>
+          {/each}
+        </div>
+        <div class="table card" role="table">
+          <div class="row head" role="row">
+            <span role="columnheader">Variable</span><span role="columnheader">Value</span>
+          </div>
+          {#each file.variables as variable (variable.id)}
+            <div class="row" role="row">
+              <div class="variable" role="cell">
+                <span class="key mono">
+                  {variable.key}
+                  {#if file.changedKeys.includes(variable.key)}
+                    <span class="dot warning" title="Different on disk"></span>
+                  {/if}
+                </span>
+                {#if variable.description}<p class="muted">{variable.description}</p>{/if}
+              </div>
+              <div role="cell"><Value id={variable.id} name={variable.key} /></div>
+            </div>
+          {:else}
+            <p class="none muted">This file has no variables</p>
+          {/each}
+          {#if project.status === "missing"}
+            <p class="none missing">
+              <Icon name="warning" size={16} />
+              In .env.example but not here: {list(project.affected)}
+            </p>
+          {/if}
+        </div>
+      {:else}
+        <div class="table card">
+          <p class="none muted">
+            {project.status === "notStored"
+              ? "Save the files of this project to see their variables here."
+              : "This project has no variable files."}
+          </p>
+        </div>
+      {/if}
+    </div>
+
+    <aside>
+      <section class="card side">
+        <h2>How variables reach the project</h2>
+        <div class="modes">
+          <button aria-pressed={project.delivery === "files"} onclick={() => setMode("files")}>
+            Write files
+          </button>
+          <button aria-pressed={project.delivery === "run"} onclick={() => setMode("run")}>
+            Run with wrapper
+          </button>
+        </div>
+        {#if project.delivery === "run"}
+          <p class="muted">
+            Starts the project with its variables in memory, without writing any file. Run this in a
+            terminal, in the project folder.
+          </p>
+          <code class="code">{detail.runCommand}</code>
+          <button
+            class="button primary"
+            onclick={() => act(() => api.copyRunCommand(id), "Command copied")}
+          >
+            Copy command
+          </button>
+        {:else}
+          <p class="muted">
+            {detail.files.length
+              ? `Writes ${list(detail.files.map(({ name }) => name))} into the project folder and keeps them in .gitignore.`
+              : "Writes the files into the project folder and keeps them in .gitignore."}
+          </p>
+          <p class={["state", summary.tone]}>
+            <Icon name={summary.tone === "good" ? "check" : "warning"} size={16} />
+            <span>{summary.text}</span>
+          </p>
+          {#if detail.setting}<code class="code">{detail.setting}</code>{/if}
+        {/if}
+        {#if project.status === "noFolder"}
+          <button
+            class="button primary"
+            disabled={isBusy}
+            onclick={() => act(() => api.linkFolder(id), "Folder linked")}
+          >
+            Choose folder
+          </button>
+        {:else if project.status === "different"}
+          <button class="button primary" disabled={isBusy} onclick={() => preview(false)}>
+            Save to vault…
+          </button>
+          <button class="button" disabled={isBusy} onclick={() => write(false)}>
+            Write files from vault…
+          </button>
+        {:else if project.status === "notStored"}
+          <button class="button primary" disabled={isBusy} onclick={() => preview(false)}>
+            Save to vault…
+          </button>
+        {:else if project.status !== "empty" && project.delivery === "files"}
+          <button class="button primary" disabled={isBusy} onclick={() => write(false)}>
+            Write files now
+          </button>
+        {/if}
+      </section>
+      {#if detail.files.length}
+        <section class="card side">
+          <h2>History</h2>
+          <p class="muted">
+            {detail.lastChange
+              ? `${detail.lastChange.key} changed ${ago(detail.lastChange.at, Date.now())}.`
+              : "No value has changed yet."}
+            Every previous value is kept.
+          </p>
+        </section>
+      {/if}
+    </aside>
+  </div>
+{/if}
+
+{#if review}
+  <Dialog
+    title={changes.length ? "Save these changes to the vault?" : "Nothing to save"}
+    onclose={() => (review = null)}
+  >
+    {#each changes as change (change.file)}
+      <div class="change">
+        <strong class="mono">{change.file}{change.isNew ? " · new" : ""}</strong>
+        {#if change.added.length}<p>Added: {list(change.added)}</p>{/if}
+        {#if change.changed.length}<p>Changed: {list(change.changed)}</p>{/if}
+        {#if change.removed.length}<p>Removed: {list(change.removed)}</p>{/if}
+        {#if change.duplicates.length}
+          <p class="error-text">
+            Repeated in the file, and the last one counts: {list(change.duplicates)}
+          </p>
+        {/if}
+        {#if change.tracked}
+          <p class="error-text">Git tracks this file, so its values are in the repository.</p>
+        {/if}
+      </div>
+    {:else}
+      <p>The vault already has everything in these files.</p>
+    {/each}
+    {#snippet actions()}
+      {#if changes.length}
+        <button class="button primary" disabled={isBusy} onclick={save}>Save to vault</button>
+      {/if}
+    {/snippet}
+  </Dialog>
+{:else if conflict}
+  {const isDisk = $derived(conflict.kind === "disk")}
+  <Dialog
+    title={isDisk ? "The files were edited" : "The vault has other values"}
+    onclose={() => (conflict = null)}
+  >
+    <p>
+      {isDisk
+        ? "Writing them again replaces what is in the folder:"
+        : "These variables changed in the vault after the files were written. Saving replaces them:"}
+    </p>
+    <ul>
+      {#each conflict.details as line (line)}<li class="mono">{line}</li>{/each}
+    </ul>
+    {#snippet actions()}
+      {#if isDisk}
+        <button class="button" disabled={isBusy} onclick={() => preview(false)}>
+          Save to vault…
+        </button>
+        <button class="button primary" disabled={isBusy} onclick={() => write(true)}>
+          Replace files
+        </button>
+      {:else}
+        <button class="button" disabled={isBusy} onclick={() => write(false)}>
+          Write files from vault…
+        </button>
+        <button class="button primary" disabled={isBusy} onclick={() => preview(true)}>
+          Review and replace
+        </button>
+      {/if}
+    {/snippet}
+  </Dialog>
+{/if}
+
+<style>
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: -6px 0 20px;
+  }
+
+  .path button {
+    padding: 0;
+    font-weight: 500;
+  }
+
+  .path button:hover {
+    text-decoration: underline;
+  }
+
+  .hero {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 20px;
+    padding: 24px 29px;
+    border-radius: 24px;
+  }
+
+  .about {
+    flex: 1;
+    min-width: 0;
+    margin-left: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .about .mono {
+    font-size: 13.5px;
+  }
+
+  h1 {
+    margin: 4px 0 2px;
+    font-size: 48px;
+    letter-spacing: -0.045em;
+  }
+
+  .stack,
+  .matched {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 11px;
+    border-radius: 11px;
+    background: var(--chip);
+    font-size: 13px;
+  }
+
+  .stack {
+    color: var(--muted);
+    font-weight: 500;
+  }
+
+  .matched :global(svg) {
+    color: var(--good);
+  }
+
+  .where {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 11px;
+    margin-top: 8px;
+  }
+
+  .stat {
+    display: grid;
+    gap: 2px;
+    padding: 13px 22px;
+    border: 1px solid var(--edge);
+    border-radius: 18px;
+    background: var(--chip);
+    color: var(--muted);
+    font-size: 13.5px;
+    line-height: 1.3;
+  }
+
+  .stat strong {
+    color: var(--text);
+    font-size: 27px;
+    font-weight: 650;
+  }
+
+  .columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 290px;
+    align-items: start;
+    gap: 20px;
+  }
+
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+
+  .tabs button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 35px;
+    padding: 0 17px;
+    border: 1px solid var(--edge);
+    border-radius: 13px;
+    color: var(--muted);
+    font-size: 13.5px;
+  }
+
+  .tabs button[aria-selected="true"] {
+    border-color: var(--active-edge);
+    background: var(--active);
+    color: var(--text);
+  }
+
+  .table {
+    overflow: hidden;
+  }
+
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(170px, 0.9fr);
+    align-items: center;
+    gap: 16px;
+    min-height: 65px;
+    padding: 11px 20px 11px 21px;
+  }
+
+  .row + .row,
+  .missing {
+    border-top: 1px solid var(--line);
+  }
+
+  .head {
+    display: flex;
+    justify-content: space-between;
+    min-height: 40px;
+    padding-block: 0;
+    color: var(--faint);
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  .variable p {
+    line-height: 1.15;
+    margin-top: 3px;
+  }
+
+  .key {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+
+  .none {
+    padding: 22px;
+  }
+
+  .missing {
+    display: flex;
+    gap: 9px;
+    padding: 14px 21px;
+    color: var(--warning);
+  }
+
+  aside {
+    display: grid;
+    gap: 14px;
+  }
+
+  .side {
+    display: grid;
+    gap: 13px;
+    padding: 20px;
+    overflow-wrap: anywhere;
+  }
+
+  .side h2 {
+    font-size: 15.5px;
+  }
+
+  .modes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 3px;
+    border: 1px solid var(--edge);
+    border-radius: 15px;
+    background: var(--chip);
+  }
+
+  .modes button {
+    min-height: 48px;
+    padding: 4px 14px;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    color: var(--muted);
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 1.15;
+  }
+
+  .modes button[aria-pressed="true"] {
+    border-color: var(--active-edge);
+    background: var(--active);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .state {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+  }
+
+  .state :global(svg) {
+    margin-top: 2px;
+  }
+
+  .state.good :global(svg) {
+    color: var(--good);
+  }
+
+  .state.warning {
+    color: var(--warning);
+  }
+
+  .code {
+    padding: 11px 13px;
+    border-radius: 11px;
+    background: var(--well);
+    font-size: 12.5px;
+    line-height: 19px;
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+
+  .change strong {
+    color: var(--text);
+    font-weight: 500;
+  }
+
+  ul {
+    padding-left: 18px;
+    font-size: 13px;
+  }
+
+  @media (max-width: 1080px) {
+    .columns {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

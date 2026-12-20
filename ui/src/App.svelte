@@ -2,6 +2,7 @@
   import Sidebar from "./components/Sidebar.svelte";
   import { vault } from "./lib/vault.svelte";
   import Create from "./screens/Create.svelte";
+  import Detail from "./screens/Detail.svelte";
   import Projects from "./screens/Projects.svelte";
   import RecoveryKey from "./screens/RecoveryKey.svelte";
   import Unlock from "./screens/Unlock.svelte";
@@ -25,7 +26,11 @@
 {:else}
   <Sidebar />
   <main class="panel content">
-    <Projects />
+    {#if screen.name === "projects"}
+      <Projects />
+    {:else if screen.name === "detail"}
+      {#key screen.project}<Detail id={screen.project} />{/key}
+    {/if}
   </main>
 {/if}
 
