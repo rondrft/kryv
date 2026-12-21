@@ -1,9 +1,9 @@
-use std::ffi::{OsStr, c_void};
+use std::ffi::{OsStr, OsString, c_void};
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
 
 use windows_sys::Win32::Foundation::{
@@ -29,7 +29,7 @@ pub(crate) fn create_private(path: &Path) -> io::Result<File> {
     // Set on creation, so the file is never readable by others.
     let access = PrivateAccess::new("FA")?;
     let attributes = access.attributes();
-    let path = wide(path.as_os_str())?;
+    let path = wide(long_path(path)?.as_os_str())?;
     // SAFETY: `path` is NUL-terminated, and it and `attributes` outlive the call.
     let handle = unsafe {
         CreateFileW(
@@ -209,6 +209,21 @@ pub(crate) fn check(result: BOOL) -> io::Result<()> {
 
 fn is_not_found(error: &io::Error) -> bool {
     error.raw_os_error() == Some(ERROR_NOT_FOUND as i32)
+}
+
+/// The form of a path that is not limited to 260 characters, which the standard library also uses
+/// but does not expose.
+fn long_path(path: &Path) -> io::Result<PathBuf> {
+    let full = std::path::absolute(path)?;
+    let text = full.as_os_str().to_string_lossy();
+    if text.starts_with(r"\\?\") || text.contains('\u{fffd}') {
+        return Ok(full);
+    }
+    let long = OsString::from(match text.strip_prefix(r"\\") {
+        Some(share) => format!(r"\\?\UNC\{share}"),
+        None => format!(r"\\?\{text}"),
+    });
+    Ok(long.into())
 }
 
 pub(crate) fn wide(text: &OsStr) -> io::Result<Vec<u16>> {
