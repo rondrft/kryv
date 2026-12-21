@@ -1,4 +1,5 @@
 import { TourMemory } from "./tour";
+import { vault } from "./vault.svelte";
 
 const memory = new TourMemory(localStorage);
 
@@ -25,6 +26,8 @@ class Welcome {
     memory.seen();
     this.isOpen = false;
     this.wantsFolder = addFolder;
+    // The tour can be replayed from another screen.
+    if (addFolder) vault.screen = { name: "projects" };
   }
 }
 
