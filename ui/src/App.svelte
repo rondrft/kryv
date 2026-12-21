@@ -1,7 +1,9 @@
 <script lang="ts">
   import Sidebar from "./components/Sidebar.svelte";
+  import Tour from "./components/Tour.svelte";
   import { settle } from "./lib/motion";
   import { vault } from "./lib/vault.svelte";
+  import { welcome } from "./lib/welcome.svelte";
   import Create from "./screens/Create.svelte";
   import Detail from "./screens/Detail.svelte";
   import Projects from "./screens/Projects.svelte";
@@ -12,6 +14,10 @@
   import Unlock from "./screens/Unlock.svelte";
 
   const screen = $derived(vault.shown);
+
+  $effect(() => {
+    if (screen.name === "projects") welcome.showIfPending();
+  });
 </script>
 
 <!-- The system menu offers to copy, print or save what is on the screen. -->
@@ -40,6 +46,9 @@
       <Security />
     {/if}
   </main>
+  {#if welcome.isOpen}
+    <Tour />
+  {/if}
 {/if}
 
 <div class="notice" role="status">

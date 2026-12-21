@@ -6,6 +6,7 @@
   import { api, type Added } from "../lib/api";
   import { count, list, status } from "../lib/text";
   import { vault } from "../lib/vault.svelte";
+  import { welcome } from "../lib/welcome.svelte";
 
   let search = $state("");
   let added = $state.raw<Exclude<Added, { kind: "project" }> | null>(null);
@@ -54,6 +55,12 @@
     if (result.kind === "project") open(result.id);
     else added = result;
   }
+
+  $effect(() => {
+    if (!welcome.wantsFolder) return;
+    welcome.wantsFolder = false;
+    void add();
+  });
 
   async function load(project: string, token: number) {
     const written = await busy(() => api.acceptDetection(project, token));

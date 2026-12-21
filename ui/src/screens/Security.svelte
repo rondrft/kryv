@@ -6,7 +6,9 @@
   import ThemeToggle from "../components/ThemeToggle.svelte";
   import { api, type Proof } from "../lib/api";
   import { appearance, setAppearance } from "../lib/appearance.svelte";
+  import { LABELS } from "../lib/tour";
   import { vault } from "../lib/vault.svelte";
+  import { welcome } from "../lib/welcome.svelte";
 
   let kind = $state<"password" | "recovery">("password");
   let secret = $state("");
@@ -140,6 +142,12 @@
       disabled={appearance.obstacle !== null || !appearance.current.translucent}
       onchoose={(material) => setAppearance({ material })}
     />
+  </section>
+
+  <section class="card">
+    <h2>{LABELS.replayTitle}</h2>
+    <p class="muted">{LABELS.replayText}</p>
+    <button class="button" onclick={() => welcome.replay()}>{LABELS.replay}</button>
   </section>
 </div>
 

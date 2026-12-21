@@ -1,6 +1,7 @@
 <script lang="ts">
   import Gate from "../components/Gate.svelte";
   import { vault } from "../lib/vault.svelte";
+  import { welcome } from "../lib/welcome.svelte";
 
   let { recoveryKey }: { recoveryKey: string } = $props();
 
@@ -11,7 +12,9 @@
 
   function finish(event: SubmitEvent) {
     event.preventDefault();
-    if (isConfirmed) vault.screen = { name: "unlock" };
+    if (!isConfirmed) return;
+    welcome.offer();
+    vault.screen = { name: "unlock" };
   }
 </script>
 
