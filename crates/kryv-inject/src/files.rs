@@ -26,9 +26,33 @@ pub fn digest(text: &SecretString) -> Digest {
 
 /// Whether a file name is one of the private files Kryv manages, such as `.env.local`.
 pub fn is_env_name(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    let is_env = name == ".env" || name.starts_with(".env.") || name.ends_with(".env");
-    is_env && !name.split('.').any(|part| TEMPLATES.contains(&part))
+    let lower = name.to_ascii_lowercase();
+    let is_env = lower == ".env" || lower.starts_with(".env.") || lower.ends_with(".env");
+    is_env && !lower.split('.').any(|part| TEMPLATES.contains(&part)) && !is_device(name)
+}
+
+/// Whether Windows may take a name for a device, such as `COM1.env`, which would send the file
+/// to a serial port instead of the disk. Newer versions only do it without an extension.
+fn is_device(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ');
+    let stem = stem.to_ascii_uppercase();
+    let numbered = |prefix: &str| {
+        stem.strip_prefix(prefix).is_some_and(|number| {
+            matches!(
+                number,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    };
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || numbered("COM")
+        || numbered("LPT")
 }
 
 /// Finds the private files of a project, as paths relative to it with `/` separators.
@@ -142,7 +166,8 @@ fn resolve_any(project: &Path, file: &str) -> Result<PathBuf> {
             && !matches!(part, "." | "..")
             && !part.eq_ignore_ascii_case(".git")
             && !part.ends_with(['.', ' '])
-            && !part.contains(|c: char| c.is_control() || r#"\:*?"<>|"#.contains(c));
+            && !part.contains(|c: char| c.is_control() || r#"\:*?"<>|"#.contains(c))
+            && !is_device(part);
         if !is_safe {
             return Err(invalid());
         }

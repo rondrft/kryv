@@ -92,6 +92,13 @@ fn paths_cannot_leave_the_project_or_name_other_files() {
         ".git/hooks/pre-commit",
         ".env/run.cmd",
         ".env.example",
+        "nul.env",
+        "COM1.env",
+        "con/.env",
+        "Lpt9/.env",
+        "aux .env",
+        "com³.env",
+        "CONOUT$.env",
     ] {
         let result = write_private(&project, file, &text);
         assert!(matches!(result, Err(Error::InvalidPath(_))), "{file:?}");
@@ -103,6 +110,31 @@ fn paths_cannot_leave_the_project_or_name_other_files() {
     }
     assert_eq!(fs::read_dir(&project).unwrap().count(), 0);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn paths_longer_than_the_old_windows_limit_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = format!("{}/.env", vec!["deep-folder-name".repeat(8); 3].join("/"));
+    assert!(dir.path().join(&file).as_os_str().len() > 300);
+    let text = SecretString::from("KEY=fake\n");
+    write_private(dir.path(), &file, &text).unwrap();
+    let read = read_file(dir.path(), &file).unwrap().unwrap();
+    assert_eq!(read.expose_secret(), text.expose_secret());
+    assert_eq!(discover(dir.path()).unwrap(), [file]);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_hard_link_is_replaced_and_its_target_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = dir.path().join("elsewhere.txt");
+    fs::write(&elsewhere, "not a project file").unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::hard_link(&elsewhere, project.join(".env")).unwrap();
+    write_private(&project, ".env", &SecretString::from("KEY=fake\n")).unwrap();
+    assert_eq!(fs::read_to_string(elsewhere).unwrap(), "not a project file");
 }
 
 #[cfg(windows)]
