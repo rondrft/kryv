@@ -115,6 +115,37 @@ pnpm tauri build            # target/release/kryv-app.exe and its installer
 The installer is in `app/installer`. Its images come from the logo of the application; after changing
 it, run `powershell -ExecutionPolicy Bypass -File app\installer\images.ps1`.
 
+#### Files that an update may change
+
+The installer never opens the vault. In its folder, `%LOCALAPPDATA%\Kryv`, an update may only change
+these files:
+
+| File | Change | Why |
+| --- | --- | --- |
+| `kryv-app.exe`, `uninstall.exe` | Removed | The first installers put the program next to the vault, and it moves to its own folder. |
+| `session` | Rewritten or removed, only if Kryv is open | Kryv renews it while you use it, and removes it when it expires. |
+| `vault.db-wal`, `vault.db-shm` | Added, changed or removed, only if Kryv is open | SQLite keeps them while the vault is open. An empty one may stay if Kryv closes at that moment, and the next start removes it. |
+
+`vault.db`, `device` and any other file stay identical, byte for byte. After the update, opening Kryv
+may change `vault.db`: it finishes the changes that a crash left in `vault.db-wal`, and a new version
+may upgrade the format.
+
+`app\installer\tests\upgrade.ps1` checks this. It updates an older version 10 times with Kryv closed
+and 10 times with it open, compares the size and SHA-256 of every file before and after, and stops at
+the first change that is not in the table, leaving everything in place. It needs two installers of
+"Kryv Test", a product apart from the real Kryv. Build the older one from an earlier commit, with a
+lower `version` in the configuration:
+
+```powershell
+cd ui
+pnpm tauri build --config ../app/installer/tests/config.json   # target\release\bundle\nsis
+cd ..
+powershell -ExecutionPolicy Bypass -File app\installer\tests\upgrade.ps1 -Old OLD.exe -New NEW.exe -Output FOLDER
+```
+
+The folder receives the records and the differences of each update. To compare any other two moments,
+use `manifest.ps1`, next to it.
+
 The parser and the payload decoder have fuzz targets, which use a pinned nightly toolchain. On
 Windows, run them from a Developer PowerShell, which puts the sanitizer library in `PATH`:
 
