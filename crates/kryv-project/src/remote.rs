@@ -38,7 +38,11 @@ pub fn normalize_remote(url: &str) -> Option<String> {
         None => host,
     };
     let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
-    if host.is_empty() || host.starts_with(':') || host.contains(['/', '\\', '?', '#']) {
+    // Also refuses the empty host, and `..`, which would read as a path segment.
+    if host.chars().all(|c| c == '.')
+        || host.starts_with(':')
+        || host.contains(['/', '\\', '?', '#'])
+    {
         return None;
     }
 
@@ -134,6 +138,10 @@ mod tests {
             "https:///a/b",
             "https://user@/a/b",
             "git@github.com:",
+            "https://../a/b",
+            "https://.../a/b",
+            "git@..:a/b",
+            "..:a/b",
         ] {
             assert_eq!(normalize_remote(url), None, "{url:?}");
         }
