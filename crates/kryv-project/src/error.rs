@@ -11,6 +11,9 @@ pub enum Error {
     /// Git refused to answer, for example because another user owns the repository.
     #[error("git could not read the repository")]
     GitFailed,
+    /// The `.git` file of the folder names a repository that does not name the folder back.
+    #[error("the .git file of the folder points to a repository that belongs to another folder")]
+    ForeignRepository,
     /// The folder could not be read or written.
     #[error("cannot access the project folder")]
     Io(#[from] std::io::Error),

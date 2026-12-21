@@ -109,6 +109,49 @@ fn worktrees_share_the_id_of_their_repository() {
 }
 
 #[test]
+fn submodules_keep_their_id_in_the_parent_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = repository(dir.path(), "library", None);
+    let parent = repository(dir.path(), "parent", None);
+    let source = library.display().to_string().replace('\\', "/");
+    git_ok(
+        &parent,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &source,
+            "vendor/library",
+        ],
+    );
+    let submodule = parent.join("vendor/library");
+    let id = ProjectId::generate().unwrap();
+    write_id(&submodule, id).unwrap();
+    assert_eq!(read_id(&submodule).unwrap(), Some(id));
+    assert!(parent.join(".git/modules/vendor/library/kryv-id").is_file());
+    assert_eq!(read_id(&library).unwrap(), None);
+}
+
+#[test]
+fn a_git_file_cannot_borrow_the_id_of_another_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let victim = repository(dir.path(), "victim", None);
+    let id = ProjectId::generate().unwrap();
+    write_id(&victim, id).unwrap();
+    let hostile = dir.path().join("hostile");
+    fs::create_dir(&hostile).unwrap();
+    for target in ["../victim/.git", &victim.join(".git").display().to_string()] {
+        fs::write(hostile.join(".git"), format!("gitdir: {target}\n")).unwrap();
+        assert_eq!(read_id(&hostile).unwrap(), None, "{target}");
+        assert!(id_file(&hostile).is_err());
+        assert!(write_id(&hostile, ProjectId::generate().unwrap()).is_err());
+        assert_eq!(read_id(&victim).unwrap(), Some(id));
+    }
+}
+
+#[test]
 fn malformed_ids_are_ignored() {
     let dir = tempfile::tempdir().unwrap();
     for content in [

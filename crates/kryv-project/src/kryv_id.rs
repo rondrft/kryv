@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use kryv_vault::ProjectId;
 
-use crate::{Result, git};
+use crate::{Error, Result, git};
 
 const INSIDE_GIT: &str = "kryv-id";
 const OUTSIDE_GIT: &str = ".kryv-id";
@@ -15,11 +15,34 @@ pub fn id_file(folder: &Path) -> Result<PathBuf> {
     let git_dir = folder.join(".git");
     match fs::metadata(&git_dir) {
         Ok(metadata) if metadata.is_dir() => Ok(git_dir.join(INSIDE_GIT)),
-        // Linked worktrees and submodules have a file that points to the real directory.
-        Ok(_) => Ok(git::common_dir(folder)?.join(INSIDE_GIT)),
+        Ok(_) => linked_id_file(folder),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(folder.join(OUTSIDE_GIT)),
         Err(error) => Err(error.into()),
     }
+}
+
+/// Linked worktrees and submodules have a `.git` file that points to the real directory. Anyone
+/// can write one that points to the repository of another project, so it is only followed when
+/// that repository names this folder back, as git itself does for worktrees and submodules.
+fn linked_id_file(folder: &Path) -> Result<PathBuf> {
+    let git_dir = git::git_dir(folder)?;
+    let is_folder = |path: &Path, expected: &Path| {
+        matches!(
+            (fs::canonicalize(git_dir.join(path)), fs::canonicalize(expected)),
+            (Ok(path), Ok(expected)) if path == expected
+        )
+    };
+    if let Ok(back) = fs::read_to_string(git_dir.join("gitdir"))
+        && is_folder(Path::new(back.trim()), &folder.join(".git"))
+    {
+        return Ok(git::common_dir(folder)?.join(INSIDE_GIT));
+    }
+    if let Some(worktree) = git::worktree_setting(folder)?
+        && is_folder(Path::new(&worktree), folder)
+    {
+        return Ok(git_dir.join(INSIDE_GIT));
+    }
+    Err(Error::ForeignRepository)
 }
 
 /// Reads the project id of a folder. A missing or malformed file counts as no id.

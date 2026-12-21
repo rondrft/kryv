@@ -98,6 +98,28 @@ pub fn common_dir(folder: &Path) -> Result<PathBuf> {
     }
 }
 
+/// Returns the directory of the repository that `folder` uses, as an absolute path.
+pub fn git_dir(folder: &Path) -> Result<PathBuf> {
+    let output = run(folder, &["rev-parse", "--absolute-git-dir"].map(OsStr::new))?;
+    match (output.code, first_line(&output.stdout)) {
+        (0, Some(path)) => Ok(PathBuf::from(path)),
+        _ => Err(Error::GitFailed),
+    }
+}
+
+/// Returns the `core.worktree` setting of the repository that `folder` uses, if there is one.
+pub fn worktree_setting(folder: &Path) -> Result<Option<String>> {
+    let output = run(
+        folder,
+        &["config", "--local", "--get", "core.worktree"].map(OsStr::new),
+    )?;
+    match output.code {
+        0 => Ok(first_line(&output.stdout)),
+        1 => Ok(None),
+        _ => Err(Error::GitFailed),
+    }
+}
+
 /// Whether a file, relative to `folder`, is in the index.
 pub fn is_tracked(folder: &Path, file: &Path) -> Result<bool> {
     // The name must not be read as a pattern.
