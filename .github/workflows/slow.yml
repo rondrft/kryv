@@ -16,13 +16,15 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 120
     env:
-      PROPTEST_CASES: "20000"
+      PROPTEST_CASES: "1000000"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - run: cargo test --release --locked -p kryv-crypto -p kryv-vault --lib --test records
+      # Only properties without a password derivation, which takes a tenth of a second per case.
+      - run: cargo test --release --locked -p kryv-crypto --lib --test records
+      - run: cargo test --release --locked -p kryv-vault --lib
 
   fuzz:
     runs-on: ubuntu-latest
