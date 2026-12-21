@@ -17,7 +17,7 @@ use crate::repo::location::Locations;
 use crate::repo::project::Projects;
 use crate::repo::scan_root::ScanRoots;
 use crate::repo::variable::Variables;
-use crate::schema::{self, APPLICATION_ID};
+use crate::schema::{self, APPLICATION_ID, FileKind};
 use crate::seal::{Keys, now_ms};
 use crate::{Error, Result, UnlockError};
 
@@ -79,8 +79,9 @@ impl LockedVault {
 
     /// Opens an existing vault and upgrades its schema if needed.
     pub fn open(path: &Path) -> Result<Self> {
-        let has_log = std::fs::metadata(with_suffix(path, "-wal")).is_ok_and(|log| log.len() > 0);
-        schema::check_file(path, has_log)?;
+        let log = with_suffix(path, "-wal");
+        let has_log = std::fs::metadata(&log).is_ok_and(|log| log.len() > 0);
+        let kind = schema::check_file(path, has_log.then_some(log.as_path()))?;
         let mut conn = connect(path)?;
         // Nothing may write until the file is known to be a vault that this version understands.
         // Without this, closing the connection would still fold the write-ahead log into it. When
@@ -97,6 +98,11 @@ impl LockedVault {
         }
         schema::check(&conn)?;
         read_header(&conn)?;
+        if kind == FileKind::Unclosed && !schema::is_known(&conn)? {
+            return Err(Error::NotAVault);
+        }
+        // From here on, closing the vault moves the log into the file, with the application id if
+        // it was only there.
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         schema::configure(&conn)?;
         schema::migrate(&mut conn)?;

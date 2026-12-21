@@ -13,6 +13,14 @@ pub(crate) const APPLICATION_ID: i32 = 0x4b52_5956;
 const HEADER_LEN: usize = 100;
 const MAGIC: &[u8; 16] = b"SQLite format 3\0";
 
+/// The file of a vault that an early version created and never closed. The rest of it is zeros.
+const UNCLOSED_LEN: usize = 4096;
+const UNCLOSED_START: &[u8; 106] = b"SQLite format 3\0\
+    \x10\x00\x02\x02\x00\x40\x20\x20\x00\x00\x00\x01\x00\x00\x00\x01\
+    \0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\
+    \0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\
+    \x00\x2e\x9d\x98\x0d\x00\x00\x00\x00\x10";
+
 /// Each entry upgrades the schema by one version. Released entries must never change.
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_initial.sql"),
@@ -30,32 +38,72 @@ pub(crate) fn configure(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// What the first bytes of a file say about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileKind {
+    Vault,
+    /// A vault of an early version that was never closed, so that everything, even the
+    /// application id, is still in the write-ahead log. Its schema has to be checked too.
+    Unclosed,
+}
+
 /// Rejects a file that is not a vault, or that a newer version wrote, from its first bytes. Unlike
-/// SQLite, this never creates files next to it. `has_log` is whether there are changes that are
-/// still only in the write-ahead log.
+/// SQLite, this never creates files next to it. `log` is the write-ahead log, if it has changes.
 ///
 /// On Unix, closing the file releases every lock that the process holds on it, so nothing else in
 /// the process may be writing to the vault.
-pub(crate) fn check_file(path: &Path, has_log: bool) -> Result<()> {
-    let mut header = Vec::with_capacity(HEADER_LEN);
-    File::open(path)?
-        .take(HEADER_LEN as u64)
-        .read_to_end(&mut header)?;
+pub(crate) fn check_file(path: &Path, log: Option<&Path>) -> Result<FileKind> {
+    // One byte more than an unclosed vault has.
+    let header = read_start(path, UNCLOSED_LEN + 1)?;
     if header.len() < HEADER_LEN || !header.starts_with(MAGIC) {
         return Err(Error::NotAVault);
     }
-    let number = |at: usize| {
-        let bytes = [header[at], header[at + 1], header[at + 2], header[at + 3]];
-        i32::from_be_bytes(bytes)
-    };
-    if number(68) != APPLICATION_ID {
-        return Err(Error::NotAVault);
+    if number(&header, 68) != APPLICATION_ID {
+        return match log {
+            Some(log) if is_unclosed(&header) && log_starts_a_vault(log)? => Ok(FileKind::Unclosed),
+            _ => Err(Error::NotAVault),
+        };
     }
-    match number(60) {
+    match number(&header, 60) {
         // The version may still be in the log.
-        0 if has_log => Ok(()),
-        version => check_version(version.into()),
+        0 if log.is_some() => {}
+        version => check_version(version.into())?,
     }
+    Ok(FileKind::Vault)
+}
+
+/// Whether a file without an application id is exactly what the early versions wrote before the
+/// log: an empty page.
+fn is_unclosed(file: &[u8]) -> bool {
+    file.len() == UNCLOSED_LEN
+        && file.starts_with(UNCLOSED_START)
+        && file[UNCLOSED_START.len()..].iter().all(|byte| *byte == 0)
+}
+
+/// Whether the first change in a log gives the application id to an empty database, which is how
+/// the early versions created a vault.
+fn log_starts_a_vault(log: &Path) -> Result<bool> {
+    const LOG_HEADER: usize = 32;
+    const PAGE: usize = LOG_HEADER + 24;
+    let log = read_start(log, PAGE + HEADER_LEN)?;
+    Ok(log.len() == PAGE + HEADER_LEN
+        // The format of the log, its version, and the size of its pages.
+        && log.starts_with(&[0x37, 0x7f, 0x06, 0x82, 0x00, 0x2d, 0xe2, 0x18, 0, 0, 0x10, 0])
+        && number(&log, LOG_HEADER) == 1
+        // Otherwise the page is left from an older log.
+        && log[LOG_HEADER + 8..LOG_HEADER + 16] == log[16..24]
+        && log[PAGE..].starts_with(MAGIC)
+        && number(&log, PAGE + 68) == APPLICATION_ID)
+}
+
+fn read_start(path: &Path, len: usize) -> Result<Vec<u8>> {
+    let mut start = Vec::with_capacity(len);
+    File::open(path)?.take(len as u64).read_to_end(&mut start)?;
+    Ok(start)
+}
+
+fn number(bytes: &[u8], at: usize) -> i32 {
+    i32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
 }
 
 /// Rejects a vault that this version cannot read, without writing to it.
@@ -96,6 +144,22 @@ pub(crate) fn is_pristine(conn: &Connection) -> Result<bool> {
     let mut reference = Connection::open_in_memory()?;
     migrate(&mut reference)?;
     Ok(objects(conn)? == objects(&reference)?)
+}
+
+/// Whether the database has exactly the objects of the version that it says to be.
+pub(crate) fn is_known(conn: &Connection) -> Result<bool> {
+    let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let reference = Connection::open_in_memory()?;
+    for migration in MIGRATIONS.iter().take(version as usize) {
+        reference.execute_batch(migration)?;
+    }
+    let found = objects(conn)?;
+    if found == objects(&reference)? {
+        return Ok(true);
+    }
+    // The first builds had not added these tables to version 1 yet.
+    reference.execute_batch("DROP TABLE env_file_state; DROP TABLE scan_root")?;
+    Ok(version == 1 && found == objects(&reference)?)
 }
 
 fn objects(conn: &Connection) -> Result<Vec<(String, String, Option<String>)>> {

@@ -3,12 +3,14 @@
 mod common;
 
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use common::{PASSWORD, TestVault, files, password, project, variable};
 use kryv_vault::{Error, LockedVault};
 use rusqlite::Connection;
 use rusqlite::config::DbConfig;
 use secrecy::{ExposeSecret, SecretString};
+use tempfile::TempDir;
 
 #[test]
 fn data_survives_lock_and_reopen() {
@@ -185,6 +187,128 @@ fn files_that_are_not_vaults_are_rejected_and_left_untouched() {
                 "{name} {suffixes:?}"
             );
             assert!(files(folder.path()) == before, "{name} {suffixes:?}");
+        }
+    }
+}
+
+/// Vaults that earlier builds left without closing them: the last commit of phase 1, the last of
+/// phase 2 and the first one that was installed. Each has two variables with fake values.
+const OLD_VAULTS: [&str; 3] = ["phase-1", "phase-2", "phase-3"];
+
+fn old_vault(name: &str) -> (TempDir, PathBuf) {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    let folder = tempfile::tempdir().unwrap();
+    for file in ["vault.db", "vault.db-wal"] {
+        fs::copy(fixture.join(file), folder.path().join(file)).unwrap();
+    }
+    let path = folder.path().join("vault.db");
+    (folder, path)
+}
+
+fn application_id(path: &Path) -> [u8; 4] {
+    fs::read(path).unwrap()[68..72].try_into().unwrap()
+}
+
+fn old_values(path: &Path) -> Vec<String> {
+    let mut vault = LockedVault::open(path)
+        .unwrap()
+        .unlock(&password())
+        .unwrap();
+    let project = vault.projects().list().unwrap().remove(0);
+    assert_eq!(project.data.name, "shop");
+    let file = vault.env_files().list(project.id).unwrap().remove(0);
+    let variables = vault.variables().list(file.id).unwrap();
+    let mut values: Vec<String> = variables
+        .into_iter()
+        .map(|it| format!("{}={}", it.data.key, it.data.value.expose_secret()))
+        .collect();
+    values.sort();
+    values
+}
+
+#[test]
+fn vaults_of_earlier_builds_open_and_gain_the_identifier() {
+    for name in OLD_VAULTS {
+        for was_closed in [false, true] {
+            let (_folder, path) = old_vault(name);
+            assert_eq!(application_id(&path), [0; 4]);
+            if was_closed {
+                // What closing them did.
+                Connection::open(&path)
+                    .unwrap()
+                    .query_row("SELECT count(*) FROM vault_header", [], |_| Ok(()))
+                    .unwrap();
+                assert_eq!(&application_id(&path), b"KRYV");
+            }
+            for _ in 0..2 {
+                assert_eq!(
+                    old_values(&path),
+                    ["KEY_0=fake-value-0", "KEY_1=fake-value-1"],
+                    "{name}"
+                );
+                assert_eq!(&application_id(&path), b"KRYV", "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn files_that_only_resemble_an_old_vault_are_rejected_and_left_untouched() {
+    type Change = fn(&mut Vec<u8>);
+    let changes: [(&str, &str, Change); 8] = [
+        ("longer file", "vault.db", |file| file.push(0)),
+        ("shorter file", "vault.db", |file| file.truncate(4095)),
+        ("page in use", "vault.db", |file| file[4000] = 1),
+        ("other header", "vault.db", |file| file[63] = 1),
+        ("no id in the log", "vault.db-wal", |log| {
+            log[56 + 68..56 + 72].fill(0)
+        }),
+        ("other page first", "vault.db-wal", |log| log[35] = 2),
+        ("page of an older log", "vault.db-wal", |log| log[40] ^= 1),
+        ("empty log", "vault.db-wal", Vec::clear),
+    ];
+    for (name, file, change) in changes {
+        let (folder, path) = old_vault("phase-3");
+        let target = folder.path().join(file);
+        let mut content = fs::read(&target).unwrap();
+        change(&mut content);
+        fs::write(&target, content).unwrap();
+        let before = files(folder.path());
+        assert!(
+            matches!(LockedVault::open(&path), Err(Error::NotAVault)),
+            "{name}"
+        );
+        assert!(files(folder.path()) == before, "{name}");
+    }
+}
+
+#[test]
+fn an_old_vault_with_another_schema_is_rejected_and_left_untouched() {
+    for name in OLD_VAULTS {
+        for change in [
+            "CREATE TABLE extra (x)",
+            "CREATE TRIGGER t AFTER INSERT ON project BEGIN SELECT 1; END",
+            "DROP TABLE project_location",
+        ] {
+            let (_folder, path) = old_vault(name);
+            let raw = Connection::open(&path).unwrap();
+            raw.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+                .unwrap();
+            raw.execute_batch(change).unwrap();
+            drop(raw);
+            assert_eq!(application_id(&path), [0; 4]);
+            let log = path.with_extension("db-wal");
+            let before = (fs::read(&path).unwrap(), fs::read(&log).unwrap());
+            assert!(
+                matches!(LockedVault::open(&path), Err(Error::NotAVault)),
+                "{name} {change}"
+            );
+            assert!(
+                (fs::read(&path).unwrap(), fs::read(&log).unwrap()) == before,
+                "{name} {change}"
+            );
         }
     }
 }
