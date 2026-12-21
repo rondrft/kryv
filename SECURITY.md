@@ -27,9 +27,13 @@ control the session of a user whose vault is unlocked.
 - **Hostile repositories.** Git runs without a shell, with fixed read-only arguments, a clean
   environment, and hooks, monitors and network transports disabled, so the configuration of a
   cloned repository cannot run programs. A folder receives secrets only after the user links it;
-  a matching remote or history is never enough.
+  a matching remote or history is never enough. A `.git` file that points to another folder's
+  repository is followed only when that repository names the folder back, as worktrees and
+  submodules do, so a downloaded folder cannot borrow the id of another project.
 - **Hostile backups.** `import` decrypts and checks every record before restoring. Env files are
-  written only inside the project, only under env file names and never through links.
+  written only inside the project, only under env file names, never through links and never under
+  names that Windows reserves for devices, such as `COM1.env`. Writing replaces the file, so a hard
+  link to another file loses the link instead of changing that file.
 - **Env files on disk.** Files written by `pull` are readable only by the user and the system,
   and are ignored by git before they are written.
 - **The application window.** The page loads only its own files, under a policy that blocks any
@@ -43,6 +47,8 @@ control the session of a user whose vault is unlocked.
 - **Closing the application from outside.** `kryv-app --quit`, which the installer uses, sends a
   signal without any data to the running application. Only the same user can send it, from the same
   logon session, and all it does is what Quit does in the menu. It never opens the vault.
+- **Uninstalling.** "Delete my vault and settings" deletes Kryv's own files by name, and the
+  settings folder without entering links or junctions, so nothing outside those folders is removed.
 - **Vaults from a newer version.** Kryv refuses to open them, and does not write to the file.
 - **Files that are not vaults.** Kryv reads the first 100 bytes before giving a file to SQLite. If
   they do not identify a vault, it refuses the file and creates nothing next to it.
@@ -54,8 +60,12 @@ control the session of a user whose vault is unlocked.
   process running as the same user can read both parts and open the vault. The session expires
   after 15 minutes without use, a limit authenticated inside the encrypted part, and `kryv lock`
   erases both parts. Malware can also capture the password itself.
+- **Races in project folders.** Kryv checks every part of a path for links before writing, but a
+  program running as the user could swap a folder for a junction between that check and the write.
+  Such a program can already change the files itself.
 - **Files and variables once delivered.** Env files written by `pull` are plain text, and the
-  programs started by `run` can read, log or pass on their variables.
+  programs started by `run` can read, log or pass on their variables. If Kryv stops in the middle
+  of writing a file, a `.env.kryv-…` copy, readable only by the user, can stay next to it.
 - **Rollback.** Replacing the vault, or a single row, with an older valid copy is not detected.
 - **Removal.** Deleting rows, including audit events, is not detected. Altering a blind index
   hides the project from lookups by that index, although reading the project then fails.
@@ -64,7 +74,8 @@ control the session of a user whose vault is unlocked.
 - **Metadata.** Ids, revisions, timestamps, deletion flags, record counts and sizes, and
   whether two projects share a remote or first commit are visible in the file.
 - **Memory forensics.** Keys and values are erased from memory when released, on a best-effort
-  basis. Copies in registers, swap, hibernation files or crash dumps are out of reach. JavaScript
+  basis. Copies in registers, swap, hibernation files or crash dumps are out of reach. A crash
+  ends the application at once, and Windows may keep a dump of it if crash dumps are turned on. JavaScript
   cannot erase text, so passwords, the recovery key and revealed values may stay in the memory of
   the application's page until the browser engine reuses it.
 - **Clipboard and screen readers.** Other programs can read a value while it is in the clipboard or
