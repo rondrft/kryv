@@ -146,18 +146,38 @@ powershell -ExecutionPolicy Bypass -File app\installer\tests\upgrade.ps1 -Old OL
 The folder receives the records and the differences of each update. To compare any other two moments,
 use `manifest.ps1`, next to it.
 
-The parser and the payload decoder have fuzz targets, which use a pinned nightly toolchain. On
-Windows, run them from a Developer PowerShell, which puts the sanitizer library in `PATH`:
+`app\installer\tests\tree.ps1 -Makensis PATH` checks that deleting the settings folder on uninstall
+does not follow junctions out of it.
+
+#### Slow tests and fuzzing
+
+A weekly workflow, `.github/workflows/slow.yml`, runs the encryption and payload properties with a
+million cases each and every fuzz target for 30 minutes. To run the properties locally:
 
 ```sh
-cargo install cargo-fuzz
-cd fuzz
-cargo fuzz run dotenv       # or payload
+PROPTEST_CASES=1000000 cargo test --release -p kryv-crypto --lib --test records
+PROPTEST_CASES=1000000 cargo test --release -p kryv-vault --lib
 ```
+
+The fuzz targets cover the env file parser (`dotenv`), the record payload decoder (`payload`), opening a
+backup up to the password (`backup`), the files that identify a project (`signals`) and remote URLs
+(`remote`). They use a pinned nightly toolchain. On Windows, run them from a Developer PowerShell,
+which puts the sanitizer library in `PATH`:
+
+```sh
+cargo install cargo-fuzz --version 0.13.2 --locked
+cd fuzz
+cargo fuzz run -O dotenv       # or payload, backup, signals, remote
+```
+
+`cargo run --release -p kryv-core --example scale_vault -- HOME FOLDERS 200 5000` fills a new vault with
+fake projects and prints how long the usual operations take. It leaves the vault unlocked; run
+`kryv lock` with `KRYV_HOME` set to HOME, or delete HOME, when you are done.
 
 ## Security
 
-See [SECURITY.md](SECURITY.md) for the threat model and how to report a vulnerability.
+See [SECURITY.md](SECURITY.md) for the threat model and how to report a vulnerability, and
+[docs/format.md](docs/format.md) for the vault and backup format.
 
 ## License
 
