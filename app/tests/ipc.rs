@@ -41,23 +41,32 @@ fn window() -> Window {
     }
 }
 
+fn invoke(
+    window: &WebviewWindow<MockRuntime>,
+    origin: &str,
+    command: &str,
+    arguments: Value,
+) -> Result<Value, Value> {
+    let request = InvokeRequest {
+        cmd: command.to_owned(),
+        callback: CallbackFn(0),
+        error: CallbackFn(1),
+        url: origin.parse().unwrap(),
+        body: InvokeBody::Json(arguments),
+        headers: Default::default(),
+        invoke_key: INVOKE_KEY.to_owned(),
+    };
+    let response = get_ipc_response(window, request)?;
+    Ok(response.deserialize().unwrap())
+}
+
 impl Window {
     fn send(&self, command: &str, arguments: Value) -> Result<Value, Value> {
         self.send_from("http://tauri.localhost", command, arguments)
     }
 
     fn send_from(&self, origin: &str, command: &str, arguments: Value) -> Result<Value, Value> {
-        let request = InvokeRequest {
-            cmd: command.to_owned(),
-            callback: CallbackFn(0),
-            error: CallbackFn(1),
-            url: origin.parse().unwrap(),
-            body: InvokeBody::Json(arguments),
-            headers: Default::default(),
-            invoke_key: INVOKE_KEY.to_owned(),
-        };
-        let response = get_ipc_response(&self.window, request)?;
-        Ok(response.deserialize().unwrap())
+        invoke(&self.window, origin, command, arguments)
     }
 
     fn add_project(&self) -> String {
@@ -299,4 +308,83 @@ fn only_known_appearances_are_accepted_and_kept() {
         let appearance = SavedAppearance::load(file.clone()).get();
         assert_eq!(appearance, Appearance::default(), "{damaged}");
     }
+}
+
+#[test]
+fn oversized_and_mistyped_inputs_are_rejected_at_once() {
+    let window = window();
+    let id = window.add_project();
+    let huge = "a".repeat(8 * 1024 * 1024);
+    let started = std::time::Instant::now();
+    for value in [
+        json!(huge),
+        json!(42),
+        json!([id]),
+        json!({ "id": id }),
+        json!(null),
+    ] {
+        for (command, arguments) in [
+            ("project_detail", json!({ "project": value })),
+            ("reveal_value", json!({ "variable": value })),
+            ("copy_run_command", json!({ "project": value })),
+            ("save_to_vault", json!({ "project": value })),
+        ] {
+            assert!(window.send(command, arguments).is_err(), "{command}");
+        }
+    }
+    let long = "x".repeat(1025);
+    for (command, arguments) in [
+        ("password_strength", json!({ "password": long })),
+        (
+            "unlock",
+            json!({ "proof": { "kind": "password", "secret": long } }),
+        ),
+        (
+            "unlock",
+            json!({ "proof": { "kind": "recovery", "secret": huge } }),
+        ),
+    ] {
+        let error = window.send(command, arguments).unwrap_err();
+        assert!(
+            !error.to_string().contains("xxxx"),
+            "{command} repeated the input"
+        );
+    }
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn concurrent_commands_leave_the_vault_consistent() {
+    let window = window();
+    let id = window.add_project();
+    let arguments = json!({ "project": id, "replace": false });
+    window.send("preview_save", arguments).unwrap();
+    window
+        .send("save_to_vault", json!({ "project": id }))
+        .unwrap();
+    let threads: Vec<_> = (0..8)
+        .map(|number| {
+            let (webview, id) = (window.window.clone(), id.clone());
+            std::thread::spawn(move || {
+                let send = |command: &str, arguments: Value| {
+                    invoke(&webview, "http://tauri.localhost", command, arguments)
+                };
+                for _ in 0..20 {
+                    let detail = send("project_detail", json!({ "project": id })).unwrap();
+                    let variable = detail["files"][0]["variables"][0]["id"].clone();
+                    let value = send("reveal_value", json!({ "variable": variable }));
+                    assert_eq!(value.unwrap(), "fake-value");
+                    let mode = if number % 2 == 0 { "run" } else { "files" };
+                    let arguments = json!({ "project": id, "mode": mode });
+                    send("set_delivery", arguments).unwrap();
+                    send("list_projects", json!({})).unwrap();
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    let projects = window.send("list_projects", json!({})).unwrap();
+    assert_eq!(projects.as_array().unwrap().len(), 1);
 }
