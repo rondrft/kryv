@@ -187,3 +187,31 @@ fn a_vault_from_a_newer_version_is_reported_and_left_untouched() {
     }
     assert!(fs::read(&path).unwrap() == vault);
 }
+
+#[test]
+fn a_file_that_is_not_a_vault_is_reported_and_nothing_is_created() {
+    let machine = machine(LONG);
+    let home = machine.dir.path().join("home");
+    fs::create_dir(&home).unwrap();
+    let files = [
+        ("vault.db", "fake vault.db"),
+        ("vault.db-wal", "fake log"),
+        ("session", "fake session"),
+    ];
+    for (name, text) in files {
+        fs::write(home.join(name), text).unwrap();
+    }
+
+    let errors = [
+        machine.app.vault_state().unwrap_err(),
+        machine.app.unlock(password(PASSWORD)).unwrap_err(),
+    ];
+    for error in errors {
+        assert_eq!(error.kind, Kind::NotAVault);
+        assert!(error.message.contains("not a Kryv vault"));
+    }
+    for (name, text) in files {
+        assert_eq!(fs::read_to_string(home.join(name)).unwrap(), text);
+    }
+    assert_eq!(fs::read_dir(&home).unwrap().count(), files.len());
+}

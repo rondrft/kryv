@@ -3,8 +3,11 @@ import { listen } from "@tauri-apps/api/event";
 import { api, asFailure, type Detection, type Failure, type Project } from "./api";
 import { transition } from "./motion";
 
+/** Why the vault file cannot be opened at all. */
+type Refusal = "newerVault" | "notAVault";
+
 export type Screen =
-  | { name: "loading" | "create" | "unlock" | "newer" | "projects" | "security" }
+  | { name: "loading" | "create" | "unlock" | Refusal | "projects" | "security" }
   | { name: "recoveryKey"; key: string }
   | { name: "detail"; project: string }
   | { name: "restore"; step: "backup" | "match"; isFresh: boolean };
@@ -70,19 +73,20 @@ class Vault {
     const state = await this.attempt(
       () => api.vaultState(),
       (failure) => {
-        if (failure.kind !== "newerVault") return false;
-        if (this.screen.name !== "newer") this.locked("newer");
+        const { kind } = failure;
+        if (kind !== "newerVault" && kind !== "notAVault") return false;
+        if (this.screen.name !== kind) this.locked(kind);
         return true;
       },
     );
     if (!state) return;
     if (state.unlocked) {
       this.deadline = performance.now() + state.remaining * 1000;
-      if (["loading", "unlock", "newer"].includes(this.screen.name)) {
+      if (["loading", "unlock", "newerVault", "notAVault"].includes(this.screen.name)) {
         this.screen = { name: "projects" };
       }
       if (this.isOpen) await this.refresh();
-    } else if (this.isOpen || ["loading", "newer"].includes(this.screen.name)) {
+    } else if (this.isOpen || ["loading", "newerVault", "notAVault"].includes(this.screen.name)) {
       this.locked(state.exists ? "unlock" : "create");
     }
   }
@@ -105,7 +109,7 @@ class Vault {
     this.locked();
   }
 
-  locked(name: "unlock" | "create" | "newer" = "unlock") {
+  locked(name: "unlock" | "create" | Refusal = "unlock") {
     this.isConcealed = true;
     this.notice = null;
     this.canResetPassword = false;

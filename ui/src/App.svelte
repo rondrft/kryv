@@ -4,9 +4,9 @@
   import { vault } from "./lib/vault.svelte";
   import Create from "./screens/Create.svelte";
   import Detail from "./screens/Detail.svelte";
-  import Newer from "./screens/Newer.svelte";
   import Projects from "./screens/Projects.svelte";
   import RecoveryKey from "./screens/RecoveryKey.svelte";
+  import Refused from "./screens/Refused.svelte";
   import Restore from "./screens/Restore.svelte";
   import Security from "./screens/Security.svelte";
   import Unlock from "./screens/Unlock.svelte";
@@ -23,8 +23,8 @@
   <RecoveryKey recoveryKey={screen.key} />
 {:else if screen.name === "unlock"}
   <Unlock />
-{:else if screen.name === "newer"}
-  <Newer />
+{:else if screen.name === "newerVault" || screen.name === "notAVault"}
+  <Refused reason={screen.name} />
 {:else if screen.name === "restore"}
   <Restore step={screen.step} isFresh={screen.isFresh} />
 {:else if screen.name === "loading"}

@@ -130,6 +130,7 @@ export interface Failure {
     | "vaultChanged"
     | "stale"
     | "newerVault"
+    | "notAVault"
     | "tracked"
     | "other";
   message: string;
