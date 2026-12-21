@@ -1,4 +1,3 @@
-#![cfg(feature = "watch")]
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use std::fs;

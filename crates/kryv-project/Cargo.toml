@@ -24,3 +24,7 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "watch"
+required-features = ["watch"]
