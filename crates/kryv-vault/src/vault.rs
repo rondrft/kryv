@@ -79,11 +79,13 @@ impl LockedVault {
 
     /// Opens an existing vault and upgrades its schema if needed.
     pub fn open(path: &Path) -> Result<Self> {
-        std::fs::metadata(path)?;
+        let has_log = std::fs::metadata(with_suffix(path, "-wal")).is_ok_and(|log| log.len() > 0);
+        schema::check_file(path, has_log)?;
         let mut conn = connect(path)?;
         // Nothing may write until the file is known to be a vault that this version understands.
-        // Without this, closing the connection would still fold the write-ahead log into it.
-        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+        // Without this, closing the connection would still fold the write-ahead log into it. When
+        // there is no log, a normal close writes nothing and deletes the files that SQLite made.
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, has_log)?;
         let application_id: i32 = conn
             .pragma_query_value(None, "application_id", |row| row.get(0))
             .map_err(|error| match error.sqlite_error_code() {
@@ -317,8 +319,9 @@ pub(crate) fn connect(path: &Path) -> Result<Connection> {
 
 fn initialize(path: &Path, header: &Header, keys: &Keys) -> Result<Connection> {
     let mut conn = connect(path)?;
-    schema::configure(&conn)?;
+    // First, so that it is in the file itself and not only in the write-ahead log.
     conn.pragma_update(None, "application_id", APPLICATION_ID)?;
+    schema::configure(&conn)?;
     schema::migrate(&mut conn)?;
     let tx = conn.transaction()?;
     tx.execute(
@@ -366,8 +369,12 @@ fn read_header(conn: &Connection) -> Result<Header> {
 /// Best effort: the original error matters more than a leftover file.
 pub(crate) fn remove_files(path: &Path) {
     for suffix in ["", "-wal", "-shm"] {
-        let mut name = path.as_os_str().to_owned();
-        name.push(suffix);
-        let _ = std::fs::remove_file(PathBuf::from(name));
+        let _ = std::fs::remove_file(with_suffix(path, suffix));
     }
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
 }

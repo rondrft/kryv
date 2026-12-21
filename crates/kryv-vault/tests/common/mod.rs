@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use kryv_crypto::{KdfParams, RecoveryKey};
 use kryv_vault::{EnvFile, EnvFileData, LockedVault, Project, ProjectData, VariableData, Vault};
@@ -48,6 +50,16 @@ impl TestVault {
     pub fn raw(&self) -> Connection {
         Connection::open(&self.path).unwrap()
     }
+}
+
+/// Every file of a folder with its content.
+pub fn files(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let entries = fs::read_dir(folder).unwrap().map(|entry| {
+        let path = entry.unwrap().path();
+        let content = fs::read(&path).unwrap();
+        (path, content)
+    });
+    entries.collect()
 }
 
 pub fn password() -> SecretString {

@@ -44,6 +44,8 @@ control the session of a user whose vault is unlocked.
   signal without any data to the running application. Only the same user can send it, from the same
   logon session, and all it does is what Quit does in the menu. It never opens the vault.
 - **Vaults from a newer version.** Kryv refuses to open them, and does not write to the file.
+- **Files that are not vaults.** Kryv reads the first 100 bytes before giving a file to SQLite. If
+  they do not identify a vault, it refuses the file and creates nothing next to it.
 
 ### Not protected
 

@@ -4,7 +4,7 @@ mod common;
 
 use std::fs;
 
-use common::{PASSWORD, TestVault, password, project, variable};
+use common::{PASSWORD, TestVault, files, password, project, variable};
 use kryv_vault::{Error, LockedVault};
 use rusqlite::Connection;
 use rusqlite::config::DbConfig;
@@ -131,21 +131,76 @@ fn files_that_are_not_vaults_are_rejected_and_left_untouched() {
     assert!(matches!(LockedVault::open(&missing), Err(Error::Io(_))));
     assert!(!missing.exists());
 
-    let database = dir.path().join("database");
-    Connection::open(&database)
-        .unwrap()
-        .execute_batch("CREATE TABLE t (x)")
-        .unwrap();
-    let text = dir.path().join("text");
-    fs::write(&text, "not a database, just some longer text\n".repeat(50)).unwrap();
-    let empty = dir.path().join("empty");
-    fs::write(&empty, "").unwrap();
+    let test = TestVault::new();
+    drop(test.vault);
+    let vault = fs::read(&test.path).unwrap();
+    let with = |at: usize, number: u32| {
+        let mut changed = vault.clone();
+        changed[at..at + 4].copy_from_slice(&number.to_be_bytes());
+        changed
+    };
+    let database = |sql: &str| {
+        let path = dir.path().join("database");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(sql).unwrap();
+        conn.close().unwrap();
+        let content = fs::read(&path).unwrap();
+        fs::remove_file(path).unwrap();
+        content
+    };
+    let mut wrong_magic = vault.clone();
+    wrong_magic[0] = b's';
 
-    for path in [database, text, empty] {
-        let before = fs::read(&path).unwrap();
-        assert!(matches!(LockedVault::open(&path), Err(Error::NotAVault)));
-        assert_eq!(fs::read(&path).unwrap(), before);
+    let not_vaults = [
+        ("empty", Vec::new()),
+        ("short text", b"fake vault.db".to_vec()),
+        ("long text", b"not a database, only text\n".repeat(50)),
+        ("cut header", vault[..99].to_vec()),
+        ("wrong magic", wrong_magic),
+        ("database", database("CREATE TABLE t (x)")),
+        (
+            "wal database",
+            database("PRAGMA journal_mode = WAL; CREATE TABLE t (x)"),
+        ),
+        ("other application", with(68, 0x1234_5678)),
+        ("unfinished vault", with(60, 0)),
+    ];
+    for (name, content) in not_vaults {
+        // What a crash, or another program, may have left next to the file.
+        for suffixes in [&[][..], &["-wal"], &["-wal", "-shm"], &["-journal"]] {
+            // The version of an unfinished vault may be in its log, so SQLite has to read it.
+            if name == "unfinished vault" && suffixes.contains(&"-wal") {
+                continue;
+            }
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("vault.db");
+            fs::write(&path, &content).unwrap();
+            for suffix in suffixes {
+                fs::write(folder.path().join(format!("vault.db{suffix}")), "leftover").unwrap();
+            }
+            let before = files(folder.path());
+            let opened = LockedVault::open(&path);
+            assert!(
+                matches!(opened, Err(Error::NotAVault)),
+                "{name} {suffixes:?}"
+            );
+            assert!(files(folder.path()) == before, "{name} {suffixes:?}");
+        }
     }
+}
+
+#[test]
+fn a_vault_interrupted_right_after_its_creation_still_opens() {
+    let test = TestVault::new();
+    // While it is open, everything but the first page is only in the log.
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("vault.db");
+    fs::copy(&test.path, &path).unwrap();
+    let log = test.path.with_extension("kryvdb-wal");
+    fs::copy(log, folder.path().join("vault.db-wal")).unwrap();
+    assert_eq!(fs::read(&path).unwrap()[60..64], [0; 4]);
+    let locked = LockedVault::open(&path).unwrap();
+    locked.unlock(&password()).unwrap();
 }
 
 #[test]
@@ -168,12 +223,18 @@ fn newer_vault_formats_are_rejected_and_left_untouched() {
             raw.execute_batch(change).unwrap();
             drop(raw);
 
-            let log = path.with_extension("kryvdb-wal");
-            let before = (fs::read(&path).unwrap(), fs::read(&log).unwrap_or_default());
+            let content = || {
+                let mut files = files(test.dir.path());
+                // An index of the log, which SQLite may build again.
+                if let Some(index) = files.get_mut(&path.with_extension("kryvdb-shm")) {
+                    index.clear();
+                }
+                files
+            };
+            let before = content();
             let opened = LockedVault::open(&path);
             assert!(matches!(opened, Err(Error::UnsupportedVersion)), "{change}");
-            let after = (fs::read(&path).unwrap(), fs::read(&log).unwrap_or_default());
-            assert!(before == after, "{change}");
+            assert!(content() == before, "{change} {has_pending_log}");
         }
     }
 }

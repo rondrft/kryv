@@ -17,7 +17,7 @@ pub enum Error {
     #[error("the session has expired")]
     SessionExpired,
     /// The file is not a Kryv vault.
-    #[error("the file is not a Kryv vault")]
+    #[error("the file is not a Kryv vault, and nothing was changed")]
     NotAVault,
     /// The vault was written by a newer version of Kryv.
     #[error("the vault needs a newer version of Kryv, and nothing in it was changed")]

@@ -1,9 +1,17 @@
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::{Error, Result};
 
 /// Marks the SQLite file as a Kryv vault ("KRYV" in ASCII).
 pub(crate) const APPLICATION_ID: i32 = 0x4b52_5956;
+
+/// Size of the header of a SQLite file.
+const HEADER_LEN: usize = 100;
+const MAGIC: &[u8; 16] = b"SQLite format 3\0";
 
 /// Each entry upgrades the schema by one version. Released entries must never change.
 const MIGRATIONS: &[&str] = &[
@@ -22,9 +30,40 @@ pub(crate) fn configure(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Rejects a file that is not a vault, or that a newer version wrote, from its first bytes. Unlike
+/// SQLite, this never creates files next to it. `has_log` is whether there are changes that are
+/// still only in the write-ahead log.
+///
+/// On Unix, closing the file releases every lock that the process holds on it, so nothing else in
+/// the process may be writing to the vault.
+pub(crate) fn check_file(path: &Path, has_log: bool) -> Result<()> {
+    let mut header = Vec::with_capacity(HEADER_LEN);
+    File::open(path)?
+        .take(HEADER_LEN as u64)
+        .read_to_end(&mut header)?;
+    if header.len() < HEADER_LEN || !header.starts_with(MAGIC) {
+        return Err(Error::NotAVault);
+    }
+    let number = |at: usize| {
+        let bytes = [header[at], header[at + 1], header[at + 2], header[at + 3]];
+        i32::from_be_bytes(bytes)
+    };
+    if number(68) != APPLICATION_ID {
+        return Err(Error::NotAVault);
+    }
+    match number(60) {
+        // The version may still be in the log.
+        0 if has_log => Ok(()),
+        version => check_version(version.into()),
+    }
+}
+
 /// Rejects a vault that this version cannot read, without writing to it.
 pub(crate) fn check(conn: &Connection) -> Result<()> {
-    let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    check_version(conn.pragma_query_value(None, "user_version", |row| row.get(0))?)
+}
+
+fn check_version(version: i64) -> Result<()> {
     if version == 0 {
         // Its creation never finished.
         return Err(Error::NotAVault);
