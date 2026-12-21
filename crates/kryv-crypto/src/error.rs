@@ -24,7 +24,7 @@ pub enum Error {
     #[error("malformed wrapped key")]
     MalformedWrappedKey,
     /// The text is not a recovery key.
-    #[error("malformed recovery key")]
+    #[error("this is not a recovery key; check that every group was typed")]
     MalformedRecoveryKey,
     /// The session is not valid at this time.
     #[error("the session has expired")]
