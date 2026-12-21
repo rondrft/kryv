@@ -72,6 +72,7 @@ Var Matches
 !include "shell.nsh"
 !include "${TAURIDIR}\installer\theme.nsh"
 !include "${TAURIDIR}\installer\close.nsh"
+!include "${TAURIDIR}\installer\tree.nsh"
 
 Name "${PRODUCTNAME}"
 Caption "${PRODUCTNAME} Setup"
@@ -107,6 +108,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !insertmacro ThemeFunctions "un."
 !insertmacro CloseFunctions ""
 !insertmacro CloseFunctions "un."
+!insertmacro TreeFunctions "un."
 
 ; ---------------------------------------------------------------------------- Pages
 
@@ -559,7 +561,8 @@ Function un.DeleteVaultFiles
 
   ; The browser engine of the application takes a moment to let go of its files.
   ${For} $0 1 20
-    RMDir /r "${SETTINGSDIR}"
+    Push "${SETTINGSDIR}"
+    Call un.RemoveTree
     ${IfNot} ${FileExists} "${SETTINGSDIR}\*.*"
       ${Break}
     ${EndIf}
