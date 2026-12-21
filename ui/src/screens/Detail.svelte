@@ -153,7 +153,9 @@
                 <i in:receive={{ key: "tab" }} out:send={{ key: "tab" }}></i>
               {/if}
               <span>{name}</span>
-              {#if state && state !== "same"}<span class="dot warning"></span>{/if}
+              {#if state && state !== "same"}
+                <span class="dot warning"><span class="hidden-text">, differs from the vault</span></span>
+              {/if}
             </button>
           {/each}
         </div>
