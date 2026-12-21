@@ -69,6 +69,11 @@
     box-shadow: 0 24px 64px rgb(0 0 0 / 0.4);
   }
 
+  /* Over the window material, the soft edge of this shadow comes out as white specks. */
+  :global(:root.glass) section {
+    box-shadow: none;
+  }
+
   h2 {
     font-size: 18px;
   }
