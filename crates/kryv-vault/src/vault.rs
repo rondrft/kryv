@@ -384,3 +384,27 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     name.push(suffix);
     name.into()
 }
+
+/// Opens arbitrary bytes as a backup, up to the point where the password would be needed, and
+/// checks that the copy on disk is left as it was. Only exists in fuzzing builds.
+#[cfg(fuzzing)]
+pub fn fuzz_backup(bytes: &[u8]) {
+    let path = std::env::temp_dir().join(format!("kryv-fuzz-{}.kryv", std::process::id()));
+    std::fs::write(&path, bytes).expect("the temporary folder is writable");
+    if let Ok(vault) = LockedVault::open(&path) {
+        let _ = vault.unlock_with(|header| {
+            KdfParams::from_bytes(&header.kdf_params)?;
+            WrappedKey::from_bytes(&header.wrapped_vk)?;
+            WrappedKey::from_bytes(&header.recovery_wrapped_vk)?;
+            Err(kryv_crypto::Error::Decrypt)
+        });
+    }
+    let after = std::fs::read(&path).expect("the file is still there");
+    let leftovers = ["-wal", "-shm", "-journal"].map(|suffix| with_suffix(&path, suffix).exists());
+    remove_files(&path);
+    assert!(after == bytes, "opening the backup changed it");
+    assert!(
+        leftovers == [false; 3],
+        "opening the backup left files next to it"
+    );
+}

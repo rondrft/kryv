@@ -26,6 +26,8 @@ pub use repo::location::{Location, Locations};
 pub use repo::project::{Delivery, Project, ProjectData, Projects};
 pub use repo::scan_root::{ScanRoot, ScanRoots};
 pub use repo::variable::{DeletedVariable, Variable, VariableData, VariableVersion, Variables};
+#[cfg(fuzzing)]
+pub use vault::fuzz_backup;
 pub use vault::{LockedVault, Vault};
 
 /// Feeds arbitrary bytes to the payload decoder. Only exists in fuzzing builds, so that the
