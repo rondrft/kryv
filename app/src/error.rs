@@ -95,10 +95,15 @@ impl From<Error> for Failure {
             _ => Vec::new(),
         };
         let mut message = error.to_string();
-        let mut source = std::error::Error::source(&error);
-        while let Some(error) = source {
-            message.push_str(&format!(": {error}"));
-            source = error.source();
+        if let Some(advice) = error.file_advice() {
+            // The system's own text adds nothing that the user can act on.
+            message = format!("{message}: {advice}");
+        } else {
+            let mut source = std::error::Error::source(&error);
+            while let Some(error) = source {
+                message.push_str(&format!(": {error}"));
+                source = error.source();
+            }
         }
         Self {
             kind,

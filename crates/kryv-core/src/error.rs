@@ -94,3 +94,31 @@ pub enum Error {
     #[error("file error")]
     Io(#[from] std::io::Error),
 }
+
+impl Error {
+    /// What to do about a file that the system refused to read or write, in plain words.
+    pub fn file_advice(&self) -> Option<&'static str> {
+        let mut source: Option<&(dyn std::error::Error + 'static)> = Some(self);
+        while let Some(error) = source {
+            if let Some(error) = error.downcast_ref::<std::io::Error>() {
+                return advice(error);
+            }
+            source = error.source();
+        }
+        None
+    }
+}
+
+fn advice(error: &std::io::Error) -> Option<&'static str> {
+    // Sharing and lock violations, which the standard library does not name.
+    if cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33)) {
+        return Some("another program is using the file; close it and try again");
+    }
+    match error.kind() {
+        std::io::ErrorKind::PermissionDenied => Some(
+            "the system refused access to the file; if it is read-only, clear that in its \
+             properties and try again",
+        ),
+        _ => None,
+    }
+}

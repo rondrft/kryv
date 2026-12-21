@@ -290,6 +290,42 @@ fn files_in_git_have_their_own_exit_code() {
     assert!(errors.contains("git rm --cached"), "{errors}");
 }
 
+#[cfg(windows)]
+#[test]
+fn files_that_cannot_be_written_are_explained() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut setup = Setup::new();
+    setup.project();
+    setup.write(".env", "KEY=fake\n");
+    setup.ok(&["push"]);
+    setup.write(".env", "KEY=edited\n");
+    let path = setup.path("shop").join(".env");
+    let writable = fs::metadata(&path).unwrap().permissions();
+    let mut permissions = writable.clone();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions).unwrap();
+    let errors = setup.fails(&["pull", "--force"], 1);
+    assert!(
+        errors.contains("hint: the system refused access"),
+        "{errors}"
+    );
+    fs::set_permissions(&path, writable).unwrap();
+
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let errors = setup.fails(&["pull", "--force"], 1);
+    assert!(
+        errors.contains("hint: another program is using the file"),
+        "{errors}"
+    );
+    drop(held);
+    setup.ok(&["pull", "--force"]);
+    assert_eq!(setup.read(".env"), "KEY=fake\n");
+}
+
 #[test]
 fn projects_are_managed() {
     let mut setup = Setup::new();

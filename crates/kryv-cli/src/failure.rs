@@ -163,7 +163,7 @@ fn hint(error: &Error) -> Option<String> {
                  were committed"
             ));
         }
-        _ => return None,
+        _ => return error.file_advice().map(str::to_owned),
     };
     Some(hint.to_owned())
 }
