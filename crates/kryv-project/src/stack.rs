@@ -43,6 +43,17 @@ pub fn stack(folder: &Path) -> Option<Stack> {
             };
         }
     }
+    // Before package.json, which these projects also have for their front end.
+    if let Some(composer) = read(folder, "composer.json") {
+        return if composer.contains("\"laravel/framework\"") {
+            stack("Laravel · PHP", "php artisan serve", None)
+        } else {
+            stack("PHP", "php -S localhost:8000", None)
+        };
+    }
+    if folder.join("manage.py").is_file() {
+        return stack("Django · Python", "python manage.py runserver", None);
+    }
     if let Some(package) = read(folder, "package.json") {
         let label = [
             ("\"next\"", "Next.js"),
@@ -76,4 +87,48 @@ fn read(folder: &Path, name: &str) -> Option<String> {
     let file = File::open(folder.join(name)).ok()?;
     file.take(MAX_MANIFEST).read_to_end(&mut bytes).ok()?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifests_name_the_stack() {
+        for (files, label) in [
+            (
+                &[("pom.xml", "<artifactId>spring-boot</artifactId>")][..],
+                "Spring Boot · Java",
+            ),
+            (
+                &[
+                    (
+                        "composer.json",
+                        r#"{"require":{"laravel/framework":"^12"}}"#,
+                    ),
+                    ("package.json", r#"{"devDependencies":{"vite":"7"}}"#),
+                ],
+                "Laravel · PHP",
+            ),
+            (&[("composer.json", "{}")], "PHP"),
+            (
+                &[("manage.py", ""), ("requirements.txt", "django")],
+                "Django · Python",
+            ),
+            (&[("requirements.txt", "flask")], "Python"),
+            (
+                &[("package.json", r#"{"dependencies":{"next":"16"}}"#)],
+                "Next.js",
+            ),
+            (&[("Cargo.toml", "")], "Rust"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            for (name, text) in files {
+                std::fs::write(dir.path().join(name), text).unwrap();
+            }
+            assert_eq!(stack(dir.path()).map(|stack| stack.label), Some(label));
+        }
+        assert_eq!(stack(tempfile::tempdir().unwrap().path()), None);
+    }
 }
