@@ -203,10 +203,10 @@ fn the_password_changes_with_either_credential() {
         result,
         Err(Error::Vault(kryv_vault::Error::InvalidCredentials))
     ));
-    let weak = SecretString::from("x9$Kq!2vZ");
+    let weak = SecretString::from("fake$Kq!2");
     let result = machine.kryv.change_password(recovery, &weak);
     assert!(matches!(result, Err(Error::WeakPassword(Some(hint))) if hint.contains("12")));
-    let strength = password_strength(&"xK9#vQ2!mZ7".into());
+    let strength = password_strength(&"fake#Q2!mZ7".into());
     assert!(!strength.is_long && !strength.is_enough);
     assert!(strength.score <= 1, "eleven random characters look good");
     machine.open();
