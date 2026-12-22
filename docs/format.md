@@ -2,7 +2,7 @@
 
 A vault is one SQLite file, `vault.db`, in the Kryv folder (`%LOCALAPPDATA%\Kryv`, or `KRYV_HOME`).
 A backup made with `kryv export` or the application is the same format with the device-specific
-tables emptied. This document describes format version 1, schema version 2.
+tables emptied. This document describes format version 1, schema version 3.
 
 ## File
 

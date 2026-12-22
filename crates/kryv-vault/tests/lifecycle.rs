@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::{PASSWORD, TestVault, files, password, project, variable};
-use kryv_vault::{Error, LockedVault, OldKey};
+use kryv_vault::{DeviceId, Error, LockedVault, OldKey};
 use rusqlite::Connection;
 use rusqlite::config::DbConfig;
 use secrecy::{ExposeSecret, SecretString};
@@ -297,6 +297,30 @@ fn vaults_of_earlier_builds_open_and_gain_the_identifier() {
             }
         }
     }
+}
+
+#[test]
+fn vaults_without_the_later_tables_gain_them() {
+    let (_folder, path) = old_vault("phase-1");
+    let open = || LockedVault::open(&path).unwrap();
+    let mut vault = open().unlock(&password()).unwrap();
+    let project = vault.projects().list().unwrap().remove(0);
+    let file = vault.env_files().list(project.id).unwrap().remove(0);
+    let device = DeviceId::generate().unwrap();
+
+    assert_eq!(vault.file_states().get(file.id, device).unwrap(), None);
+    vault.file_states().set(file.id, device, &[7; 32]).unwrap();
+    assert!(vault.scan_roots().list().unwrap().is_empty());
+    vault.verify().unwrap();
+
+    let copy = path.with_file_name("copy.kryv");
+    vault.export(&copy).unwrap();
+    let copy = LockedVault::open(&copy).unwrap();
+    copy.unlock(&password()).unwrap().verify().unwrap();
+
+    drop(vault);
+    let vault = open().unlock(&password()).unwrap();
+    vault.verify().unwrap();
 }
 
 #[test]

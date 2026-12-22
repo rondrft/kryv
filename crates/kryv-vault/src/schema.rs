@@ -25,6 +25,7 @@ const UNCLOSED_START: &[u8; 106] = b"SQLite format 3\0\
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_initial.sql"),
     include_str!("migrations/0002_delivery_mode.sql"),
+    include_str!("migrations/0003_missing_tables.sql"),
 ];
 const LATEST: u32 = MIGRATIONS.len() as u32;
 
