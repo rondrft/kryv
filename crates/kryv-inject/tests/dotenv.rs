@@ -231,3 +231,24 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn a_file_of_many_keys_is_read_quickly() {
+    use std::fmt::Write as _;
+    use std::time::{Duration, Instant};
+
+    // About the largest file that is read.
+    let mut source = String::new();
+    for number in 0..120_000 {
+        writeln!(source, "K{number:x}=").unwrap();
+    }
+    source.push_str("K0=again\n");
+    let start = Instant::now();
+    let mut document = parse(&source).unwrap();
+    let duplicates = document.duplicates();
+    document.keep_last();
+    assert_eq!(duplicates.len(), 1);
+    assert_eq!(duplicates[0].lines, [1, 120_001]);
+    // Far above what it takes, and far below what a search per key would.
+    assert!(start.elapsed() < Duration::from_secs(5));
+}

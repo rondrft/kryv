@@ -11,7 +11,7 @@
 //!
 //! Anything else is an error, rather than a guess that could drop or alter a secret.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 use secrecy::{ExposeSecret, SecretString};
@@ -152,8 +152,11 @@ impl Document {
     /// Returns the keys that are assigned more than once, in file order.
     pub fn duplicates(&self) -> Vec<Duplicate> {
         let mut seen: Vec<Duplicate> = Vec::new();
+        // A search in the list would take minutes with a hostile file of many short keys.
+        let mut positions = HashMap::new();
         for entry in self.entries() {
-            match seen.iter_mut().find(|found| found.key == entry.key) {
+            let at = *positions.entry(entry.key.as_str()).or_insert(seen.len());
+            match seen.get_mut(at) {
                 Some(found) => found.lines.push(entry.line),
                 None => seen.push(Duplicate {
                     key: entry.key.clone(),
@@ -167,7 +170,7 @@ impl Document {
 
     /// Drops every assignment that a later one overrides.
     pub fn keep_last(&mut self) {
-        let mut later = std::collections::HashSet::new();
+        let mut later = HashSet::new();
         self.items.reverse();
         self.items.retain(|item| match item {
             Item::Entry(entry) => later.insert(entry.key.clone()),
