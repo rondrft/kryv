@@ -251,6 +251,22 @@ fn files_inside_another_repository_are_refused() {
     assert_eq!(guard(dir.path(), "services/.env").unwrap(), Guard::Added);
 }
 
+#[cfg(windows)]
+#[test]
+fn a_tracked_file_is_found_whatever_its_case() {
+    let dir = tempfile::tempdir().unwrap();
+    git(dir.path(), &["init", "-q"]);
+    fs::create_dir(dir.path().join("Api")).unwrap();
+    for file in [".ENV", "Api/.Env.Local"] {
+        fs::write(dir.path().join(file), "KEY=fake").unwrap();
+        git(dir.path(), &["add", "-f", file]);
+    }
+    for file in [".env", "api/.env.local"] {
+        assert_eq!(guard(dir.path(), file).unwrap(), Guard::Tracked, "{file}");
+    }
+    assert_eq!(guard(dir.path(), ".env.other").unwrap(), Guard::Added);
+}
+
 #[test]
 fn examples_are_read_from_the_same_folder() {
     let dir = tempfile::tempdir().unwrap();

@@ -5,7 +5,7 @@
 //! refuses network access and passes fixed arguments without a shell.
 
 use std::env;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -120,12 +120,18 @@ pub fn worktree_setting(folder: &Path) -> Result<Option<String>> {
     }
 }
 
-/// Whether a file, relative to `folder`, is in the index.
+/// Whether a file, relative to `folder`, is in the index. On Windows its case does not matter,
+/// because `.env` and `.ENV` are the same file there.
 pub fn is_tracked(folder: &Path, file: &Path) -> Result<bool> {
     // The name must not be read as a pattern.
-    let arguments = ["--literal-pathspecs", "ls-files", "--error-unmatch", "--"];
-    let [literal, command, flag, end] = arguments.map(OsStr::new);
-    match run(folder, &[literal, command, flag, end, file.as_os_str()])?.code {
+    let mut pathspec = OsString::from(if cfg!(windows) {
+        ":(literal,icase)"
+    } else {
+        ":(literal)"
+    });
+    pathspec.push(file);
+    let [command, flag, end] = ["ls-files", "--error-unmatch", "--"].map(OsStr::new);
+    match run(folder, &[command, flag, end, &pathspec])?.code {
         0 => Ok(true),
         1 => Ok(false),
         _ => Err(Error::GitFailed),
