@@ -35,7 +35,7 @@ control the session of a user whose vault is unlocked.
   a matching remote or history is never enough. A `.git` file that points to another folder's
   repository is followed only when that repository names the folder back, as worktrees and
   submodules do, and when a worktree is inside the repository that it shares. A `.git` or
-  `.kryv-id` that is a link is not followed. So a downloaded folder cannot borrow the id of another
+  `.kryv-id` that is a link is not followed, and a `.kryv-id` that git tracks does not count. So a downloaded folder cannot borrow the id of another
   project. `pull` writes nothing inside a repository nested in the project.
 - **Hostile backups.** `import` decrypts and checks every record before restoring, and discards what
   belongs to a device, such as the folders to watch. Env files are

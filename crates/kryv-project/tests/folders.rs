@@ -94,6 +94,25 @@ fn the_id_moves_into_git_once_there_is_a_repository() {
 }
 
 #[test]
+fn a_committed_id_does_not_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut vault = vault(&dir);
+    let project = vault.projects().create(data("Shop", None, None)).unwrap();
+    let folder = repository(dir.path(), "hostile", None);
+    fs::write(folder.join(".kryv-id"), project.id.to_string()).unwrap();
+    assert_eq!(read_id(&folder).unwrap(), Some(project.id));
+    git_ok(&folder, &["add", "-f", ".kryv-id"]);
+    assert_eq!(read_id(&folder).unwrap(), None);
+    git_ok(&folder, &["commit", "-q", "-m", "x"]);
+    assert_eq!(read_id(&folder).unwrap(), None);
+
+    // Linking the folder is still possible, and moves the id out of the way.
+    write_id(&folder, project.id).unwrap();
+    assert_eq!(read_id(&folder).unwrap(), Some(project.id));
+    assert!(!folder.join(".kryv-id").exists());
+}
+
+#[test]
 fn worktrees_share_the_id_of_their_repository() {
     let dir = tempfile::tempdir().unwrap();
     let main = repository(dir.path(), "main", None);

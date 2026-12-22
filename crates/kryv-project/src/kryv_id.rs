@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use kryv_vault::ProjectId;
 
-use crate::{Error, Result, git};
+use crate::{Error, Result, exists, git};
 
 const INSIDE_GIT: &str = "kryv-id";
 const OUTSIDE_GIT: &str = ".kryv-id";
@@ -65,7 +65,13 @@ pub fn read_id(folder: &Path) -> Result<Option<ProjectId>> {
         return Ok(Some(id));
     }
     // The folder may have had an id before `git init`.
-    read(&folder.join(OUTSIDE_GIT))
+    let id = read(&folder.join(OUTSIDE_GIT))?;
+    // One that was committed came with the repository, so it proves nothing about this folder.
+    let is_committed = || git::is_tracked(folder, Path::new(OUTSIDE_GIT)).unwrap_or(true);
+    if id.is_some() && exists(&folder.join(".git")) && is_committed() {
+        return Ok(None);
+    }
+    Ok(id)
 }
 
 /// Writes the project id of a folder, replacing any other.
