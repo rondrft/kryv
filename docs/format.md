@@ -11,7 +11,8 @@ tables emptied. This document describes format version 1, schema version 2.
   `trusted_schema=OFF`. While it is open, `vault.db-wal` and `vault.db-shm` sit next to it.
 - Before SQLite sees a file, Kryv reads its first 100 bytes and refuses it unless the SQLite magic and
   the application id are there, or it is a vault of an early build whose application id is still only
-  in the write-ahead log. A higher `user_version` than the build knows is refused without writing.
+  in the write-ahead log. A higher `user_version` than the build knows is refused without writing,
+  and so is a schema with any object that the migrations did not create.
 - Schema changes are migrations in `crates/kryv-vault/src/migrations`, applied in order. Released
   migrations never change. Every format change comes with a fixture of the previous format and a test
   that opens it (`crates/kryv-vault/tests/fixtures`).

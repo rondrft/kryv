@@ -213,3 +213,35 @@ fn header_changes_prevent_unlocking() {
         assert!(failure.vault.unlock_with_recovery(&recovery).is_ok());
     }
 }
+
+#[test]
+fn a_vault_with_added_objects_is_rejected_and_left_untouched() {
+    for change in [
+        // The old password would still open the vault after changing it.
+        "CREATE TRIGGER t BEFORE UPDATE ON vault_header BEGIN SELECT RAISE(IGNORE); END",
+        // New values would be lost without any error.
+        "CREATE TRIGGER t BEFORE INSERT ON variable BEGIN SELECT RAISE(IGNORE); END",
+        "CREATE VIEW v AS SELECT 1",
+        "CREATE TABLE extra (x)",
+        // Reading the header would never end.
+        "ALTER TABLE vault_header RENAME TO old_header;
+         CREATE VIEW vault_header AS
+         WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c)
+         SELECT x AS id, 1 AS format_version, x'' AS kdf_params, x'' AS wrapped_vk,
+                x'' AS recovery_wrapped_vk FROM c WHERE x < 0",
+    ] {
+        let TestVault {
+            vault,
+            path,
+            dir: _dir,
+            ..
+        } = TestVault::new();
+        drop(vault);
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        raw.execute_batch(change).unwrap();
+        drop(raw);
+        let before = std::fs::read(&path).unwrap();
+        assert_integrity(LockedVault::open(&path), "schema", change);
+        assert!(std::fs::read(&path).unwrap() == before, "{change}");
+    }
+}

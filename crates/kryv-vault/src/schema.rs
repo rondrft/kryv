@@ -148,11 +148,7 @@ pub(crate) fn is_pristine(conn: &Connection) -> Result<bool> {
 
 /// Whether the database has exactly the objects of the version that it says to be.
 pub(crate) fn is_known(conn: &Connection) -> Result<bool> {
-    let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    let reference = Connection::open_in_memory()?;
-    for migration in MIGRATIONS.iter().take(version as usize) {
-        reference.execute_batch(migration)?;
-    }
+    let (version, reference) = reference(conn)?;
     let found = objects(conn)?;
     if found == objects(&reference)? {
         return Ok(true);
@@ -160,6 +156,23 @@ pub(crate) fn is_known(conn: &Connection) -> Result<bool> {
     // The first builds had not added these tables to version 1 yet.
     reference.execute_batch("DROP TABLE env_file_state; DROP TABLE scan_root")?;
     Ok(version == 1 && found == objects(&reference)?)
+}
+
+/// Whether every object of the database comes from the migrations. A trigger or a view added by
+/// somebody else would run as part of later reads and writes, and could undo them.
+pub(crate) fn has_only_known(conn: &Connection) -> Result<bool> {
+    let known = objects(&reference(conn)?.1)?;
+    Ok(objects(conn)?.iter().all(|object| known.contains(object)))
+}
+
+/// The version that a database says to have, and an empty database of that version.
+fn reference(conn: &Connection) -> Result<(u32, Connection)> {
+    let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let reference = Connection::open_in_memory()?;
+    for migration in MIGRATIONS.iter().take(version as usize) {
+        reference.execute_batch(migration)?;
+    }
+    Ok((version, reference))
 }
 
 fn objects(conn: &Connection) -> Result<Vec<(String, String, Option<String>)>> {

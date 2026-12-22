@@ -24,6 +24,8 @@ control the session of a user whose vault is unlocked.
   column stored in clear, so editing, moving, swapping or undeleting it is detected on read.
 - **Modified password parameters.** They are authenticated with the wrapped key and checked
   against fixed limits before use.
+- **Modified schema.** Kryv refuses a vault with triggers, views or tables that it did not create,
+  which could otherwise undo a change of password or drop new values without any error.
 - **Hostile repositories.** Git runs without a shell, with fixed read-only arguments, a clean
   environment, and hooks, monitors and network transports disabled, so the configuration of a
   cloned repository cannot run programs. A folder receives secrets only after the user links it;

@@ -97,10 +97,15 @@ impl LockedVault {
             return Err(Error::NotAVault);
         }
         schema::check(&conn)?;
-        read_header(&conn)?;
-        if kind == FileKind::Unclosed && !schema::is_known(&conn)? {
-            return Err(Error::NotAVault);
+        // Before reading any table, because a view could take its place.
+        match kind {
+            FileKind::Unclosed if !schema::is_known(&conn)? => return Err(Error::NotAVault),
+            FileKind::Vault if !schema::has_only_known(&conn)? => {
+                return Err(Error::Integrity { table: "schema" });
+            }
+            _ => {}
         }
+        read_header(&conn)?;
         // From here on, closing the vault moves the log into the file, with the application id if
         // it was only there.
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
