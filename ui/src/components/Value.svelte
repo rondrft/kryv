@@ -2,12 +2,10 @@
   import { onDestroy } from "svelte";
   import { fade } from "svelte/transition";
   import { api } from "../lib/api";
+  import { VISIBLE } from "../lib/draft.svelte";
   import { ease } from "../lib/motion";
   import { vault } from "../lib/vault.svelte";
   import Icon from "./Icon.svelte";
-
-  /** How long a value stays on the screen. */
-  const VISIBLE = 15_000;
 
   const FADE = { duration: 120, easing: ease };
 

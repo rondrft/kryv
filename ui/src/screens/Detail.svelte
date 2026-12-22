@@ -1,11 +1,13 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import Choice from "../components/Choice.svelte";
   import Dialog from "../components/Dialog.svelte";
   import Folder from "../components/Folder.svelte";
   import Icon from "../components/Icon.svelte";
   import ThemeToggle from "../components/ThemeToggle.svelte";
   import Value from "../components/Value.svelte";
-  import { api, type Change, type Detail, type Mode } from "../lib/api";
+  import VariableDialog from "../components/VariableDialog.svelte";
+  import { api, type Change, type Detail, type EnvFile, type Mode, type Variable } from "../lib/api";
   import { slider } from "../lib/motion";
   import { ago, count, list, matchedBy } from "../lib/text";
   import { vault } from "../lib/vault.svelte";
@@ -18,10 +20,19 @@
   let review = $state.raw<Change[] | null>(null);
   let conflict = $state.raw<{ kind: "disk" | "vault"; details: string[] } | null>(null);
 
+  let editing = $state.raw<{ file: EnvFile; variable?: Variable } | null>(null);
+  let opener: HTMLElement | undefined;
+  let addButton = $state<HTMLButtonElement>();
+
   const [send, receive] = slider();
 
   const project = $derived(detail?.project);
   const file = $derived(detail?.files.find(({ name }) => name === selected) ?? detail?.files[0]);
+  /** Only the vault changed, so writing the files loses nothing. */
+  const isVaultNewer = $derived(
+    !!detail?.files.some(({ state }) => state === "vaultChanged") &&
+      !detail.files.some(({ state }) => state === "diskChanged"),
+  );
   const changes = $derived(review?.filter((change) => !change.unchanged) ?? []);
 
   const summary = $derived.by(() => {
@@ -33,6 +44,8 @@
     if (status === "empty") return { tone: "warning", text: "No variable files in the folder" };
     if (status === "notWritten")
       return { tone: "warning", text: `${list(affected)} not written to the folder` };
+    if (status === "different" && isVaultNewer)
+      return { tone: "warning", text: `The vault has changes to write to ${list(affected)}` };
     if (status === "different")
       return { tone: "warning", text: `${list(affected)} on disk differs from the vault` };
     return { tone: "good", text: "Files on disk match the vault" };
@@ -104,10 +117,39 @@
     await load();
   }
 
+  function edit(event: MouseEvent, file: EnvFile, variable?: Variable) {
+    opener = event.currentTarget as HTMLElement;
+    editing = { file, variable };
+  }
+
+  /** A deleted variable takes its button with it. */
+  const refocus = () => (opener?.isConnected ? opener : addButton)?.focus();
+
+  async function edited(notice: string) {
+    editing = null;
+    vault.say(notice);
+    await load();
+    await tick();
+    // The dialog may have left before the button of a deleted variable did.
+    if (document.activeElement === document.body) refocus();
+  }
+
+  const undo = () => act(() => api.undoEdit(id), "Last change undone");
+
+  function keydown(event: KeyboardEvent) {
+    const isUndo = event.ctrlKey && !event.shiftKey && !event.altKey && event.key === "z";
+    const isElsewhere = document.querySelector("dialog[open]") !== null;
+    if (!isUndo || isElsewhere || isBusy || !detail?.lastEdit) return;
+    event.preventDefault();
+    void undo();
+  }
+
   function setMode(mode: Mode) {
     if (project && project.delivery !== mode) void act(() => api.setDelivery(id, mode));
   }
 </script>
+
+<svelte:window onkeydown={keydown} />
 
 <header data-tauri-drag-region>
   <p class="path">
@@ -141,23 +183,45 @@
   <div class="columns">
     <div class="left">
       {#if file}
-        <div class="tabs" role="tablist">
-          {#each detail.files as { name, state } (name)}
-            <button
-              role="tab"
-              class="mono"
-              aria-selected={name === file.name}
-              onclick={() => (selected = name)}
-            >
-              {#if name === file.name}
-                <i in:receive={{ key: "tab" }} out:send={{ key: "tab" }}></i>
-              {/if}
-              <span>{name}</span>
-              {#if state && state !== "same"}
-                <span class="dot warning"><span class="hidden-text">, differs from the vault</span></span>
-              {/if}
+        <div class="bar">
+          <div class="tabs" role="tablist">
+            {#each detail.files as { name, state } (name)}
+              <button
+                role="tab"
+                class="mono"
+                aria-selected={name === file.name}
+                onclick={() => (selected = name)}
+              >
+                {#if name === file.name}
+                  <i in:receive={{ key: "tab" }} out:send={{ key: "tab" }}></i>
+                {/if}
+                <span>{name}</span>
+                {#if state && state !== "same"}
+                  <span class="dot warning"><span class="hidden-text">, differs from the vault</span></span>
+                {/if}
+              </button>
+            {/each}
+          </div>
+          <div class="tools">
+            {#if detail.lastEdit}
+              {const { key, kind } = $derived(detail.lastEdit)}
+              <button
+                class="tool"
+                disabled={isBusy}
+                title="{key} was {kind} (Ctrl+Z)"
+                aria-label="Undo: {key} was {kind}"
+                aria-keyshortcuts="Control+Z"
+                onclick={undo}
+              >
+                <Icon name="undo" size={15} />
+                Undo
+              </button>
+            {/if}
+            <button class="tool" bind:this={addButton} onclick={(event) => edit(event, file)}>
+              <Icon name="plus" size={15} />
+              Add variable
             </button>
-          {/each}
+          </div>
         </div>
         <div class="table card" role="table">
           <div class="row head" role="row">
@@ -174,7 +238,19 @@
                 </span>
                 {#if variable.description}<p class="muted">{variable.description}</p>{/if}
               </div>
-              <div role="cell"><Value id={variable.id} name={variable.key} /></div>
+              <div class="value" role="cell">
+                {#key variable.rev}
+                  <Value id={variable.id} name={variable.key} />
+                {/key}
+                <button
+                  class="edit"
+                  aria-label="Edit {variable.key}"
+                  title="Edit"
+                  onclick={(event) => edit(event, file, variable)}
+                >
+                  <Icon name="pencil" size={14} />
+                </button>
+              </div>
             </div>
           {:else}
             <p class="none muted">This file has no variables</p>
@@ -250,12 +326,18 @@
             Choose folder
           </button>
         {:else if project.status === "different"}
-          <button class="button primary" disabled={isBusy} onclick={() => preview(false)}>
-            Save to vault…
-          </button>
-          <button class="button" disabled={isBusy} onclick={() => write(false)}>
-            Write files from vault…
-          </button>
+          {#if isVaultNewer && project.delivery === "files"}
+            <button class="button primary" disabled={isBusy} onclick={() => write(false)}>
+              Write files now
+            </button>
+          {:else if !isVaultNewer}
+            <button class="button primary" disabled={isBusy} onclick={() => preview(false)}>
+              Save to vault…
+            </button>
+            <button class="button" disabled={isBusy} onclick={() => write(false)}>
+              Write files from vault…
+            </button>
+          {/if}
         {:else if project.status === "notStored"}
           <button class="button primary" disabled={isBusy} onclick={() => preview(false)}>
             Save to vault…
@@ -281,7 +363,11 @@
   </div>
 {/if}
 
-{#if review}
+{#if editing}
+  {#key editing}
+    <VariableDialog {...editing} onclose={() => (editing = null)} ondone={edited} ongone={refocus} />
+  {/key}
+{:else if review}
   <Dialog
     title={changes.length ? "Save these changes to the vault?" : "Nothing to save"}
     onclose={() => (review = null)}
@@ -441,11 +527,58 @@
     gap: 20px;
   }
 
-  .tabs {
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin-bottom: 14px;
+  }
+
+  .tabs,
+  .tools {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-bottom: 14px;
+  }
+
+  .tool {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 35px;
+    padding: 0 13px;
+    border: 1px solid var(--outline);
+    border-radius: 13px;
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+
+  .tool:hover:enabled,
+  .edit:hover {
+    background: var(--hover);
+  }
+
+  .tool:disabled {
+    opacity: 0.45;
+  }
+
+  .value {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .edit {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid var(--outline);
+    border-radius: 9px;
   }
 
   .tabs button {

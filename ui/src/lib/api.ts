@@ -55,11 +55,14 @@ export interface Project {
 
 export interface Variable {
   id: string;
+  /** Grows with every change. An edit names the one that the user saw. */
+  rev: number;
   key: string;
   description: string | null;
 }
 
 export interface EnvFile {
+  id: string;
   name: string;
   state: "same" | "onlyInVault" | "diskChanged" | "vaultChanged" | null;
   changedKeys: string[];
@@ -74,6 +77,8 @@ export interface Detail {
   signal: Signal | null;
   files: EnvFile[];
   lastChange: { key: string; at: number } | null;
+  /** The edit that can be undone. */
+  lastEdit: { key: string; kind: "added" | "changed" | "deleted" } | null;
 }
 
 export interface Change {
@@ -125,6 +130,7 @@ export interface Failure {
     | "credentials"
     | "weakPassword"
     | "invalid"
+    | "duplicate"
     | "notFound"
     | "diskChanged"
     | "vaultChanged"
@@ -168,6 +174,14 @@ export const api = {
     invoke<number>("write_files", { project, overwrite }),
   setDelivery: (project: string, mode: Mode) => invoke<void>("set_delivery", { project, mode }),
 
+  addVariable: (file: string, key: string, value: string, description: string) =>
+    invoke<void>("add_variable", { file, key, value, description }),
+  /** `null` leaves the value or the description as it is. */
+  editVariable: (variable: string, rev: number, value: string | null, description: string | null) =>
+    invoke<void>("edit_variable", { variable, rev, value, description }),
+  deleteVariable: (variable: string, rev: number) =>
+    invoke<void>("delete_variable", { variable, rev }),
+  undoEdit: (project: string) => invoke<void>("undo_edit", { project }),
   revealValue: (variable: string) => invoke<string>("reveal_value", { variable }),
   copyValue: (variable: string) => invoke<void>("copy_value", { variable }),
   copyRunCommand: (project: string) => invoke<void>("copy_run_command", { project }),
