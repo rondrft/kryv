@@ -76,8 +76,9 @@ PROPTEST_CASES=1000000 cargo test --release -p kryv-vault --lib
 
 The fuzz targets cover the env file parser (`dotenv`), changing the values of a file (`edit`), the record
 payload decoder (`payload`), opening a backup up to the password (`backup`), the files that identify a
-project (`signals`), remote URLs (`remote`), the settings of a repository (`settings`) and the text of
-`PATH` that the installer changes (`path`). They use a pinned nightly toolchain. On Windows, run them from a Developer PowerShell,
+project (`signals`), remote URLs (`remote`), the settings of a repository (`settings`), the rules of an
+example file (`example`), writing a value in other formats and finding it in a repository (`values`), and
+the text of `PATH` that the installer changes (`path`). They use a pinned nightly toolchain. On Windows, run them from a Developer PowerShell,
 which puts the sanitizer library in `PATH`:
 
 ```sh

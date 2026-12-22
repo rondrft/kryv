@@ -73,3 +73,17 @@ path = "fuzz_targets/settings.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "example"
+path = "fuzz_targets/example.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "values"
+path = "fuzz_targets/values.rs"
+test = false
+doc = false
+bench = false
