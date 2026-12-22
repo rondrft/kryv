@@ -10,6 +10,7 @@ pub mod commands;
 mod error;
 pub mod input;
 mod output;
+pub mod path;
 mod quit;
 mod tray_icon;
 mod window;
@@ -27,8 +28,11 @@ pub use error::{Failure, Kind};
 pub(crate) type SharedApp = Arc<App>;
 
 /// Runs the application until the user quits. With `--quit` it only closes the one that is running,
-/// so that the installer can replace it.
+/// so that the installer can replace it. The installer also uses it to change `PATH`.
 pub fn run() -> tauri::Result<ExitCode> {
+    if let Some(code) = path::request(std::env::args_os().skip(1), path::user_environment) {
+        return Ok(code);
+    }
     let context = tauri::generate_context!();
     if quit::is_requested(std::env::args_os().skip(1)) {
         return Ok(quit::request(&context.config().identifier));
