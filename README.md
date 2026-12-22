@@ -127,6 +127,11 @@ kryv project link shop
 kryv pull
 ```
 
+`kryv status` also says what is missing or wrong according to `.env.example`. `kryv diff` compares two files or
+projects, `kryv history` brings back a previous value, `kryv leaks` looks for the values of the project in its git
+history, `kryv export --format` writes them for other programs, and `kryv doctor` checks the installation and the
+vault.
+
 `kryv --help` lists every command and exit code. [docs/usage.md](docs/usage.md) describes them in
 detail.
 

@@ -211,6 +211,8 @@ pub(crate) fn split(comment: &str) -> (Option<Vec<&str>>, &str) {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
     use crate::{descriptions, parse};
 
@@ -302,5 +304,23 @@ mod tests {
         let keys: Vec<&str> = rules.keys().map(String::as_str).collect();
         assert_eq!(keys, ["A", "B", "C"]);
         assert_eq!(rules["C"].is_required, Some(true));
+    }
+
+    proptest! {
+        #[test]
+        fn no_comment_makes_them_fail(
+            comment in "(@(required|optional|type|pattern)?[=(]?[ -~é]{0,12} ?){0,4}",
+            value in any::<String>(),
+        ) {
+            if let Ok(example) = parse(&format!("# {comment}\nKEY=\n")) {
+                let _ = descriptions(&example);
+                if let Some(rule) = rules(&example).get("KEY") {
+                    let issue = rule.check(&value).map(|issue| issue.to_string());
+                    let is_long = value.chars().count() > 3;
+                    let shows = issue.is_some_and(|it| is_long && it.contains(&value));
+                    prop_assert!(!shows || comment.contains(&value));
+                }
+            }
+        }
     }
 }
