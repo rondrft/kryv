@@ -46,8 +46,15 @@ mod tests {
 
     #[test]
     fn ordinary_names_stay_as_they_are() {
-        for name in ["shop", "tienda ñandú", "متجر", "חנות", "店", "क्‍ष", "👩‍💻"]
-        {
+        for name in [
+            "shop",
+            "tienda ñandú",
+            "متجر",
+            "חנות",
+            "店",
+            "क्‍ष",
+            "\u{1f469}\u{200d}\u{1f4bb}",
+        ] {
             assert_eq!(display_text(name), name);
         }
     }
