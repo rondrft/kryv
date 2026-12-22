@@ -131,3 +131,20 @@ fn a_signal_reaches_its_receiver_and_nobody_else_can_send_it() {
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
     }
 }
+
+#[test]
+fn crash_reports_leave_the_heap_out() {
+    use windows_sys::Win32::System::ErrorReporting::{
+        WER_FAULT_REPORTING_FLAG_NOHEAP, WerGetFlags,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    kryv_platform::keep_heap_out_of_crash_reports().unwrap();
+    let mut flags = 0;
+    // SAFETY: the call takes no arguments and returns a handle that needs no closing.
+    let process = unsafe { GetCurrentProcess() };
+    // SAFETY: the handle is that of this process and the flags are written once.
+    let result = unsafe { WerGetFlags(process, &mut flags) };
+    assert_eq!(result, 0);
+    assert_ne!(flags & WER_FAULT_REPORTING_FLAG_NOHEAP, 0);
+}

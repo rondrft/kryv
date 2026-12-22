@@ -21,6 +21,7 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
+use windows_sys::Win32::System::ErrorReporting::{WER_FAULT_REPORTING_FLAG_NOHEAP, WerSetFlags};
 use windows_sys::Win32::System::LibraryLoader::{
     LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
 };
@@ -192,6 +193,15 @@ pub(crate) fn leave_ctrl_c_to_children() -> io::Result<()> {
 pub(crate) fn restrict_dll_search() -> io::Result<()> {
     // SAFETY: the call takes only flags.
     check(unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) })
+}
+
+pub(crate) fn keep_heap_out_of_crash_reports() -> io::Result<()> {
+    // SAFETY: the call takes only flags.
+    let result = unsafe { WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP) };
+    if result != 0 {
+        return Err(io::Error::from_raw_os_error(result));
+    }
+    Ok(())
 }
 
 extern "system" fn swallow_ctrl_c(event: u32) -> BOOL {

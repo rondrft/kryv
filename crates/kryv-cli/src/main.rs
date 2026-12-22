@@ -9,11 +9,10 @@ use kryv_cli::{Console, execute};
 use kryv_core::{Kryv, SystemStore};
 
 fn main() {
-    if let Err(error) = kryv_platform::restrict_dll_search() {
-        let _ = writeln!(
-            io::stderr(),
-            "kryv: cannot limit where DLLs are loaded from: {error}"
-        );
+    let protected = kryv_platform::restrict_dll_search()
+        .and_then(|()| kryv_platform::keep_heap_out_of_crash_reports());
+    if let Err(error) = protected {
+        let _ = writeln!(io::stderr(), "kryv: cannot protect this process: {error}");
         process::exit(1);
     }
     let code = execute(

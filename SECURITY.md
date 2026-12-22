@@ -77,10 +77,14 @@ control the session of a user whose vault is unlocked.
 - **Metadata.** Ids, revisions, timestamps, deletion flags, record counts and sizes, and
   whether two projects share a remote or first commit are visible in the file.
 - **Memory forensics.** Keys and values are erased from memory when released, on a best-effort
-  basis. Copies in registers, swap, hibernation files or crash dumps are out of reach. A crash
-  ends the application at once, and Windows may keep a dump of it if crash dumps are turned on. JavaScript
-  cannot erase text, so passwords, the recovery key and revealed values may stay in the memory of
-  the application's page until the browser engine reuses it.
+  basis. Copies in registers, swap or hibernation files are out of reach. The application opens the
+  vault for each operation, so a dump of it while it is unlocked and idle holds no key. The browser
+  engine, however, keeps what passes between the page and the application in buffers that Kryv
+  cannot erase, so the password, the recovery key and revealed values can stay in the memory of the
+  application, and JavaScript cannot erase text, so they can also stay in the memory of its page.
+  Windows Error Reporting is told to leave the heap out of the dump of a crash, where these copies
+  live, but a full dump taken on purpose, for example from Task Manager, contains them. The page
+  runs in processes of the browser engine, whose crash reports Kryv does not control.
 - **Clipboard and screen readers.** Other programs can read a value while it is in the clipboard or
   on the screen. The recovery key, if you select and copy it yourself, is not cleared.
 

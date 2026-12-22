@@ -2,9 +2,9 @@
 //!
 //! This is the only crate with unsafe code. It exposes a few safe operations and nothing else:
 //! creating a file that only the current user can open, keeping a secret for the current logon
-//! session, leaving Ctrl+C to a child process, loading DLLs from System32 only, preparing the window of
-//! the application, waiting for changes in a registry key, and asking the running application to
-//! close.
+//! session, leaving Ctrl+C to a child process, loading DLLs from System32 only, keeping the heap out
+//! of crash reports, preparing the window of the application, waiting for changes in a registry
+//! key, and asking the running application to close.
 
 #[cfg(all(windows, feature = "window"))]
 mod registry;
@@ -65,4 +65,10 @@ pub fn leave_ctrl_c_to_children() -> io::Result<()> {
 /// Elsewhere there is nothing to restrict.
 pub fn restrict_dll_search() -> io::Result<()> {
     imp::restrict_dll_search()
+}
+
+/// Tells Windows Error Reporting to leave the heap of this process out of the dump of a crash, where
+/// copies of the password and of revealed values can remain. Elsewhere there is nothing to change.
+pub fn keep_heap_out_of_crash_reports() -> io::Result<()> {
+    imp::keep_heap_out_of_crash_reports()
 }

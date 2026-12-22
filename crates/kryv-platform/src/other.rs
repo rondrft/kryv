@@ -31,3 +31,7 @@ pub(crate) fn leave_ctrl_c_to_children() -> io::Result<()> {
 pub(crate) fn restrict_dll_search() -> io::Result<()> {
     Ok(())
 }
+
+pub(crate) fn keep_heap_out_of_crash_reports() -> io::Result<()> {
+    Ok(())
+}
