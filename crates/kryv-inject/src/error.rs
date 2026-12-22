@@ -13,6 +13,9 @@ pub enum Error {
     /// The path goes through a symbolic link or junction.
     #[error("`{0}` is or goes through a link")]
     Link(String),
+    /// The file is in a folder that is a repository of its own.
+    #[error("`{0}` is inside another git repository, which is a project of its own")]
+    OtherRepository(String),
     /// The file is too large or is not UTF-8 text.
     #[error("`{0}` is not a text file of a reasonable size")]
     NotText(String),

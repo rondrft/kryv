@@ -233,6 +233,25 @@ fn git_ignores_private_files_before_they_are_written() {
 }
 
 #[test]
+fn files_inside_another_repository_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    git(dir.path(), &["init", "-q"]);
+    let nested = dir.path().join("services/api");
+    fs::create_dir_all(nested.join("src")).unwrap();
+    git(&nested, &["init", "-q"]);
+    fs::write(nested.join(".env"), "KEY=fake").unwrap();
+    git(&nested, &["add", "-f", ".env"]);
+    for file in ["services/api/.env", "services/api/src/.env"] {
+        assert!(
+            matches!(guard(dir.path(), file), Err(Error::OtherRepository(_))),
+            "{file}"
+        );
+    }
+    assert!(!dir.path().join(".gitignore").exists());
+    assert_eq!(guard(dir.path(), "services/.env").unwrap(), Guard::Added);
+}
+
+#[test]
 fn examples_are_read_from_the_same_folder() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("api")).unwrap();

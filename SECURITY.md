@@ -31,7 +31,7 @@ control the session of a user whose vault is unlocked.
   repository is followed only when that repository names the folder back, as worktrees and
   submodules do, and when a worktree is inside the repository that it shares. A `.git` or
   `.kryv-id` that is a link is not followed. So a downloaded folder cannot borrow the id of another
-  project.
+  project. `pull` writes nothing inside a repository nested in the project.
 - **Hostile backups.** `import` decrypts and checks every record before restoring. Env files are
   written only inside the project, only under env file names, never through links and never under
   names that Windows reserves for devices, such as `COM1.env`. Writing replaces the file, so a hard

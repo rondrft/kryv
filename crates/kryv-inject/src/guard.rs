@@ -21,9 +21,18 @@ pub enum Guard {
 }
 
 /// Makes sure that git ignores a private file before it is written. Fails if that cannot be
-/// known, for example because git is not installed.
+/// known, for example because git is not installed, and if the file is inside another repository,
+/// which has its own rules and may track it.
 pub fn guard(project: &Path, file: &str) -> Result<Guard> {
-    resolve(project, file)?;
+    let target = resolve(project, file)?;
+    let is_nested = target
+        .ancestors()
+        .skip(1)
+        .take_while(|folder| *folder != project)
+        .any(|folder| fs::symlink_metadata(folder.join(".git")).is_ok());
+    if is_nested {
+        return Err(Error::OtherRepository(file.to_owned()));
+    }
     if !project
         .ancestors()
         .any(|folder| folder.join(".git").exists())
