@@ -18,7 +18,10 @@ fuzz_target!(|input: (&str, &str)| {
         {
             let text = issue.to_string();
             // The text of a rule may be in the message, but the value never.
-            assert!(value.len() < 8 || !text.contains(value) || source.contains(value), "{issue:?} {input:?}");
+            assert!(
+                value.len() < 8 || !text.contains(value) || source.contains(value),
+                "{issue:?} {input:?}"
+            );
         }
         let _ = described.get(entry.key());
     }

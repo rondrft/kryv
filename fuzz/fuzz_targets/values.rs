@@ -45,7 +45,11 @@ fuzz_target!(|input: (&str, &[u8])| {
         let needle = value.trim().as_bytes();
         if !value.trim().contains('\n') {
             let is_there = content.windows(needle.len()).any(|part| part == needle);
-            assert_eq!(scanner.find(content).len(), usize::from(is_there), "{input:?}");
+            assert_eq!(
+                scanner.find(content).len(),
+                usize::from(is_there),
+                "{input:?}"
+            );
         }
     }
 });
