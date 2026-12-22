@@ -26,8 +26,8 @@ const MAX_LENGTH: usize = 32_766;
 /// entry is its own.
 const UNCHANGED: u8 = 2;
 
-/// Handles `--add-to-path`, which adds the folder of the command, and
-/// `--remove-from-path ENTRY`. `environment` is the key that holds the `PATH` of the user. Returns
+/// Handles `--add-to-path`, which adds the folder of the command, `--remove-from-path ENTRY`, and
+/// `--is-in-path FOLDER`, which changes nothing and ends as if it had if the folder is there. `environment` is the key that holds the `PATH` of the user. Returns
 /// nothing if the arguments ask for something else.
 pub fn request(
     arguments: impl IntoIterator<Item = OsString>,
@@ -41,6 +41,9 @@ pub fn request(
         }),
         [action, entry] if action == "--remove-from-path" => {
             environment().and_then(|environment| remove(&environment, entry))
+        }
+        [action, folder] if action == "--is-in-path" => {
+            environment().and_then(|environment| contains(&environment, Path::new(folder)))
         }
         _ => return None,
     };
@@ -68,11 +71,7 @@ pub fn add(environment: &RegKey, folder: &Path) -> io::Result<bool> {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let (kind, mut text) = read(environment)?;
-    let wanted = normalized(&entry);
-    if text
-        .split(|unit| *unit == SEPARATOR)
-        .any(|entry| normalized(entry) == wanted)
-    {
+    if names(&text, &entry) {
         return Ok(false);
     }
     match text.last() {
@@ -92,6 +91,19 @@ pub fn add(environment: &RegKey, folder: &Path) -> io::Result<bool> {
     }
     write(environment, kind, text)?;
     Ok(true)
+}
+
+/// Returns whether an entry names the folder, however it is written.
+pub fn contains(environment: &RegKey, folder: &Path) -> io::Result<bool> {
+    let entry: Vec<u16> = folder.as_os_str().encode_wide().collect();
+    let (_, text) = read(environment)?;
+    Ok(names(&text, &entry))
+}
+
+fn names(text: &[u16], entry: &[u16]) -> bool {
+    let wanted = normalized(entry);
+    text.split(|unit| *unit == SEPARATOR)
+        .any(|entry| normalized(entry) == wanted)
 }
 
 /// Removes an entry that [`add`] added. Returns whether it was there, written exactly like that.

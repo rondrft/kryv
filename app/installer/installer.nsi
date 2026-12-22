@@ -563,6 +563,7 @@ Section Uninstall
   ${EndIf}
   ; The application does it, so it goes first.
   Call un.RemovePathEntry
+  Call un.ForgetPathChoice
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
   Delete "$INSTDIR\uninstall.exe"
   SetOutPath $TEMP

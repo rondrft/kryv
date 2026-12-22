@@ -114,12 +114,15 @@ never deletes the vault. They only use the network to download WebView2 from Mic
 lacks it.
 
 The installer also puts the `kryv` command in `bin`, inside that folder. "Add kryv to PATH", ticked by
-default, adds `bin` at the end of the `PATH` of your user; with `/S`, `/NOPATH` leaves it out. Nothing
-else is in `bin`, so no other program of Kryv becomes a command. An update keeps the choice of the
-previous installation, and installing again without the option takes the entry out. The uninstaller
-removes only the entry that the installer added: if `bin` was already in `PATH`, it stays. If your `PATH`
-cannot be changed safely, because it would pass the limit of Windows, it is left as it is and you have to
-add `bin` yourself.
+default, adds `bin` at the end of the `PATH` of your user. Nothing else is in `bin`, so no other program
+of Kryv becomes a command. The uninstaller removes only the entry that the installer added: if `bin` was
+already in `PATH`, it stays. If your `PATH` cannot be changed safely, because it would pass the limit of
+Windows, it is left as it is and you have to add `bin` yourself.
+
+Your choice is kept in `HKEY_CURRENT_USER\Software\Kryv` until you uninstall Kryv, and updates follow it.
+If you leave the option out, or remove the entry by hand, an update does not add it again. To change it,
+run the installer again and tick or untick the option. With `/S`, `/PATH=1` adds the entry, and `/NOPATH`
+or `/PATH=0` leaves it out or removes it; without them, the choice stays as it was.
 
 The first installers with the command put it next to the application. An update moves it to `bin` and
 replaces the entry that they added. If you added the old folder to `PATH` yourself, replace it with `bin`.

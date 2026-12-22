@@ -9,7 +9,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use kryv_app::path::{add, remove};
+use kryv_app::path::{add, contains, remove};
 use winreg::enums::{HKEY_CURRENT_USER, REG_BINARY, REG_EXPAND_SZ, REG_SZ, RegType};
 use winreg::{RegKey, RegValue};
 
@@ -147,8 +147,12 @@ fn a_folder_that_is_already_there_is_not_added_again() {
             !add(&environment.key, Path::new(&folder)).unwrap(),
             "{text}"
         );
+        assert!(contains(&environment.key, Path::new(&folder)).unwrap());
+        assert!(!contains(&environment.key, Path::new(FOLDER)).unwrap());
         assert_eq!(environment.get(), Some((REG_EXPAND_SZ, stored(&text))));
     }
+    let missing = Environment::new();
+    assert!(!contains(&missing.key, Path::new(FOLDER)).unwrap());
 }
 
 #[test]

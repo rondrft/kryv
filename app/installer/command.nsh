@@ -12,6 +12,9 @@ Var PathResult
 ; Set if the installation that this one replaces has the command
 Var PreviousCommand
 
+; Keeps the choice of the user for the next update
+!define CHOICEKEY "Software\${PRODUCTNAME}"
+
 !define COMMANDFILE "kryv.exe"
 !define COMMANDDIR "$INSTDIR\bin"
 ; Programs that were running when they were replaced
@@ -101,17 +104,48 @@ Var PreviousCommand
   FunctionEnd
 !macroend
 
-; Reads the choice made in the previous installation. `/NOPATH` is the choice in silent mode.
+; Reads the choice of the user: the one in the parameters, or else the one of the last installation. An
+; entry that is no longer in `PATH` was removed by the user, and that is a choice too.
 Function ReadPathChoice
   StrCpy $AddToPath 1
   StrCpy $PreviousCommand 0
-  ClearErrors
-  ReadRegDWORD $0 HKCU "${UNINSTKEY}" "AddToPath"
-  ${IfNot} ${Errors}
+  StrCpy $PathEntry ""
+  ${If} $PreviousDir != ""
+  ${AndIf} ${FileExists} "$PreviousDir\bin\${COMMANDFILE}"
     StrCpy $PreviousCommand 1
-    StrCpy $AddToPath $0
+    StrCpy $PathEntry "$PreviousDir\bin"
   ${EndIf}
+  ReadRegDWORD $0 HKCU "${CHOICEKEY}" "AddToPath"
+  ${If} $0 == ""
+    ; The first installers with the command kept the choice here.
+    StrCpy $PathEntry ""
+    ReadRegDWORD $0 HKCU "${UNINSTKEY}" "AddToPath"
+    ${IfThen} $0 != "" ${|} StrCpy $PreviousCommand 1 ${|}
+  ${EndIf}
+  ${IfThen} $0 != "" ${|} StrCpy $AddToPath $0 ${|}
+  ReadRegStr $0 HKCU "${UNINSTKEY}" "PathEntry"
+  ${IfThen} $0 != "" ${|} StrCpy $PathEntry $0 ${|}
+  ${If} $AddToPath = 1
+  ${AndIf} $PathEntry != ""
+    ; The installed application may be too old to know this parameter.
+    InitPluginsDir
+    File "/oname=$PLUGINSDIR\kryv-path.exe" "${MAINBINARYSRCPATH}"
+    StrCpy $PathResult ""
+    ExecWait '"$PLUGINSDIR\kryv-path.exe" --is-in-path "$PathEntry"' $PathResult
+    Delete "$PLUGINSDIR\kryv-path.exe"
+    ${IfThen} $PathResult == ${PATHUNCHANGED} ${|} StrCpy $AddToPath 0 ${|}
+  ${EndIf}
+
   ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/PATH=" $1
+  ${IfNot} ${Errors}
+    ${If} $1 == "1"
+      StrCpy $AddToPath 1
+    ${ElseIf} $1 == "0"
+      StrCpy $AddToPath 0
+    ${EndIf}
+  ${EndIf}
   ClearErrors
   ${GetOptions} $0 "/NOPATH" $1
   ${IfNot} ${Errors}
@@ -148,7 +182,8 @@ FunctionEnd
 
 ; Makes `PATH` match the choice. The new application must already be in `$INSTDIR`.
 Function UpdatePath
-  WriteRegDWORD HKCU "${UNINSTKEY}" "AddToPath" $AddToPath
+  WriteRegDWORD HKCU "${CHOICEKEY}" "AddToPath" $AddToPath
+  DeleteRegValue HKCU "${UNINSTKEY}" "AddToPath"
   ReadRegStr $PathEntry HKCU "${UNINSTKEY}" "PathEntry"
   ${If} $AddToPath = 0
   ${OrIf} $PathEntry != "${COMMANDDIR}"
@@ -161,6 +196,8 @@ Function UpdatePath
       WriteRegStr HKCU "${UNINSTKEY}" "PathEntry" "${COMMANDDIR}"
       Call AnnouncePath
     ${ElseIf} $PathResult != ${PATHUNCHANGED}
+      ; Without this, the next update would take the missing entry for one that the user removed.
+      DeleteRegValue HKCU "${CHOICEKEY}" "AddToPath"
       MessageBox MB_OK|MB_ICONEXCLAMATION "Kryv is installed, but its folder could not be added to PATH, which was not changed.$\n$\nThe kryv command is in ${COMMANDDIR}." /SD IDOK
     ${EndIf}
   ${EndIf}
@@ -176,4 +213,10 @@ Function un.ClearCommand
     RMDir "${COMMANDDIR}"
     ClearErrors
   ${EndIf}
+FunctionEnd
+
+; The choice is for updates, so it goes with the program. Other values and keys stay.
+Function un.ForgetPathChoice
+  DeleteRegValue HKCU "${CHOICEKEY}" "AddToPath"
+  DeleteRegKey /ifnosubkeys /ifnovalues HKCU "${CHOICEKEY}"
 FunctionEnd

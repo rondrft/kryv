@@ -46,6 +46,17 @@ function Set-Value([string] $text, [string] $kind) {
     try { $open.SetValue('Path', $text, $kind) } finally { $open.Close() }
 }
 
+function Remove-Value {
+    $open = $registry.OpenSubKey($key, $true)
+    try { $open.DeleteValue('Path') } finally { $open.Close() }
+}
+
+function Get-Choice {
+    $open = $registry.OpenSubKey("$key\Choice")
+    if ($null -eq $open) { return 'missing' }
+    try { "$($open.GetValue('AddToPath', 'missing'))" } finally { $open.Close() }
+}
+
 function Start-Command([string] $folder) {
     $process = Start-Process "$folder\kryv.exe" '-n 60 127.0.0.1' -WindowStyle Hidden -PassThru
     $script:running += $process
@@ -53,14 +64,14 @@ function Start-Command([string] $folder) {
 }
 
 # What the first installers with the command left.
-function Set-OldLayout([string] $folder) {
+function Set-OldLayout([string] $folder, [int] $choice = 1) {
     New-Item -ItemType Directory -Force $folder | Out-Null
     Copy-Item $command "$folder\kryv.exe"
     $open = $registry.CreateSubKey("$key\Uninstall")
     try {
         $open.SetValue('InstallLocation', $folder)
-        $open.SetValue('PathEntry', $folder)
-        $open.SetValue('AddToPath', 1, 'DWord')
+        if ($choice) { $open.SetValue('PathEntry', $folder) }
+        $open.SetValue('AddToPath', $choice, 'DWord')
     } finally { $open.Close() }
 }
 
@@ -82,7 +93,9 @@ RequestExecutionLevel user
 !include FileFunc.nsh
 !include WinMessages.nsh
 !define UNINSTKEY "$key\Uninstall"
+!define PRODUCTNAME "kryv-test-$id\Choice"
 !define MAINBINARYNAME "kryv-app"
+!define MAINBINARYSRCPATH "$application"
 Var PreviousDir
 !include "$source"
 !insertmacro CommandFunctions ""
@@ -109,6 +122,7 @@ Section Uninstall
     Abort
   `${EndIf}
   Call un.RemovePathEntry
+  Call un.ForgetPathChoice
   Delete "`$INSTDIR\kryv-app.exe"
   DeleteRegKey HKCU "`${UNINSTKEY}"
 SectionEnd
@@ -136,7 +150,7 @@ SectionEnd
         Assert (-not (Test-Path "$first\bin\kryv.exe")) 'the command is still there'
     }
 
-    $open = $registry.OpenSubKey($key, $true); $open.DeleteValue('Path'); $open.Close()
+    Remove-Value
     Install $first
     Assert ((Get-Value) -ceq "ExpandString $first\bin") 'a missing PATH was not created'
     Uninstall $first
@@ -152,6 +166,57 @@ SectionEnd
     Install $first '/NOPATH'
     Assert ((Get-Value) -ceq 'String C:\one') '/NOPATH did not remove the entry of the previous installation'
     Uninstall $first
+
+    # The choice lasts until the user makes another one, and goes with the program.
+    Install $first '/NOPATH'
+    Assert ((Get-Choice) -eq '0') '/NOPATH was not stored'
+    Install $second
+    Assert ((Get-Value) -ceq 'String C:\one') 'an update to another folder forgot the choice'
+    Install $second '/PATH=1'
+    Assert ((Get-Value) -ceq "String C:\one;$second\bin") '/PATH=1 did not add the entry'
+    Assert ((Get-Choice) -eq '1') '/PATH=1 was not stored'
+    Install $second '/PATH=0'
+    Assert ((Get-Value) -ceq 'String C:\one' -and (Get-Choice) -eq '0') '/PATH=0 did not remove the entry'
+    Install $second '/PATH=1 /NOPATH'
+    Assert ((Get-Value) -ceq 'String C:\one') '/NOPATH did not win'
+    Uninstall $second
+    Assert ((Get-Choice) -eq 'missing') 'uninstalling left the choice behind'
+    Assert ($null -eq $registry.OpenSubKey("$key\Choice")) 'uninstalling left an empty key'
+
+    # Removing the entry by hand is a choice too, with and without other entries.
+    foreach ($left in 'C:\one', '') {
+        Set-Value 'C:\one' 'String'
+        Install $first
+        if ($left) { Set-Value $left 'String' } else { Remove-Value }
+        $before = Get-Value
+        Install $first
+        Assert ((Get-Value) -ceq $before) 'an update brought back an entry removed by hand'
+        Assert ((Get-Choice) -eq '0') 'the removal was not stored'
+        Install $second
+        Assert ((Get-Value) -ceq $before) 'the next update brought back an entry removed by hand'
+        Install $second '/PATH=1'
+        Assert ((Get-Value).EndsWith("$second\bin")) '/PATH=1 did not add the entry again'
+        Uninstall $second
+        Assert ((Get-Value) -ceq $before) 'uninstalling left the entry'
+    }
+
+    # Written in another way it is still there.
+    Set-Value 'C:\one' 'String'
+    Install $first
+    Set-Value "C:\one;$first\BIN\" 'String'
+    Install $first
+    Assert ((Get-Value) -ceq "String C:\one;$first\BIN\" -and (Get-Choice) -eq '1') 'an entry written in another way was not recognized'
+    Uninstall $first
+
+    # PATH had no room, so the user removed nothing and the next update tries again.
+    Set-Value ('x' * 32760) 'String'
+    Install $first
+    Assert ((Get-Value) -ceq "String $('x' * 32760)") 'a full PATH was changed'
+    Set-Value 'C:\one' 'String'
+    Install $first
+    Assert ((Get-Value) -ceq "String C:\one;$first\bin") 'the update did not try again'
+    Uninstall $first
+    Set-Value 'C:\one' 'String'
 
     Install $first
     Install $second
@@ -199,6 +264,16 @@ SectionEnd
     Assert ((Get-Value) -ceq "String C:\one;$second\bin") 'the old entry did not follow the program'
     Assert (-not (Test-Path "$first\kryv.exe")) 'the old folder still has the command'
     Uninstall $second
+
+    # Both choices are respected when they come from the first installers.
+    Set-Value 'C:\one' 'String'
+    foreach ($choice in 0, 1) {
+        Set-OldLayout $first $choice
+        Install $first
+        Assert ((Get-Value) -ceq 'String C:\one' -and (Get-Choice) -eq '0') "the old choice $choice, without an entry, was not respected"
+        Assert (-not (Test-Path "$first\kryv.exe")) 'the old folder still has the command'
+        Uninstall $first
+    }
 
     # The folder of the previous command can be the one of the new command.
     Set-Value 'C:\one' 'String'
