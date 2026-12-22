@@ -12,6 +12,9 @@ use crate::{Document, Error, Result, parse};
 const MAX_SIZE: u64 = 1024 * 1024;
 const SEARCH_DEPTH: u32 = 3;
 
+/// Start of the name that a file has while it is being written.
+const TEMPORARY: &str = ".env.kryv-";
+
 /// Files meant to be committed, which hold examples instead of values.
 const TEMPLATES: [&str; 5] = ["example", "sample", "template", "dist", "defaults"];
 
@@ -55,6 +58,13 @@ fn is_device(name: &str) -> bool {
         || numbered("LPT")
 }
 
+/// Whether a file is a copy that `write_private` left because it was interrupted.
+fn is_temporary(name: &str) -> bool {
+    name.strip_prefix(TEMPORARY).is_some_and(|random| {
+        random.len() == 16 && random.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
 /// Finds the private files of a project, as paths relative to it with `/` separators.
 pub fn discover(project: &Path) -> Result<Vec<String>> {
     let mut found = Vec::new();
@@ -64,6 +74,7 @@ pub fn discover(project: &Path) -> Result<Vec<String>> {
             let entry = entry?;
             if let Some(name) = entry.file_name().to_str()
                 && is_env_name(name)
+                && !is_temporary(name)
                 && entry.file_type()?.is_file()
             {
                 found.push(format!("{prefix}{name}"));
@@ -132,7 +143,7 @@ pub fn write_private(project: &Path, file: &str, text: &SecretString) -> Result<
     fs::create_dir_all(folder)?;
     // Named like an env file, so that the usual `.env*` ignore rules also cover it.
     let random = u64::from_le_bytes(kryv_crypto::random_bytes()?);
-    let temporary = folder.join(format!(".env.kryv-{random:016x}"));
+    let temporary = folder.join(format!("{TEMPORARY}{random:016x}"));
     let result = fill(&temporary, text).and_then(|()| fs::rename(&temporary, &path));
     if let Err(error) = result {
         let _ = fs::remove_file(&temporary);

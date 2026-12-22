@@ -268,6 +268,15 @@ fn a_tracked_file_is_found_whatever_its_case() {
 }
 
 #[test]
+fn copies_left_by_an_interrupted_write_are_not_project_files() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in [".env", ".env.kryv-0123456789abcdef", ".env.kryv-staging"] {
+        fs::write(dir.path().join(name), "KEY=fake").unwrap();
+    }
+    assert_eq!(discover(dir.path()).unwrap(), [".env", ".env.kryv-staging"]);
+}
+
+#[test]
 fn examples_are_read_from_the_same_folder() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("api")).unwrap();
