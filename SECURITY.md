@@ -75,6 +75,8 @@ control the session of a user whose vault is unlocked.
   programs started by `run` can read, log or pass on their variables. If Kryv stops in the middle
   of writing a file, a `.env.kryv-…` copy, readable only by the user, can stay next to it.
 - **Rollback.** Replacing the vault, or a single row, with an older valid copy is not detected.
+  Neither is changing the order of the earlier values of a variable, so restoring a deleted project
+  could bring back an older value.
 - **Removal.** Deleting rows, including audit events, is not detected. Altering a blind index
   hides the project from lookups by that index, although reading the project then fails.
 - **Old copies after a password change.** The vault key does not change, so a copy made

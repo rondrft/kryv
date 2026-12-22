@@ -39,7 +39,7 @@ nonce.
 - `vault_header.wrapped_vk`: the vault key under the password key, with associated data
   `kryv/v1/wrap/password || kdf_params`, so changing the cost or salt makes it unreadable.
 - `vault_header.recovery_wrapped_vk`: the vault key under the recovery key, associated data
-  `kryv/v1/wrap/recovery`.
+  `kryv/v1/wrap/recovery`. A version byte (`1`) comes before each wrapped key.
 - Records: the associated data starts with `kryv/v1/record`, then the table name, the record id and
   its revision, then every column stored in clear (parent id, timestamps, deletion flag, blind
   indexes). Each part is length-prefixed. Moving a payload to another row, another revision or
