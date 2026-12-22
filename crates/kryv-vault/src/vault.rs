@@ -1,4 +1,3 @@
-use std::fs::OpenOptions;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -79,7 +78,7 @@ impl LockedVault {
         };
         let keys = Keys::new(vault_key)?;
 
-        OpenOptions::new().write(true).create_new(true).open(path)?;
+        kryv_platform::create_private(path)?;
         match initialize(path, &header, &keys) {
             Ok(conn) => Ok((Vault::new(conn, keys), recovery)),
             Err(error) => {

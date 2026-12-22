@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 kryv-crypto.workspace = true
+kryv-platform.workspace = true
 rusqlite.workspace = true
 secrecy.workspace = true
 thiserror.workspace = true

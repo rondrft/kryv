@@ -41,6 +41,11 @@ control the session of a user whose vault is unlocked.
   link to another file loses the link instead of changing that file.
 - **Env files on disk.** Files written by `pull` are readable only by the user and the system,
   and are ignored by git before they are written.
+- **Vault file.** `vault.db`, whether created or restored, and exported backups are readable only by
+  the user and the system, whatever folder they are in. Vaults created by earlier builds keep the
+  permissions they have, and the `-wal` and `-shm` files that SQLite makes, which hold nothing in
+  clear that the vault does not, take those of the folder. A copy made by other programs takes the
+  permissions of its new folder.
 - **The application window.** The page loads only its own files, under a policy that blocks any
   other origin, inline code and network access. It can call a fixed list of commands, which
   validate every input, and it never names a path: folders and files are chosen in system dialogs.

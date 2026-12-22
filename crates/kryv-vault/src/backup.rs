@@ -60,6 +60,8 @@ impl Vault {
         let target = path
             .to_str()
             .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+        // SQLite accepts an empty file, and would create one with the permissions of the folder.
+        kryv_platform::create_private(path)?;
         self.read().0.execute("VACUUM INTO ?1", [target])?;
         let copy = connect(path)?;
         strip_local_data(&copy)?;

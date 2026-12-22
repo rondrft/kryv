@@ -296,6 +296,7 @@ name = "kryv-vault"
 version = "0.1.0"
 dependencies = [
  "kryv-crypto",
+ "kryv-platform",
  "rusqlite",
  "secrecy",
  "thiserror",

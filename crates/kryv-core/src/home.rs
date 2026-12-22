@@ -398,7 +398,7 @@ fn check_backup(path: &Path, credential: Credential<'_>) -> Result<usize> {
 
 fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
     let mut source = fs::File::open(from)?;
-    let mut target = fs::File::create_new(to)?;
+    let mut target = kryv_platform::create_private(to)?;
     io::copy(&mut source, &mut target)?;
     target.sync_all()
 }
