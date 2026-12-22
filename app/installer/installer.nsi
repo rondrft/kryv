@@ -389,8 +389,8 @@ Section Install
   ${If} ${Errors}
     Abort "The kryv command is running and cannot be replaced. End it and try again."
   ${EndIf}
-  File "/oname=${COMMANDFILE}" "${COMMANDSRCPATH}"
-  FileOpen $0 "$INSTDIR\${COMMANDFILE}" r
+  File "/oname=${COMMANDDIR}\${COMMANDFILE}" "${COMMANDSRCPATH}"
+  FileOpen $0 "${COMMANDDIR}\${COMMANDFILE}" r
   FileSeek $0 0 END $1
   FileClose $0
   IntOp $1 $1 / 1024
@@ -431,7 +431,6 @@ Section Install
     ; Only the program: the folder may also hold the vault, and then it stays.
     Delete "$PreviousDir\${MAINBINARYNAME}.exe"
     Delete "$PreviousDir\uninstall.exe"
-    Call ClearPreviousCommand
     RMDir "$PreviousDir"
   ${EndIf}
 

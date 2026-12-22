@@ -113,13 +113,16 @@ unless you choose to delete them and confirm it. Both accept `/S` to run without
 never deletes the vault. They only use the network to download WebView2 from Microsoft if Windows
 lacks it.
 
-The installer also puts the `kryv` command in that folder. "Add kryv to PATH", ticked by default, adds the
-folder at the end of the `PATH` of your user; with `/S`, `/NOPATH` leaves it out. An update keeps the
-choice of the previous installation, and installing again without the option takes the entry out. The
-uninstaller removes only the entry that the installer added: if the folder was already in `PATH`, it stays.
-If your `PATH` cannot be changed safely, because it would pass the limit of Windows, it is left as it is
-and you have to add the folder yourself. The entry also makes `kryv-app` and `uninstall`, the other
-programs in the folder, available by name.
+The installer also puts the `kryv` command in `bin`, inside that folder. "Add kryv to PATH", ticked by
+default, adds `bin` at the end of the `PATH` of your user; with `/S`, `/NOPATH` leaves it out. Nothing
+else is in `bin`, so no other program of Kryv becomes a command. An update keeps the choice of the
+previous installation, and installing again without the option takes the entry out. The uninstaller
+removes only the entry that the installer added: if `bin` was already in `PATH`, it stays. If your `PATH`
+cannot be changed safely, because it would pass the limit of Windows, it is left as it is and you have to
+add `bin` yourself.
+
+The first installers with the command put it next to the application. An update moves it to `bin` and
+replaces the entry that they added. If you added the old folder to `PATH` yourself, replace it with `bin`.
 
 A `kryv` command that is running, such as `kryv run` with a server, keeps running during an update or an
 uninstall. The old program is renamed to `kryv-old-NUMBER.exe`, which the next update deletes.

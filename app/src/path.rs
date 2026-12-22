@@ -1,4 +1,4 @@
-//! Adds the folder of the programs to the `PATH` of the user, for the installer, and takes it out.
+//! Adds the folder of the `kryv` command to the `PATH` of the user, for the installer, and takes it out.
 //!
 //! The installer cannot do it by itself: its strings hold 1023 characters, and a longer `PATH`
 //! would lose the rest. The value is read and written here as Windows keeps it, so every other
@@ -14,6 +14,9 @@ use std::{env, io};
 use winreg::enums::{HKEY_CURRENT_USER, REG_EXPAND_SZ, REG_SZ, RegType};
 use winreg::{RegKey, RegValue};
 
+/// Folder of the command, next to this program. It is apart so that `PATH` offers nothing else, such
+/// as the uninstaller.
+const COMMANDS: &str = "bin";
 const VALUE: &str = "Path";
 const SEPARATOR: u16 = b';' as u16;
 /// Windows cannot hand a longer variable to a program.
@@ -23,7 +26,7 @@ const MAX_LENGTH: usize = 32_766;
 /// entry is its own.
 const UNCHANGED: u8 = 2;
 
-/// Handles `--add-to-path`, which adds the folder of this program, and
+/// Handles `--add-to-path`, which adds the folder of the command, and
 /// `--remove-from-path ENTRY`. `environment` is the key that holds the `PATH` of the user. Returns
 /// nothing if the arguments ask for something else.
 pub fn request(
@@ -34,7 +37,7 @@ pub fn request(
     let changed = match arguments.as_slice() {
         [action] if action == "--add-to-path" => env::current_exe().and_then(|program| {
             let folder = program.parent().ok_or(io::ErrorKind::NotFound)?;
-            add(&environment()?, folder)
+            add(&environment()?, &folder.join(COMMANDS))
         }),
         [action, entry] if action == "--remove-from-path" => {
             environment().and_then(|environment| remove(&environment, entry))

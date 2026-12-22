@@ -121,7 +121,7 @@ function Test-Update([bool] $open, [string] $state, [string] $name) {
     if (Get-App) { throw "$name left the old program running" }
     if (Test-Path "$vault\*.exe") { throw "$name left a program next to the vault" }
     if (-not (Test-Path "$program\kryv-app.exe")) { throw "$name did not install the program" }
-    if (-not (Test-Path "$program\kryv.exe")) { throw "$name did not install the command" }
+    if (-not (Test-Path "$program\bin\kryv.exe")) { throw "$name did not install the command" }
     $short = if ($diff) { ($diff -replace ' \(\d.*') -join ', ' } else { 'identical' }
     "$(Split-Path $name -Leaf): $short"
 }

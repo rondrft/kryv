@@ -52,6 +52,18 @@ function Start-Command([string] $folder) {
     $process
 }
 
+# What the first installers with the command left.
+function Set-OldLayout([string] $folder) {
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    Copy-Item $command "$folder\kryv.exe"
+    $open = $registry.CreateSubKey("$key\Uninstall")
+    try {
+        $open.SetValue('InstallLocation', $folder)
+        $open.SetValue('PathEntry', $folder)
+        $open.SetValue('AddToPath', 1, 'DWord')
+    } finally { $open.Close() }
+}
+
 try {
     New-Item -ItemType Directory -Force $temp | Out-Null
     $env:KRYV_TEST_KEY = $key
@@ -85,15 +97,11 @@ Section
   `${If} `${Errors}
     Abort
   `${EndIf}
-  File "/oname=`${COMMANDFILE}" "$command"
+  File "/oname=`${COMMANDDIR}\`${COMMANDFILE}" "$command"
   File "/oname=kryv-app.exe" "$application"
   WriteUninstaller "`$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "`${UNINSTKEY}" "InstallLocation" "`$INSTDIR"
   Call UpdatePath
-  `${If} `$PreviousDir != ""
-  `${AndIf} `$PreviousDir != `$INSTDIR
-    Call ClearPreviousCommand
-  `${EndIf}
 SectionEnd
 Section Uninstall
   Call un.ClearCommand
@@ -117,20 +125,20 @@ SectionEnd
         $kind, $text = $case
         Set-Value $text $kind
         $before = Get-Value
-        $after = if ($text.EndsWith(';')) { "$before$first;" } else { "$before;$first" }
+        $after = if ($text.EndsWith(';')) { "$before$first\bin;" } else { "$before;$first\bin" }
         Install $first
         Assert ((Get-Value) -ceq $after) "the folder was not added to a $kind of $($text.Length) characters"
-        Assert (Test-Path "$first\kryv.exe") 'the command was not installed'
+        Assert (Test-Path "$first\bin\kryv.exe") 'the command was not installed'
         Install $first
         Assert ((Get-Value) -ceq $after) 'an update changed PATH'
         Uninstall $first
         Assert ((Get-Value) -ceq $before) "uninstalling did not restore a $kind of $($text.Length) characters"
-        Assert (-not (Test-Path "$first\kryv.exe")) 'the command is still there'
+        Assert (-not (Test-Path "$first\bin\kryv.exe")) 'the command is still there'
     }
 
     $open = $registry.OpenSubKey($key, $true); $open.DeleteValue('Path'); $open.Close()
     Install $first
-    Assert ((Get-Value) -ceq "ExpandString $first") 'a missing PATH was not created'
+    Assert ((Get-Value) -ceq "ExpandString $first\bin") 'a missing PATH was not created'
     Uninstall $first
     Assert ((Get-Value) -eq 'missing') 'the PATH that Setup created is still there'
 
@@ -147,27 +155,64 @@ SectionEnd
 
     Install $first
     Install $second
-    Assert ((Get-Value) -ceq "String C:\one;$second") 'the entry did not follow the program to its new folder'
-    Assert (-not (Test-Path "$first\kryv.exe")) 'the previous folder still has the command'
+    Assert ((Get-Value) -ceq "String C:\one;$second\bin") 'the entry did not follow the program to its new folder'
+    Assert (-not (Test-Path "$first\bin\kryv.exe")) 'the previous folder still has the command'
     Uninstall $second
     Assert ((Get-Value) -ceq 'String C:\one') 'the entry of the new folder is still there'
 
     # Added by the user, so it is not for the uninstaller to remove.
-    Set-Value "$first;C:\one" 'String'
+    Set-Value "$first\bin;C:\one" 'String'
     Install $first
     Install $first
     Uninstall $first
-    Assert ((Get-Value) -ceq "String $first;C:\one") 'an entry of the user was changed'
+    Assert ((Get-Value) -ceq "String $first\bin;C:\one") 'an entry of the user was changed'
 
     # A command that is running goes on, and does not stop an update or an uninstall.
     Install $first
-    $one = Start-Command $first
+    $one = Start-Command "$first\bin"
     Install $first
     Assert (-not $one.HasExited) 'an update ended a running command'
-    $two = Start-Command $first
+    $two = Start-Command "$first\bin"
     Uninstall $first
     Assert (-not $one.HasExited -and -not $two.HasExited) 'uninstalling ended a running command'
-    Assert (@(Get-ChildItem $first -Filter 'kryv*').Count -eq 0) 'uninstalling left a command behind'
+    Assert (-not (Test-Path "$first\bin")) 'uninstalling left a command behind'
+
+    # The first installers with the command put it, and the entry, in the folder of the application.
+    Set-OldLayout $first
+    Set-Value "C:\one;$first;D:\two" 'String'
+    $three = Start-Command $first
+    Install $first
+    Assert ((Get-Value) -ceq "String C:\one;D:\two;$first\bin") 'the old entry was not replaced'
+    Assert (-not $three.HasExited) 'an update ended a command of the old folder'
+    Assert (@(Get-ChildItem $first -Filter 'kryv*.exe').Name -join ',' -eq 'kryv-app.exe') 'a command is still in the old folder'
+    Install $first
+    Assert ((Get-Value) -ceq "String C:\one;D:\two;$first\bin") 'the entry is repeated'
+    $three.Kill(); $three.WaitForExit()
+    Install $first
+    Assert (@(Get-ChildItem "$first\bin").Name -join ',' -eq 'kryv.exe') 'an old command was not deleted'
+    Uninstall $first
+    Assert ((Get-Value) -ceq 'String C:\one;D:\two') 'uninstalling did not leave PATH as it was'
+
+    Set-OldLayout $first
+    Set-Value "$first;C:\one" 'String'
+    Install $second
+    Assert ((Get-Value) -ceq "String C:\one;$second\bin") 'the old entry did not follow the program'
+    Assert (-not (Test-Path "$first\kryv.exe")) 'the old folder still has the command'
+    Uninstall $second
+
+    # The folder of the previous command can be the one of the new command.
+    Set-Value 'C:\one' 'String'
+    Set-OldLayout "$second\bin"
+    Set-Value "C:\one;$second\bin" 'String'
+    Install $second
+    Assert (Test-Path "$second\bin\kryv.exe") 'the new command was deleted with the old one'
+    Assert ((Get-Value) -ceq "String C:\one;$second\bin") 'the entry was repeated or lost'
+
+    # Files of the user stay.
+    Set-Content "$second\bin\mine.txt" 'mine'
+    Uninstall $second
+    Assert ((Get-ChildItem "$second\bin").Name -join ',' -eq 'mine.txt') 'uninstalling touched a file of the user'
+    Assert ((Get-Value) -ceq 'String C:\one') 'the entry is still there'
     'The command and PATH were as expected in every case.'
 } finally {
     foreach ($process in $running) {
