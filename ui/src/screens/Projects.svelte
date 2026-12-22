@@ -1,3 +1,8 @@
+<script module lang="ts">
+  /** Cards added at a time, which fill the largest screens. A card that nobody sees costs memory. */
+  const BATCH = 60;
+</script>
+
 <script lang="ts">
   import Dialog from "../components/Dialog.svelte";
   import Folder from "../components/Folder.svelte";
@@ -9,6 +14,7 @@
   import { welcome } from "../lib/welcome.svelte";
 
   let search = $state("");
+  let limit = $state(BATCH);
   let added = $state.raw<Exclude<Added, { kind: "project" }> | null>(null);
   let isBusy = $state(false);
   /** The cards enter one after another only when the screen opens. */
@@ -36,6 +42,21 @@
   const pending = $derived(
     vault.projects.filter((project) => !["upToDate", "noFolder", "empty"].includes(project.status)),
   );
+
+  $effect(() => {
+    void search;
+    limit = BATCH;
+  });
+
+  /** Adds more cards when the end of the list is about to be seen. */
+  function more(end: HTMLElement) {
+    const options = { root: end.closest(".content"), rootMargin: "800px" };
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) limit += BATCH;
+    }, options);
+    observer.observe(end);
+    return () => observer.disconnect();
+  }
 
   function open(project: string) {
     vault.screen = { name: "detail", project };
@@ -144,7 +165,7 @@
 
 {#if vault.projects.length > 0}
   <div class={["grid", { entering: isEntering }]}>
-    {#each shown as project, index (project.id)}
+    {#each shown.slice(0, limit) as project, index (project.id)}
       {const { tone, text } = $derived(status(project, now))}
       <button
         class="project card"
@@ -160,6 +181,10 @@
       </button>
     {/each}
   </div>
+  {#if shown.length > limit}
+    <!-- A new one each time, because an observer does not report what it still sees. -->
+    {#key limit}<div {@attach more}></div>{/key}
+  {/if}
   {#if shown.length === 0}<p class="empty muted">No project matches “{search}”</p>{/if}
 {:else if vault.version > 0}
   <section class="empty">
@@ -375,7 +400,7 @@
     margin-top: auto;
   }
 
-  .empty :global(svg) {
+  .empty :global(img) {
     animation: arrive 220ms var(--ease);
   }
 

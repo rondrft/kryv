@@ -1,4 +1,5 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::env;
 use std::path::{Path, PathBuf};
 
 use kryv_inject::read_example;
@@ -29,6 +30,9 @@ pub enum Status {
     /// Everything matches.
     UpToDate,
 }
+
+/// Projects in one folder that make it worth watching that folder and not each of them.
+const SIBLINGS: usize = 4;
 
 /// A project in the list. Holds names and never values.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,24 +200,31 @@ impl Workspace {
     /// Searches the watched folders for the projects that have variables in the vault and no
     /// folder on this computer.
     pub fn suggestions(&mut self) -> Result<Vec<Suggestion>> {
-        let found = self.scan_roots()?;
+        let unlinked = self.scan_unlinked()?;
         let mut suggestions = Vec::new();
-        for summary in self.summaries()? {
-            if summary.folder.is_some() || summary.files.is_empty() {
+        for (project, folder) in self.list_projects()? {
+            if folder.is_some_and(|folder| is_linked(&folder, project.id)) {
                 continue;
             }
-            let folders = found
-                .iter()
-                .filter_map(|found| {
-                    let signal = matching_signal(&found.matched, summary.project.id)?;
-                    Some((signal, found.clone()))
-                })
-                .collect();
-            suggestions.push(Suggestion {
-                project: summary.project,
-                files: summary.files,
-                folders,
-            });
+            let files = self.vault.env_files().list(project.id)?;
+            if !files.is_empty() {
+                suggestions.push(Suggestion {
+                    project,
+                    files: files.into_iter().map(|file| file.data.path).collect(),
+                    folders: Vec::new(),
+                });
+            }
+        }
+        // Usually every project has its folder, and then nothing has to be asked to git.
+        if suggestions.is_empty() {
+            return Ok(suggestions);
+        }
+        for found in self.identify_all(unlinked)? {
+            for suggestion in &mut suggestions {
+                if let Some(signal) = matching_signal(&found.matched, suggestion.project.id) {
+                    suggestion.folders.push((signal, found.clone()));
+                }
+            }
         }
         Ok(suggestions)
     }
@@ -231,12 +242,14 @@ impl Workspace {
         self.pull(&found.folder, project.id, &[], false)
     }
 
-    /// Returns the folders to watch: the roots and the folders of the projects.
+    /// Returns the folders to watch: the roots and the folders of the projects, or the folder where
+    /// several of them are.
     pub fn watched_folders(&mut self) -> Result<Vec<PathBuf>> {
         let roots = self.vault.scan_roots().list()?;
         let roots = roots.into_iter().map(|root| PathBuf::from(root.path));
         let projects = self.list_projects()?;
         let projects = projects.into_iter().filter_map(|(_, folder)| folder);
+        let projects = shared_parents(projects.collect(), env::home_dir().as_deref());
         let mut folders: Vec<PathBuf> = Vec::new();
         for folder in roots.chain(projects) {
             let is_covered = folders.iter().any(|known| folder.starts_with(known));
@@ -262,7 +275,7 @@ impl Workspace {
         folder: Option<PathBuf>,
     ) -> Result<(Summary, Vec<Stored>, States)> {
         let stored = self.stored_files(project.id)?;
-        let folder = folder.filter(|folder| read_id(folder).ok().flatten() == Some(project.id));
+        let folder = folder.filter(|folder| is_linked(folder, project.id));
         let states = match &folder {
             Some(folder) => self.status(folder, project.id)?,
             None => Vec::new(),
@@ -284,6 +297,37 @@ impl Workspace {
         };
         Ok((summary, stored, states))
     }
+}
+
+/// Replaces the folders that are next to each other with the one that contains them, because each
+/// watched folder takes 64 KiB of memory. The folder of the user and those above it change all the
+/// time for other reasons, so they are never used.
+fn shared_parents(folders: Vec<PathBuf>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut siblings: BTreeMap<PathBuf, usize> = BTreeMap::new();
+    for parent in folders.iter().filter_map(|folder| folder.parent()) {
+        *siblings.entry(parent.to_owned()).or_default() += 1;
+    }
+    let is_shared = |parent: &Path| {
+        siblings.get(parent).is_some_and(|count| *count >= SIBLINGS)
+            && parent.parent().is_some()
+            && home.is_some_and(|home| !home.starts_with(parent))
+    };
+    let mut result: Vec<PathBuf> = folders
+        .into_iter()
+        .map(|folder| match folder.parent() {
+            Some(parent) if is_shared(parent) => parent.to_owned(),
+            _ => folder,
+        })
+        .collect();
+    // A folder comes before those inside it.
+    result.sort();
+    result.dedup();
+    result
+}
+
+/// Whether a folder still carries the id of a project.
+fn is_linked(folder: &Path, id: ProjectId) -> bool {
+    read_id(folder).ok().flatten() == Some(id)
 }
 
 fn matching_signal(matched: &Match, id: ProjectId) -> Option<Signal> {
@@ -360,4 +404,31 @@ fn missing_variables(folder: &Path, stored: &[Stored]) -> Vec<String> {
         missing.extend(keys.filter(|key| !known.contains(key)).map(str::to_owned));
     }
     missing
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neighbors_are_watched_through_their_folder() {
+        let home = Path::new("/home/ana");
+        let group = |folders: &[&str]| {
+            let folders = folders.iter().map(PathBuf::from).collect();
+            shared_parents(folders, Some(home))
+        };
+        let paths = |paths: &[&str]| paths.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(
+            group(&["/w/a", "/w/b", "/x/a", "/w/c", "/w/d", "/w/d/inside"]),
+            paths(&["/w", "/w/d/inside", "/x/a"])
+        );
+        let few = ["/w/a", "/w/b", "/w/c"];
+        assert_eq!(group(&few), paths(&few));
+        for folder in ["/", "/home", "/home/ana"] {
+            let inside = ["1", "2", "3", "4"].map(|name| Path::new(folder).join(name));
+            assert_eq!(shared_parents(inside.to_vec(), Some(home)), inside);
+        }
+        let known = ["1", "2", "3", "4"].map(|name| Path::new("/w").join(name));
+        assert_eq!(shared_parents(known.to_vec(), None), known);
+    }
 }

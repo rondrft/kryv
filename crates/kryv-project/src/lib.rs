@@ -17,7 +17,7 @@ mod stack;
 mod watch;
 
 pub use error::{Error, Result};
-pub use identify::{Match, Signal, Signals, identify, inspect};
+pub use identify::{Match, Signal, Signals, identify, inspect, inspect_all};
 pub use kryv_id::{id_file, read_id, write_id};
 pub use network::exists;
 pub use remote::normalize_remote;

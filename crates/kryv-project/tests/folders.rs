@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use kryv_crypto::KdfParams;
-use kryv_project::{Match, Signal, git, id_file, identify, inspect, read_id, scan, write_id};
+use kryv_project::{
+    Match, Signal, git, id_file, identify, inspect, inspect_all, read_id, scan, write_id,
+};
 use kryv_vault::{LockedVault, ProjectData, ProjectId, Vault};
 use secrecy::SecretString;
 use tempfile::TempDir;
@@ -426,4 +428,21 @@ fn a_hostile_configuration_runs_nothing() {
     }
     git::common_dir(&folder).unwrap();
     assert_eq!(traces(&marks), Vec::<String>::new());
+}
+
+#[test]
+fn many_folders_are_inspected_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let folders: Vec<PathBuf> = (0..12)
+        .map(|number| {
+            let remote = format!("https://example.com/acme/r{number}");
+            repository(dir.path(), &format!("r{number}"), Some(&remote))
+        })
+        .collect();
+    let all = inspect_all(&folders);
+    assert_eq!(all.len(), folders.len());
+    for (folder, signals) in folders.iter().zip(all) {
+        assert_eq!(signals.unwrap(), inspect(folder).unwrap());
+    }
+    assert!(inspect_all(&[]).is_empty());
 }

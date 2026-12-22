@@ -1,9 +1,15 @@
-use std::path::Path;
+use std::num::NonZero;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 use kryv_vault::{Project, ProjectId, Vault};
 
 use crate::kryv_id::read_id;
 use crate::{Error, Result, exists, git, normalize_remote};
+
+/// More than these would only make the computer less responsive.
+const MAX_WORKERS: usize = 8;
 
 /// What a folder says about which project it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -61,6 +67,35 @@ pub fn inspect(folder: &Path) -> Result<Signals> {
         }
     }
     Ok(signals)
+}
+
+/// Reads the signals of many folders, in the same order. Several at a time, because nearly all of it
+/// is waiting for git.
+pub fn inspect_all(folders: &[PathBuf]) -> Vec<Result<Signals>> {
+    let workers = thread::available_parallelism().map_or(1, NonZero::get);
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            let Some(folder) = folders.get(at) else {
+                return done;
+            };
+            done.push((at, inspect(folder)));
+        }
+    };
+    let mut results = thread::scope(|scope| {
+        let workers: Vec<_> = (0..workers.min(MAX_WORKERS).min(folders.len()))
+            .map(|_| scope.spawn(work))
+            .collect();
+        let results = workers.into_iter().flat_map(|worker| match worker.join() {
+            Ok(done) => done,
+            Err(panic) => std::panic::resume_unwind(panic),
+        });
+        results.collect::<Vec<_>>()
+    });
+    results.sort_by_key(|(at, _)| *at);
+    results.into_iter().map(|(_, signals)| signals).collect()
 }
 
 fn git_signals(folder: &Path) -> Result<(Option<String>, Option<String>)> {

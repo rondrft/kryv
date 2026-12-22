@@ -94,8 +94,20 @@ class Vault {
   async refresh() {
     if (!this.isOpen || document.hidden) return;
     await this.attempt(async () => {
-      [this.projects, this.detections] = await Promise.all([api.listProjects(), api.detections()]);
+      this.projects = await api.listProjects();
       this.version += 1;
+    });
+    // Not waited for: with many repositories in the watched folders it takes longer.
+    void this.#detect();
+  }
+
+  async #detect() {
+    if (!this.isOpen) return;
+    const { version } = this;
+    await this.attempt(async () => {
+      const detections = await api.detections();
+      // A later refresh brings its own, and a locked vault shows none.
+      if (this.isOpen && this.version === version) this.detections = detections;
     });
   }
 

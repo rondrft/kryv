@@ -1,8 +1,10 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use kryv_project::{
-    Match, Signal, Signals, exists, id_file, identify, inspect, is_project, read_id, scan, write_id,
+    Match, Signal, Signals, exists, id_file, identify, inspect, inspect_all, is_project, read_id,
+    scan, write_id,
 };
 use kryv_vault::{Delivery, Project, ProjectData, ProjectId};
 
@@ -198,27 +200,66 @@ impl Workspace {
     /// Searches the watched folders, updates the location of the linked projects that moved and
     /// returns every project found. Watched folders that no longer exist are skipped.
     pub fn scan_roots(&mut self) -> Result<Vec<Found>> {
-        let mut results: Vec<Found> = Vec::new();
-        for root in self.vault.scan_roots().list()? {
-            if !Path::new(&root.path).is_dir() {
-                continue;
-            }
-            for folder in scan(Path::new(&root.path), root.depth)? {
-                if results.iter().any(|known| known.folder == folder) {
-                    continue;
-                }
-                let found = self.detect(&folder)?;
-                if let Match::Known(project) = &found.matched {
-                    match self.remember_location(&folder, project) {
-                        // Reported when the user works in one of them.
-                        Err(Error::CopiedFolder(..)) => {}
-                        result => result?,
-                    }
-                }
-                results.push(found);
+        let folders = self.root_folders()?;
+        self.identify_all(folders)
+    }
+
+    /// Like [`scan_roots`](Self::scan_roots), but returns only the folders that do not carry the
+    /// id of a project. None of the others needs git, which takes most of the time.
+    pub(crate) fn scan_unlinked(&mut self) -> Result<Vec<PathBuf>> {
+        let mut unlinked = Vec::new();
+        for folder in self.root_folders()? {
+            let known = match read_id(&folder)? {
+                Some(id) => self.known(id)?,
+                None => None,
+            };
+            match known {
+                Some(project) => self.follow(&folder, &project)?,
+                None => unlinked.push(folder),
             }
         }
+        Ok(unlinked)
+    }
+
+    pub(crate) fn identify_all(&mut self, folders: Vec<PathBuf>) -> Result<Vec<Found>> {
+        let signals = inspect_all(&folders);
+        let mut results = Vec::with_capacity(folders.len());
+        for (folder, signals) in folders.into_iter().zip(signals) {
+            let signals = signals?;
+            let matched = identify(&mut self.vault, &signals)?;
+            if let Match::Known(project) = &matched {
+                self.follow(&folder, project)?;
+            }
+            results.push(Found {
+                folder,
+                signals,
+                matched,
+            });
+        }
         Ok(results)
+    }
+
+    /// Returns every project folder below the watched ones, once each.
+    fn root_folders(&mut self) -> Result<Vec<PathBuf>> {
+        let mut seen = HashSet::new();
+        let mut folders = Vec::new();
+        for root in self.vault.scan_roots().list()? {
+            let path = Path::new(&root.path);
+            if path.is_dir() {
+                let found = scan(path, root.depth)?.into_iter();
+                folders.extend(found.filter(|folder| seen.insert(folder.clone())));
+            }
+        }
+        Ok(folders)
+    }
+
+    /// Updates the location of a project found in a scan.
+    fn follow(&mut self, folder: &Path, project: &Project) -> Result<()> {
+        match self.remember_location(folder, project) {
+            // Reported when the user works in one of them.
+            Err(Error::CopiedFolder(..)) => Ok(()),
+            result => result,
+        }
     }
 
     fn known(&mut self, id: ProjectId) -> Result<Option<Project>> {
