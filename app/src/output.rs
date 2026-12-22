@@ -3,6 +3,7 @@
 
 use kryv_core::{
     Delivery, Detail, Edit, EditKind, FileState, PushPlan, Signal, Status, Strength, Summary,
+    display_text,
 };
 use serde::Serialize;
 
@@ -68,13 +69,13 @@ impl From<Summary> for ProjectView {
         let data = summary.project.data;
         Self {
             id: summary.project.id.to_string(),
-            name: data.name,
-            remote: data.remote,
+            name: display_text(&data.name),
+            remote: data.remote.as_deref().map(display_text),
             folder: summary.folder.map(|folder| folder.display().to_string()),
-            files: summary.files,
+            files: shown(&summary.files),
             variables: summary.variables,
             status,
-            affected,
+            affected: shown(&affected),
             changed_at: summary.changed_at,
             delivery: match data.delivery {
                 Delivery::Files => Mode::Files,
@@ -108,7 +109,7 @@ pub struct EditView {
 impl From<&Edit> for EditView {
     fn from(edit: &Edit) -> Self {
         Self {
-            key: edit.key.clone(),
+            key: display_text(&edit.key),
             kind: match edit.kind {
                 EditKind::Added => "added",
                 EditKind::Changed(_) => "changed",
@@ -158,14 +159,14 @@ impl From<Detail> for DetailView {
             let variables = file.variables.into_iter().map(|variable| VariableView {
                 id: variable.id.to_string(),
                 rev: variable.rev,
-                key: variable.key,
+                key: display_text(&variable.key),
                 description: variable.description,
             });
             FileView {
                 id: file.id.to_string(),
-                name: file.name,
+                name: display_text(&file.name),
                 state,
-                changed_keys,
+                changed_keys: shown(&changed_keys),
                 variables: variables.collect(),
             }
         });
@@ -175,11 +176,19 @@ impl From<Detail> for DetailView {
             setting: detail.stack.and_then(|stack| stack.setting),
             run_command: run_command(detail.stack.map(|stack| stack.start)),
             signal: detail.signal.map(signal),
-            last_change: detail.last_change.map(|(key, at)| LastChange { key, at }),
+            last_change: detail.last_change.map(|(key, at)| LastChange {
+                key: display_text(&key),
+                at,
+            }),
             last_edit: None,
             project: detail.summary.into(),
         }
     }
+}
+
+/// Names as the interface shows them. It never sends them back: it refers to things by id.
+pub fn shown(names: &[String]) -> Vec<String> {
+    names.iter().map(|name| display_text(name)).collect()
 }
 
 pub fn run_command(start: Option<&str>) -> String {
@@ -208,11 +217,11 @@ pub struct ChangeView {
 
 pub fn changes(plan: &PushPlan) -> Vec<ChangeView> {
     let files = plan.files.iter().map(|file| ChangeView {
-        file: file.file.clone(),
+        file: display_text(&file.file),
         is_new: file.is_new,
-        added: file.added.clone(),
-        changed: file.changed.clone(),
-        removed: file.removed.clone(),
+        added: shown(&file.added),
+        changed: shown(&file.changed),
+        removed: shown(&file.removed),
         duplicates: file.duplicates.iter().map(|key| key.key.clone()).collect(),
         tracked: file.tracked,
         unchanged: file.is_unchanged(),
@@ -278,4 +287,15 @@ pub struct Named {
 pub struct Loaded {
     pub token: u32,
     pub error: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown;
+
+    #[test]
+    fn names_are_cleaned_before_they_reach_the_page() {
+        let names = ["KEY".to_owned(), "a\u{202e}\nb".to_owned()];
+        assert_eq!(shown(&names), ["KEY", "a\u{fffd}\u{fffd}b"]);
+    }
 }

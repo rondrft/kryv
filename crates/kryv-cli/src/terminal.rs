@@ -1,5 +1,6 @@
 use std::io::{self, IsTerminal, Write};
 
+use kryv_core::display_text;
 use secrecy::SecretString;
 use zeroize::Zeroizing;
 
@@ -47,9 +48,10 @@ impl Terminal for Console {
     }
 }
 
-/// Names come from folders and backups made by others, so they must not control the terminal.
+/// The commands clean the names that they show. This is for whatever they may have missed.
 fn printable(text: &str) -> String {
-    text.replace(|c: char| c.is_control() && c != '\n', "\u{fffd}")
+    let lines: Vec<String> = text.split('\n').map(display_text).collect();
+    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -59,5 +61,6 @@ mod tests {
     #[test]
     fn control_characters_are_replaced() {
         assert_eq!(printable("a\x1b[2Jb\r\nc"), "a\u{fffd}[2Jb\u{fffd}\nc");
+        assert_eq!(printable("a\u{202e}b"), "a\u{fffd}b");
     }
 }

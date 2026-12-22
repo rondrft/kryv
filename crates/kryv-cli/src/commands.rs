@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use kryv_core::{
     Candidates, Credential, Error, FilePlan, FileState, Guard, Kryv, Match, OldKey, Project,
-    RecoveryKey, SecretStore, VaultError, check_password, run,
+    RecoveryKey, SecretStore, VaultError, check_password, display_text, run,
 };
 use secrecy::{ExposeSecret, SecretString};
 
@@ -57,7 +57,7 @@ pub fn dispatch(
             let backup = context.folder.join(backup);
             context.kryv.open()?.export(&backup)?;
             let text = format!("Backup saved to {}.", backup.display());
-            context.terminal.print(&text);
+            context.say(&text);
         }
         Command::Import {
             backup,
@@ -90,6 +90,16 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
+    /// Prints one line, which may have names that somebody else chose.
+    fn say(&mut self, line: &str) {
+        self.terminal.print(&display_text(line));
+    }
+
+    /// Like [`say`](Self::say), for notices.
+    fn note(&mut self, line: &str) {
+        self.terminal.warn(&display_text(line));
+    }
+
     fn init(&mut self) -> Result<()> {
         if self.kryv.exists()? {
             return Err(Error::VaultExists.into());
@@ -157,11 +167,10 @@ impl Context<'_> {
         let proof = self.prove(recovery)?;
         let report = self.kryv.import(&backup, proof.credential(), replace)?;
         let projects = count(report.projects, "project");
-        self.terminal
-            .print(&format!("Backup checked and restored: {projects}."));
+        self.say(&format!("Backup checked and restored: {projects}."));
         if let Some(previous) = report.previous {
             let text = format!("The previous vault is now {}.", previous.display());
-            self.terminal.print(&text);
+            self.say(&text);
         }
         self.terminal
             .print("Next: `kryv unlock`, and then `kryv pull` in each project.");
@@ -178,7 +187,7 @@ impl Context<'_> {
                 let found = workspace.detect(&self.folder)?;
                 let project = workspace.link_project(&found, project.id)?;
                 let text = format!("Linked {} to {}.", found.folder.display(), label(&project));
-                self.terminal.print(&text);
+                self.say(&text);
                 Ok(())
             }
             ProjectCommand::Remove { project, yes } => {
@@ -188,15 +197,14 @@ impl Context<'_> {
                 self.confirm(&question, yes)?;
                 workspace.remove_project(&project)?;
                 let name = &project.data.name;
-                self.terminal.print(&format!(
+                self.say(&format!(
                     "Deleted {name}. Undo it with `kryv project restore \"{name}\"`."
                 ));
                 Ok(())
             }
             ProjectCommand::Restore { project } => {
                 let project = self.kryv.open()?.restore_project(&project)?;
-                self.terminal
-                    .print(&format!("Restored {}.", label(&project)));
+                self.say(&format!("Restored {}.", label(&project)));
                 Ok(())
             }
             ProjectCommand::Scan { root, depth } => self.scan(root.as_deref(), depth),
@@ -212,7 +220,7 @@ impl Context<'_> {
             workspace.add_project(&found, name)?
         };
         let text = format!("Added {}. Next: `kryv push`.", label(&project));
-        self.terminal.print(&text);
+        self.say(&text);
         if found.signals.git_unavailable {
             self.terminal.warn(
                 "warning: git is missing or cannot read this repository, so Kryv will not \
@@ -241,7 +249,9 @@ impl Context<'_> {
         if lines.is_empty() {
             lines.push("No projects.".to_owned());
         }
-        self.terminal.print(&lines.join("\n"));
+        for line in lines {
+            self.say(&line);
+        }
         Ok(())
     }
 
@@ -262,7 +272,7 @@ impl Context<'_> {
                 matched => describe_candidates(&Candidates::from(matched)).unwrap_or_default(),
             };
             let text = format!("{}: {state}", found.folder.display());
-            self.terminal.print(&text);
+            self.say(&text);
         }
         Ok(())
     }
@@ -271,7 +281,7 @@ impl Context<'_> {
         let mut workspace = self.kryv.open()?;
         let (folder, project) = workspace.project_at(&self.folder)?;
         let text = format!("{} in {}", label(&project), folder.display());
-        self.terminal.print(&text);
+        self.say(&text);
         for (file, state) in workspace.status(&folder, project.id)? {
             let state = match state {
                 FileState::Same => "up to date".to_owned(),
@@ -285,7 +295,7 @@ impl Context<'_> {
                     format!("newer in the vault: {}", keys.join(", "))
                 }
             };
-            self.terminal.print(&format!("  {file}: {state}"));
+            self.say(&format!("  {file}: {state}"));
         }
         Ok(())
     }
@@ -316,29 +326,29 @@ impl Context<'_> {
     fn describe(&mut self, plan: &FilePlan) {
         let file = &plan.file;
         if plan.is_unchanged() {
-            self.terminal.print(&format!("{file}: no changes"));
+            self.say(&format!("{file}: no changes"));
         } else {
             let new = if plan.is_new { " (new)" } else { "" };
-            self.terminal.print(&format!("{file}{new}"));
+            self.say(&format!("{file}{new}"));
             for (sign, keys) in [
                 ("+", &plan.added),
                 ("~", &plan.changed),
                 ("-", &plan.removed),
             ] {
                 for key in keys {
-                    self.terminal.print(&format!("  {sign} {key}"));
+                    self.say(&format!("  {sign} {key}"));
                 }
             }
         }
         for duplicate in &plan.duplicates {
-            self.terminal.warn(&format!(
+            self.note(&format!(
                 "warning: {file} assigns {} on lines {}; the last one is used",
                 duplicate.key,
                 join(&duplicate.lines)
             ));
         }
         if plan.tracked {
-            self.terminal.warn(&format!(
+            self.note(&format!(
                 "warning: git tracks {file}, so its values are in the repository; stop tracking \
                  it with `git rm --cached \"{file}\"` and change them"
             ));
@@ -354,15 +364,14 @@ impl Context<'_> {
                 .print("The vault has no files for this project. Store them with `kryv push`.");
         }
         for file in report.unchanged {
-            self.terminal.print(&format!("{file}: already up to date"));
+            self.say(&format!("{file}: already up to date"));
         }
         for pulled in report.written {
             let note = match pulled.guard {
                 Guard::Added => " (added to .gitignore)",
                 _ => "",
             };
-            self.terminal
-                .print(&format!("{}: written{note}", pulled.file));
+            self.say(&format!("{}: written{note}", pulled.file));
         }
         Ok(())
     }

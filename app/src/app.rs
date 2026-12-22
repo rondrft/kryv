@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use kryv_core::{
     Credential, Delivery, Edit, Error, Found, Kryv, Match, OldKey, ProjectId, RecoveryKey, Review,
-    Signal, Suggestion, VariableId, VaultError, Watcher, Workspace, password_strength,
+    Signal, Suggestion, VariableId, VaultError, Watcher, Workspace, display_text,
+    password_strength,
 };
 use secrecy::{ExposeSecret, SecretString};
 
@@ -15,7 +16,7 @@ use crate::error::{Failure, Kind, Result};
 use crate::input::{Mode, Proof};
 use crate::output::{
     Added, ChangeView, DetailView, DetectionView, FolderView, Loaded, MatchView, Named,
-    ProjectView, StrengthView, VaultState, changes, signal,
+    ProjectView, StrengthView, VaultState, changes, shown, signal,
 };
 
 /// How deep a watched folder is searched for projects.
@@ -235,7 +236,7 @@ impl App {
                 };
                 let projects = projects.into_iter().map(|project| Named {
                     id: project.id.to_string(),
-                    name: project.data.name,
+                    name: display_text(&project.data.name),
                 });
                 Ok(Added::LooksKnown {
                     projects: projects.collect(),
@@ -403,8 +404,8 @@ impl App {
             let project = &suggestion.project;
             DetectionView {
                 project: project.id.to_string(),
-                name: project.data.name.clone(),
-                files: suggestion.files.clone(),
+                name: display_text(&project.data.name),
+                files: shown(&suggestion.files),
                 folder: inner.folder_view(*signal, found),
             }
         });
@@ -486,8 +487,8 @@ impl App {
             let folders = folders.unwrap_or_default();
             MatchView {
                 project: id.to_string(),
-                name: summary.project.data.name,
-                remote: summary.project.data.remote,
+                name: display_text(&summary.project.data.name),
+                remote: summary.project.data.remote.as_deref().map(display_text),
                 linked: summary.folder.map(|folder| folder.display().to_string()),
                 folders: folders
                     .iter()
@@ -597,7 +598,7 @@ impl App {
         let mut names = Vec::new();
         for (suggestion, _, found) in certain {
             if inner.announced.insert(found.folder.clone()) {
-                names.push(suggestion.project.data.name.clone());
+                names.push(display_text(&suggestion.project.data.name));
             }
         }
         drop(inner);
@@ -631,8 +632,8 @@ impl Inner {
     fn folder_view(&mut self, kind: Signal, found: &Found) -> FolderView {
         FolderView {
             token: self.offer(found.clone()),
-            folder: found.folder.display().to_string(),
-            remote: found.signals.remote.clone(),
+            folder: display_text(&found.folder.display().to_string()),
+            remote: found.signals.remote.as_deref().map(display_text),
             signal: signal(kind),
         }
     }

@@ -1,7 +1,7 @@
 use std::error::Error as _;
 use std::io;
 
-use kryv_core::{Candidates, Drift, Error, Signal, VaultError};
+use kryv_core::{Candidates, Drift, Error, Signal, VaultError, display_text};
 
 use crate::Terminal;
 
@@ -92,12 +92,14 @@ impl Failure {
             message.push_str(&format!(": {error}"));
             source = error.source();
         }
-        terminal.warn(&message);
+        // Errors name projects, files and keys.
+        let mut warn = |line: &str| terminal.warn(&display_text(line));
+        warn(&message);
         for detail in details(error) {
-            terminal.warn(&format!("  {detail}"));
+            warn(&format!("  {detail}"));
         }
         if let Some(hint) = hint(error) {
-            terminal.warn(&format!("hint: {hint}"));
+            warn(&format!("hint: {hint}"));
         }
     }
 }

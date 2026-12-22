@@ -1,4 +1,4 @@
-use kryv_core::{Error, InjectError, MalformedId, VaultError};
+use kryv_core::{Error, InjectError, MalformedId, VaultError, display_text};
 use serde::Serialize;
 
 /// Result of a command.
@@ -113,8 +113,9 @@ impl From<Error> for Failure {
         }
         Self {
             kind,
-            message,
-            details,
+            // Both can have names that somebody else chose.
+            message: display_text(&message),
+            details: details.iter().map(|text| display_text(text)).collect(),
         }
     }
 }

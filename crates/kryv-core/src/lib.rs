@@ -8,6 +8,7 @@ mod error;
 mod home;
 mod projects;
 mod sync;
+mod text;
 mod views;
 mod workspace;
 
@@ -27,5 +28,6 @@ pub use kryv_vault::{
 };
 pub use projects::{Candidates, Found};
 pub use sync::{Drift, FilePlan, FileState, PullReport, Pulled, PushPlan, Review};
+pub use text::display_text;
 pub use views::{Detail, FileDetail, Status, Suggestion, Summary, VariableDetail};
 pub use workspace::Workspace;

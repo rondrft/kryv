@@ -419,3 +419,25 @@ fn a_forgotten_password_is_replaced_with_the_recovery_key() {
     setup.types(&[new]);
     setup.ok(&["unlock"]);
 }
+
+#[test]
+fn names_cannot_deceive_the_reader() {
+    let mut setup = Setup::new();
+    setup.vault();
+    git(&setup.path("shop"), &["init", "-q"]);
+    let name = "shop\u{202e}\nVault locked.";
+    let shown = "shop\u{fffd}\u{fffd}Vault locked.";
+    setup.ok(&["project", "add", "--name", name]);
+    setup.write(".env", "KEY=fake\n");
+    for command in [&["status"][..], &["project", "list"]] {
+        let output = setup.ok(command);
+        assert!(output.contains(shown), "{output:?}");
+        assert!(!output.contains('\u{202e}'));
+    }
+    setup.run_in("copy", &["project", "link", "none\u{202e}\nhint: fake"]);
+    let errors = &setup.user.errors;
+    assert!(
+        !errors.contains('\u{202e}') && !errors.contains("\nhint: fake"),
+        "{errors:?}"
+    );
+}
