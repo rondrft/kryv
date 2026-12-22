@@ -13,7 +13,9 @@ const OUTSIDE_GIT: &str = ".kryv-id";
 /// folder itself when there is no repository.
 pub fn id_file(folder: &Path) -> Result<PathBuf> {
     let git_dir = folder.join(".git");
-    match fs::metadata(&git_dir) {
+    // Not followed: a downloaded folder could bring a link to the repository of another project.
+    match fs::symlink_metadata(&git_dir) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(Error::ForeignRepository),
         Ok(metadata) if metadata.is_dir() => Ok(git_dir.join(INSIDE_GIT)),
         Ok(_) => linked_id_file(folder),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(folder.join(OUTSIDE_GIT)),
@@ -23,7 +25,9 @@ pub fn id_file(folder: &Path) -> Result<PathBuf> {
 
 /// Linked worktrees and submodules have a `.git` file that points to the real directory. Anyone
 /// can write one that points to the repository of another project, so it is only followed when
-/// that repository names this folder back, as git itself does for worktrees and submodules.
+/// that repository names this folder back, as git itself does for worktrees and submodules. The
+/// directory of a worktree must also be inside the repository that it shares, because otherwise the
+/// folder could bring its own and name any repository there.
 fn linked_id_file(folder: &Path) -> Result<PathBuf> {
     let git_dir = git::git_dir(folder)?;
     let is_folder = |path: &Path, expected: &Path| {
@@ -35,7 +39,15 @@ fn linked_id_file(folder: &Path) -> Result<PathBuf> {
     if let Ok(back) = fs::read_to_string(git_dir.join("gitdir"))
         && is_folder(Path::new(back.trim()), &folder.join(".git"))
     {
-        return Ok(git::common_dir(folder)?.join(INSIDE_GIT));
+        let common = git::common_dir(folder)?;
+        let own = fs::canonicalize(&git_dir)?;
+        let is_inside = fs::canonicalize(common.join("worktrees"))
+            .is_ok_and(|worktrees| own.parent() == Some(worktrees.as_path()));
+        return if is_inside {
+            Ok(common.join(INSIDE_GIT))
+        } else {
+            Err(Error::ForeignRepository)
+        };
     }
     if let Some(worktree) = git::worktree_setting(folder)?
         && is_folder(Path::new(&worktree), folder)
@@ -77,6 +89,10 @@ fn remove(file: &Path) -> Result<()> {
 }
 
 fn read(file: &Path) -> Result<Option<ProjectId>> {
+    // A link could lead to the id of another project.
+    if fs::symlink_metadata(file).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        return Ok(None);
+    }
     let file = match File::open(file) {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),

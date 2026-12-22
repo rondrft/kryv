@@ -151,6 +151,64 @@ fn a_git_file_cannot_borrow_the_id_of_another_project() {
     }
 }
 
+/// The folder brings its own git directory, which names the folder back as a worktree would and
+/// takes the rest from the repository of another project.
+#[test]
+fn a_made_up_worktree_cannot_borrow_the_id_of_another_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let victim = repository(dir.path(), "victim", None);
+    let id = ProjectId::generate().unwrap();
+    write_id(&victim, id).unwrap();
+    let hostile = dir.path().join("hostile");
+    fs::create_dir_all(hostile.join("fake")).unwrap();
+    for (file, text) in [
+        (".git", "gitdir: ./fake\n"),
+        ("fake/HEAD", "ref: refs/heads/main\n"),
+        ("fake/commondir", "../../victim/.git\n"),
+        ("fake/gitdir", "../.git\n"),
+    ] {
+        fs::write(hostile.join(file), text).unwrap();
+    }
+    assert!(
+        git::common_dir(&hostile).is_ok(),
+        "git does not accept the folder, so this test proves nothing"
+    );
+    assert_eq!(read_id(&hostile).unwrap(), None);
+    assert!(id_file(&hostile).is_err());
+    assert!(write_id(&hostile, ProjectId::generate().unwrap()).is_err());
+    assert_eq!(read_id(&victim).unwrap(), Some(id));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_link_cannot_borrow_the_id_of_another_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let victim = repository(dir.path(), "victim", None);
+    let id = ProjectId::generate().unwrap();
+    write_id(&victim, id).unwrap();
+    let hostile = dir.path().join("hostile");
+    fs::create_dir(&hostile).unwrap();
+    // A junction, because creating a symbolic link needs a privilege.
+    let status = Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .args([hostile.join(".git"), victim.join(".git")])
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(read_id(&hostile).unwrap(), None);
+    assert!(id_file(&hostile).is_err());
+    assert!(write_id(&hostile, ProjectId::generate().unwrap()).is_err());
+    assert_eq!(read_id(&victim).unwrap(), Some(id));
+
+    let loose = dir.path().join("loose");
+    fs::create_dir(&loose).unwrap();
+    let target = victim.join(".git/kryv-id");
+    if std::os::windows::fs::symlink_file(target, loose.join(".kryv-id")).is_ok() {
+        assert_eq!(read_id(&loose).unwrap(), None);
+    }
+}
+
 #[test]
 fn malformed_ids_are_ignored() {
     let dir = tempfile::tempdir().unwrap();

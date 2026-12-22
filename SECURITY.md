@@ -29,7 +29,9 @@ control the session of a user whose vault is unlocked.
   cloned repository cannot run programs. A folder receives secrets only after the user links it;
   a matching remote or history is never enough. A `.git` file that points to another folder's
   repository is followed only when that repository names the folder back, as worktrees and
-  submodules do, so a downloaded folder cannot borrow the id of another project.
+  submodules do, and when a worktree is inside the repository that it shares. A `.git` or
+  `.kryv-id` that is a link is not followed. So a downloaded folder cannot borrow the id of another
+  project.
 - **Hostile backups.** `import` decrypts and checks every record before restoring. Env files are
   written only inside the project, only under env file names, never through links and never under
   names that Windows reserves for devices, such as `COM1.env`. Writing replaces the file, so a hard
