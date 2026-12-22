@@ -29,7 +29,9 @@ control the session of a user whose vault is unlocked.
   which could otherwise undo a change of password or drop new values without any error.
 - **Hostile repositories.** Git runs without a shell, with fixed read-only arguments, a clean
   environment, and hooks, monitors and network transports disabled, so the configuration of a
-  cloned repository cannot run programs. A folder receives secrets only after the user links it;
+  cloned repository cannot run programs. Kryv does not run git in a repository whose settings,
+  alternates, `.git` file or links lead to a network path, because opening one makes Windows sign in to
+  that server; a repository that is itself on a server may name paths of that server. A folder receives secrets only after the user links it;
   a matching remote or history is never enough. A `.git` file that points to another folder's
   repository is followed only when that repository names the folder back, as worktrees and
   submodules do, and when a worktree is inside the repository that it shares. A `.git` or

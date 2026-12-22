@@ -11,6 +11,10 @@ pub enum Error {
     /// Git refused to answer, for example because another user owns the repository.
     #[error("git could not read the repository")]
     GitFailed,
+    /// Git would open a network path that the repository names, which gives away the account of the
+    /// user to that server.
+    #[error("the repository points git to a network path, so Kryv does not run git in it")]
+    NetworkPath,
     /// The `.git` file of the folder names a repository that does not name the folder back.
     #[error("the .git file of the folder points to a repository that belongs to another folder")]
     ForeignRepository,

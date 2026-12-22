@@ -1,4 +1,4 @@
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 
@@ -51,7 +51,7 @@ pub fn stack(folder: &Path) -> Option<Stack> {
             stack("PHP", "php -S localhost:8000", None)
         };
     }
-    if folder.join("manage.py").is_file() {
+    if is_file(folder, "manage.py") {
         return stack("Django · Python", "python manage.py runserver", None);
     }
     if let Some(package) = read(folder, "package.json") {
@@ -71,10 +71,10 @@ pub fn stack(folder: &Path) -> Option<Stack> {
         };
         return stack(label.unwrap_or("Node.js"), start, None);
     }
-    if folder.join("Cargo.toml").is_file() {
+    if is_file(folder, "Cargo.toml") {
         return stack("Rust", "cargo run", None);
     }
-    if folder.join("pyproject.toml").is_file() || folder.join("requirements.txt").is_file() {
+    if is_file(folder, "pyproject.toml") || is_file(folder, "requirements.txt") {
         return stack("Python", "python main.py", None);
     }
     crate::scan::has_solution(folder)
@@ -82,7 +82,15 @@ pub fn stack(folder: &Path) -> Option<Stack> {
         .flatten()
 }
 
+/// A link does not count, because it could lead to a server.
+fn is_file(folder: &Path, name: &str) -> bool {
+    fs::symlink_metadata(folder.join(name)).is_ok_and(|entry| entry.is_file())
+}
+
 fn read(folder: &Path, name: &str) -> Option<String> {
+    if !is_file(folder, name) {
+        return None;
+    }
     let mut bytes = Vec::new();
     let file = File::open(folder.join(name)).ok()?;
     file.take(MAX_MANIFEST).read_to_end(&mut bytes).ok()?;

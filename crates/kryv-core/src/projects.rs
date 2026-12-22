@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use kryv_project::{
-    Match, Signal, Signals, id_file, identify, inspect, is_project, read_id, scan, write_id,
+    Match, Signal, Signals, exists, id_file, identify, inspect, is_project, read_id, scan, write_id,
 };
 use kryv_vault::{Delivery, Project, ProjectData, ProjectId};
 
@@ -77,7 +77,7 @@ impl Workspace {
             }
             // A repository cloned inside a linked folder is not part of it, and must not get its
             // secrets.
-            if folder.join(".git").exists() {
+            if exists(&folder.join(".git")) {
                 break;
             }
         }

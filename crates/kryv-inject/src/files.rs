@@ -2,7 +2,7 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
-use kryv_project::subfolders;
+use kryv_project::{exists, subfolders};
 use secrecy::{ExposeSecret, SecretString};
 use sha2::Sha256;
 use zeroize::Zeroizing;
@@ -85,7 +85,7 @@ pub fn discover(project: &Path) -> Result<Vec<String>> {
                 let name = child.file_name().and_then(|name| name.to_str());
                 // A nested repository is another project.
                 if let Some(name) = name
-                    && !child.join(".git").exists()
+                    && !exists(&child.join(".git"))
                 {
                     let prefix = format!("{prefix}{name}/");
                     pending.push((child, prefix, depth - 1));

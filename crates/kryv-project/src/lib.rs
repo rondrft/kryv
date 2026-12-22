@@ -9,6 +9,7 @@ mod error;
 pub mod git;
 mod identify;
 mod kryv_id;
+mod network;
 mod remote;
 mod scan;
 mod stack;
@@ -18,6 +19,7 @@ mod watch;
 pub use error::{Error, Result};
 pub use identify::{Match, Signal, Signals, identify, inspect};
 pub use kryv_id::{id_file, read_id, write_id};
+pub use network::exists;
 pub use remote::normalize_remote;
 pub use scan::{is_project, scan, subfolders};
 pub use stack::{Stack, stack};
@@ -47,6 +49,12 @@ pub fn fuzz_signals(bytes: &[u8]) {
         );
     }
     stack(&folder);
+}
+
+/// Reads arbitrary text as the settings and alternates of a repository. Only exists in fuzzing builds.
+#[cfg(fuzzing)]
+pub fn fuzz_settings(text: &str) {
+    network::fuzz(text);
 }
 
 /// Normalizes an arbitrary remote URL. Only exists in fuzzing builds.

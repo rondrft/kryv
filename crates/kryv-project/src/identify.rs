@@ -3,7 +3,7 @@ use std::path::Path;
 use kryv_vault::{Project, ProjectId, Vault};
 
 use crate::kryv_id::read_id;
-use crate::{Error, Result, git, normalize_remote};
+use crate::{Error, Result, exists, git, normalize_remote};
 
 /// What a folder says about which project it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -14,7 +14,8 @@ pub struct Signals {
     pub remote: Option<String>,
     /// Hash of the first commit.
     pub root_commit: Option<String>,
-    /// The folder is a repository but git is missing or refused to read it.
+    /// The folder is a repository but git is missing, refused to read it, or would have been led
+    /// to a network path.
     pub git_unavailable: bool,
 }
 
@@ -47,13 +48,15 @@ pub fn inspect(folder: &Path) -> Result<Signals> {
         kryv_id: read_id(folder)?,
         ..Signals::default()
     };
-    if folder.join(".git").exists() {
+    if exists(&folder.join(".git")) {
         match git_signals(folder) {
             Ok((remote, root_commit)) => {
                 signals.remote = remote;
                 signals.root_commit = root_commit;
             }
-            Err(Error::GitMissing | Error::GitFailed) => signals.git_unavailable = true,
+            Err(Error::GitMissing | Error::GitFailed | Error::NetworkPath) => {
+                signals.git_unavailable = true
+            }
             Err(error) => return Err(error),
         }
     }

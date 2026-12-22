@@ -2,7 +2,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 
-use kryv_project::git;
+use kryv_project::{exists, git};
 
 use crate::files::resolve;
 use crate::{Error, Result};
@@ -29,13 +29,13 @@ pub fn guard(project: &Path, file: &str) -> Result<Guard> {
         .ancestors()
         .skip(1)
         .take_while(|folder| *folder != project)
-        .any(|folder| fs::symlink_metadata(folder.join(".git")).is_ok());
+        .any(|folder| exists(&folder.join(".git")));
     if is_nested {
         return Err(Error::OtherRepository(file.to_owned()));
     }
     if !project
         .ancestors()
-        .any(|folder| folder.join(".git").exists())
+        .any(|folder| exists(&folder.join(".git")))
     {
         return Ok(Guard::NoRepository);
     }

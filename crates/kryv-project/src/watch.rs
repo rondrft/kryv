@@ -87,7 +87,8 @@ fn is_relevant(path: &Path) -> bool {
                 || crate::scan::MARKERS
                     .iter()
                     .any(|marker| marker.eq_ignore_ascii_case(&name))
-                || path.is_dir()
+                // Not followed, because a link could lead to a server.
+                || std::fs::symlink_metadata(path).is_ok_and(|entry| entry.is_dir())
         }
     }
 }

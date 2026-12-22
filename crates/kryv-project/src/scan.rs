@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::Result;
+use crate::{Result, exists};
 
 pub(crate) const MARKERS: [&str; 7] = [
     ".git",
@@ -22,7 +22,7 @@ pub(crate) fn is_skipped(name: &str) -> bool {
 
 /// Whether a folder looks like the root of a project.
 pub fn is_project(folder: &Path) -> bool {
-    MARKERS.iter().any(|marker| folder.join(marker).exists()) || has_solution(folder)
+    MARKERS.iter().any(|marker| exists(&folder.join(marker))) || has_solution(folder)
 }
 
 /// Finds the projects in `root` and up to `depth` levels below it. Does not look for projects

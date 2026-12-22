@@ -2,14 +2,15 @@
 //!
 //! A cloned or downloaded folder controls its own `.git/config`, and several settings there name
 //! programs to run. Every call overrides those settings, ignores inherited `GIT_*` variables,
-//! refuses network access and passes fixed arguments without a shell.
+//! refuses network access and passes fixed arguments without a shell. A repository that leads git to
+//! a network path is refused before git runs.
 
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::{Error, Result};
+use crate::{Error, Result, network};
 
 #[cfg(windows)]
 const PROGRAM: &str = "git.exe";
@@ -164,6 +165,7 @@ fn run(folder: &Path, arguments: &[&OsStr]) -> Result<Output> {
 }
 
 fn command(folder: &Path, arguments: &[&OsStr]) -> Result<Command> {
+    network::check(folder)?;
     let mut command = Command::new(find_git().ok_or(Error::GitMissing)?);
     for (name, _) in env::vars_os() {
         if name
