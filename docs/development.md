@@ -57,7 +57,7 @@ does not follow junctions out of it.
 
 ## Slow tests and fuzzing
 
-A weekly workflow, `.github/workflows/slow.yml`, runs the encryption and payload properties with a
+A workflow that is started by hand, `.github/workflows/slow.yml`, runs the encryption and payload properties with a
 million cases each and every fuzz target for 30 minutes. To run the properties locally:
 
 ```sh
