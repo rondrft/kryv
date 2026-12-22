@@ -28,7 +28,7 @@ pub use repo::scan_root::{ScanRoot, ScanRoots};
 pub use repo::variable::{DeletedVariable, Variable, VariableData, VariableVersion, Variables};
 #[cfg(fuzzing)]
 pub use vault::fuzz_backup;
-pub use vault::{LockedVault, Vault};
+pub use vault::{LockedVault, OldKey, Vault};
 
 /// Feeds arbitrary bytes to the payload decoder. Only exists in fuzzing builds, so that the
 /// decoder itself can stay private.

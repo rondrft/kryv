@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use common::{TestVault, env_file, password, project, variable};
 use kryv_crypto::SessionKey;
-use kryv_vault::{Delivery, DeviceId, Error, LockedVault, ProjectData, ProjectId, Vault};
+use kryv_vault::{Delivery, DeviceId, Error, LockedVault, OldKey, ProjectData, ProjectId, Vault};
 use secrecy::{ExposeSecret, SecretString};
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -181,7 +181,8 @@ fn sessions_expire_and_end_with_the_password() {
         Error::InvalidCredentials
     ));
 
-    test.vault.change_password(&password()).unwrap();
+    let old_key = test.vault.change_password(&password()).unwrap();
+    assert_eq!(old_key, OldKey::Erased);
     let failure = test.vault.lock().unlock_with_session(&session, &key);
     assert!(matches!(
         failure.unwrap_err().error,

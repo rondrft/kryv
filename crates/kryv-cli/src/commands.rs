@@ -3,8 +3,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use kryv_core::{
-    Candidates, Credential, Error, FilePlan, FileState, Guard, Kryv, Match, Project, RecoveryKey,
-    SecretStore, VaultError, check_password, run,
+    Candidates, Credential, Error, FilePlan, FileState, Guard, Kryv, Match, OldKey, Project,
+    RecoveryKey, SecretStore, VaultError, check_password, run,
 };
 use secrecy::{ExposeSecret, SecretString};
 
@@ -113,11 +113,17 @@ impl Context<'_> {
         }
         let proof = self.prove(recovery)?;
         let password = self.ask_new_password()?;
-        self.kryv.change_password(proof.credential(), &password)?;
+        let old_key = self.kryv.change_password(proof.credential(), &password)?;
         self.terminal.print(
             "Password changed. Your recovery key is still valid. Backups made before this still \
              open with the old password.",
         );
+        if old_key == OldKey::InLog {
+            self.terminal.print(
+                "Another program was using the vault, so `vault.db-wal` may still hold the key under \
+                 the old password. Close the other programs that use Kryv to erase it.",
+            );
+        }
         Ok(())
     }
 

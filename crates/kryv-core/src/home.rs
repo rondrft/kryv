@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kryv_crypto::{RecoveryKey, SessionKey};
-use kryv_vault::{DeviceId, LockedVault, UnlockError, Vault};
+use kryv_vault::{DeviceId, LockedVault, OldKey, UnlockError, Vault};
 use secrecy::{ExposeSecret, SecretString};
 use zeroize::Zeroizing;
 
@@ -146,17 +146,18 @@ impl Kryv {
     /// Replaces the master password. Always asks for a credential, even if the vault is
     /// unlocked, so that an unattended computer is not enough to take the vault over. The
     /// recovery key stays valid, and an unlocked vault stays unlocked.
-    pub fn change_password(&self, current: Credential<'_>, new: &SecretString) -> Result<()> {
+    pub fn change_password(&self, current: Credential<'_>, new: &SecretString) -> Result<OldKey> {
         check_password(new)?;
         let was_unlocked = self.peek().is_ok();
         let mut vault = current.unlock(self.open_locked()?)?;
-        vault.change_password(new)?;
+        let old_key = vault.change_password(new)?;
         // The change ended the old session, which is tied to the wrapped key.
         if was_unlocked {
-            self.start_session(&vault)
+            self.start_session(&vault)?;
         } else {
-            self.lock()
+            self.lock()?;
         }
+        Ok(old_key)
     }
 
     fn start_session(&self, vault: &Vault) -> Result<()> {

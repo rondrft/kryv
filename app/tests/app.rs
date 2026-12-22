@@ -53,7 +53,7 @@ fn the_recovery_key_allows_one_password_change_without_asking_again() {
         .unlock(Proof::Recovery(Secret("nonsense".into())));
     assert_eq!(wrong.unwrap_err().kind, Kind::Credentials);
     machine.app.unlock(Proof::Recovery(Secret(key))).unwrap();
-    recent().unwrap();
+    assert!(recent().unwrap());
     assert_eq!(recent().unwrap_err().kind, Kind::Invalid);
     machine.app.lock().unwrap();
     let old = machine.app.unlock(password(PASSWORD));

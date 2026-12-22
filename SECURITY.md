@@ -80,7 +80,9 @@ control the session of a user whose vault is unlocked.
 - **Removal.** Deleting rows, including audit events, is not detected. Altering a blind index
   hides the project from lookups by that index, although reading the project then fails.
 - **Old copies after a password change.** The vault key does not change, so a copy made
-  earlier still opens with the old password.
+  earlier still opens with the old password. If another program is reading the vault during the
+  change, the old wrapped key can also stay in `vault.db-wal` until the last program closes the
+  vault, and Kryv says so.
 - **Metadata.** Ids, revisions, timestamps, deletion flags, record counts and sizes, and
   whether two projects share a remote or first commit are visible in the file.
 - **Memory forensics.** Keys and values are erased from memory when released, on a best-effort

@@ -38,6 +38,18 @@ pub struct Vault {
     in_batch: bool,
 }
 
+/// What a change of password left in the files of the vault.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub enum OldKey {
+    /// Nothing that the old password opens.
+    Erased,
+    /// The write-ahead log could not be emptied, usually because another program was reading the
+    /// vault, and may hold the key wrapped under the old password. SQLite empties it when the last
+    /// program closes the vault.
+    InLog,
+}
+
 struct Header {
     kdf_params: Vec<u8>,
     wrapped_vk: Vec<u8>,
@@ -219,8 +231,9 @@ impl Vault {
         LockedVault { conn: self.conn }
     }
 
-    /// Replaces the master password, recalibrating its cost. The recovery key stays valid.
-    pub fn change_password(&mut self, new: &SecretString) -> Result<()> {
+    /// Replaces the master password, recalibrating its cost. The recovery key stays valid. Waits a
+    /// few seconds for other programs to stop reading the vault, to erase the old wrapped key.
+    pub fn change_password(&mut self, new: &SecretString) -> Result<OldKey> {
         reject_empty(new)?;
         let params = KdfParams::calibrate(UNLOCK_TARGET)?;
         let wrapped = self.keys.vault.wrap_with_password(new, &params)?;
@@ -231,10 +244,18 @@ impl Vault {
         )?;
         audit::record(&tx, keys, AuditAction::PasswordChanged, AuditObject::Vault)?;
         tx.commit()?;
-        // The WAL may still hold the key wrapped under the old password.
-        self.conn
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
-        Ok(())
+        // The WAL may still hold the key wrapped under the old password. The password has already
+        // changed, so a failure here must not look like a failure to change it. SQLite retries for
+        // as long as the busy timeout of the connection, and then answers 1 instead of failing.
+        let busy = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                row.get::<_, i64>(0)
+            });
+        Ok(match busy {
+            Ok(0) => OldKey::Erased,
+            _ => OldKey::InLog,
+        })
     }
 
     /// Projects.

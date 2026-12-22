@@ -20,7 +20,9 @@ pub use kryv_inject::{Duplicate, Guard, ParseError, run};
 #[cfg(feature = "watch")]
 pub use kryv_project::Watcher;
 pub use kryv_project::{Match, Signal, Signals, Stack, is_project, scan};
-pub use kryv_vault::{Delivery, Error as VaultError, MalformedId, Project, ProjectId, VariableId};
+pub use kryv_vault::{
+    Delivery, Error as VaultError, MalformedId, OldKey, Project, ProjectId, VariableId,
+};
 pub use projects::{Candidates, Found};
 pub use sync::{Drift, FilePlan, FileState, PullReport, Pulled, PushPlan, Review};
 pub use views::{Detail, FileDetail, Status, Suggestion, Summary, VariableDetail};

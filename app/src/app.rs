@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use kryv_core::{
-    Credential, Delivery, Error, Found, Kryv, Match, ProjectId, RecoveryKey, Review, Signal,
-    Suggestion, VariableId, VaultError, Watcher, Workspace, password_strength,
+    Credential, Delivery, Error, Found, Kryv, Match, OldKey, ProjectId, RecoveryKey, Review,
+    Signal, Suggestion, VariableId, VaultError, Watcher, Workspace, password_strength,
 };
 use secrecy::{ExposeSecret, SecretString};
 
@@ -152,31 +152,32 @@ impl App {
         Ok(inner.kryv.session_length().as_secs())
     }
 
-    /// Replaces the master password.
-    pub fn change_password(&self, proof: Proof, new: &SecretString) -> Result<()> {
+    /// Replaces the master password. Returns whether nothing that the old one opens is left in the
+    /// files of the vault.
+    pub fn change_password(&self, proof: Proof, new: &SecretString) -> Result<bool> {
         let mut inner = self.inner();
-        match proof {
+        let old_key = match proof {
             Proof::Password(password) => {
                 let credential = Credential::Password(&password.0);
-                inner.kryv.change_password(credential, new)?;
+                inner.kryv.change_password(credential, new)?
             }
             Proof::Recovery(text) => {
                 let key = parse_recovery(&text.0)?;
                 inner
                     .kryv
-                    .change_password(Credential::Recovery(&key), new)?;
+                    .change_password(Credential::Recovery(&key), new)?
             }
             Proof::RecentRecovery => {
                 let key = inner.recovery.as_ref();
                 let key = key.ok_or_else(|| Failure::invalid("credential"))?;
-                inner.kryv.change_password(Credential::Recovery(key), new)?;
+                inner.kryv.change_password(Credential::Recovery(key), new)?
             }
-        }
+        };
         inner.recovery = None;
         if inner.kryv.peek().is_ok() {
             self.auto_lock.start(inner.kryv.session_length());
         }
-        Ok(())
+        Ok(old_key == OldKey::Erased)
     }
 
     /// Describes every project.

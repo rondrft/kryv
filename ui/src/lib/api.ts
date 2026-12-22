@@ -153,8 +153,9 @@ export const api = {
   unlock: (proof: Proof) => invoke<void>("unlock", { proof }),
   lock: () => invoke<void>("lock"),
   touch: () => invoke<number>("touch"),
+  /** Whether nothing that the old password opens is left in the files of the vault. */
   changePassword: (proof: Proof, password: string) =>
-    invoke<void>("change_password", { proof, password }),
+    invoke<boolean>("change_password", { proof, password }),
 
   listProjects: () => invoke<Project[]>("list_projects"),
   projectDetail: (project: string) => invoke<Detail>("project_detail", { project }),

@@ -108,7 +108,7 @@ fn touch(app: Shared<'_>) -> Result<u64> {
 }
 
 #[tauri::command(async)]
-fn change_password(app: Shared<'_>, proof: Proof, password: Secret) -> Result<()> {
+fn change_password(app: Shared<'_>, proof: Proof, password: Secret) -> Result<bool> {
     app.change_password(proof, &password.0)
 }
 

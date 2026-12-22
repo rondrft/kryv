@@ -6,7 +6,7 @@ use std::fs;
 use std::time::Duration;
 
 use common::{add, locked, password, push, unlocked};
-use kryv_core::{Credential, Error, Kryv, password_strength};
+use kryv_core::{Credential, Error, Kryv, OldKey, password_strength};
 use kryv_crypto::SessionKey;
 use kryv_vault::LockedVault;
 use secrecy::{ExposeSecret, SecretString};
@@ -237,12 +237,14 @@ fn the_password_changes_with_either_credential() {
     assert!(strength.score <= 1, "eleven random characters look good");
     machine.open();
 
-    machine.kryv.change_password(recovery, &new).unwrap();
+    let old_key = machine.kryv.change_password(recovery, &new).unwrap();
+    assert_eq!(old_key, OldKey::Erased);
     machine.open();
     machine.kryv.lock().unwrap();
     assert!(machine.kryv.unlock(Credential::Password(&old)).is_err());
     let credential = Credential::Password(&new);
-    machine.kryv.change_password(credential, &old).unwrap();
+    let old_key = machine.kryv.change_password(credential, &old).unwrap();
+    assert_eq!(old_key, OldKey::Erased);
     assert!(matches!(machine.kryv.open(), Err(Error::Locked)));
     machine.kryv.unlock(recovery).unwrap();
     machine.kryv.unlock(Credential::Password(&old)).unwrap();

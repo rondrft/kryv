@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::{PASSWORD, TestVault, files, password, project, variable};
-use kryv_vault::{Error, LockedVault};
+use kryv_vault::{Error, LockedVault, OldKey};
 use rusqlite::Connection;
 use rusqlite::config::DbConfig;
 use secrecy::{ExposeSecret, SecretString};
@@ -80,13 +80,58 @@ fn changing_the_password_keeps_data_and_recovery_key() {
     let mut test = TestVault::new();
     test.vault.projects().create(project("Carrito")).unwrap();
     let new = SecretString::from("another-fake-password");
-    test.vault.change_password(&new).unwrap();
+    let old_key = test.vault.change_password(&new).unwrap();
+    assert_eq!(old_key, OldKey::Erased);
 
     let failure = test.vault.lock().unlock(&password()).unwrap_err();
     assert!(matches!(failure.error, Error::InvalidCredentials));
     let mut vault = failure.vault.unlock(&new).unwrap();
     assert_eq!(vault.projects().list().unwrap().len(), 1);
     assert!(vault.lock().unlock_with_recovery(&test.recovery).is_ok());
+}
+
+/// Another program that is reading the vault keeps the write-ahead log from being emptied.
+#[test]
+fn an_old_key_that_stays_in_the_log_is_reported() {
+    let mut test = TestVault::new();
+    let header = "SELECT wrapped_vk FROM vault_header";
+    let old: Vec<u8> = test.raw().query_row(header, [], |row| row.get(0)).unwrap();
+    let log = test.path.with_extension("kryvdb-wal");
+    let is_in = |path: &Path| {
+        let content = fs::read(path).unwrap_or_default();
+        content.windows(old.len()).any(|bytes| bytes == old)
+    };
+    let reader = test.raw();
+    reader.execute_batch("BEGIN").unwrap();
+    reader.query_row(header, [], |_| Ok(())).unwrap();
+
+    let new = SecretString::from("another-fake-password");
+    let old_key = test.vault.change_password(&new).unwrap();
+    assert!(is_in(&log), "nothing stayed, so this test proves nothing");
+    assert_eq!(old_key, OldKey::InLog);
+
+    drop(reader);
+    drop(test.vault);
+    assert!(!is_in(&log) && !is_in(&test.path));
+    LockedVault::open(&test.path).unwrap().unlock(&new).unwrap();
+}
+
+/// A reader that ends soon is waited for.
+#[test]
+fn changing_the_password_waits_for_other_readers() {
+    let mut test = TestVault::new();
+    let reader = test.raw();
+    reader.execute_batch("BEGIN").unwrap();
+    let count = "SELECT count(*) FROM vault_header";
+    reader.query_row(count, [], |_| Ok(())).unwrap();
+    let reading = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        drop(reader);
+    });
+    let new = SecretString::from("another-fake-password");
+    let old_key = test.vault.change_password(&new).unwrap();
+    assert_eq!(old_key, OldKey::Erased);
+    reading.join().unwrap();
 }
 
 #[test]

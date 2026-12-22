@@ -30,7 +30,7 @@
     error = "";
     const proof: Proof = vault.canResetPassword ? { kind: "recentRecovery" } : { kind, secret };
     const changing = vault.attempt(
-      () => api.changePassword(proof, password).then(() => true),
+      () => api.changePassword(proof, password),
       (failure) => {
         if (failure.kind !== "credentials") return false;
         error = kind === "password" ? "That password is not right" : "That recovery key is not right";
@@ -38,11 +38,17 @@
       },
     );
     clear();
-    const isChanged = await changing;
+    const isOldErased = await changing;
     isBusy = false;
-    if (!isChanged) return;
+    if (isOldErased === undefined) return;
     vault.canResetPassword = false;
-    vault.say("Your master password has changed");
+    if (isOldErased) vault.say("Your master password has changed");
+    else {
+      vault.say(
+        "Your master password has changed, but vault.db-wal may keep the key of the old one until every program that uses Kryv is closed",
+        true,
+      );
+    }
   }
 
   async function save() {
