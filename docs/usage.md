@@ -1,0 +1,108 @@
+# Usage
+
+`kryv --help` lists every command, and `kryv COMMAND --help` its options.
+
+## Vault
+
+| Command | Effect |
+| --- | --- |
+| `kryv init` | Creates the vault and shows the recovery key once. The vault stays locked. |
+| `kryv unlock` | Unlocks the vault until 15 minutes pass without use. |
+| `kryv lock` | Locks it now. |
+| `kryv password change` | Replaces the master password. The recovery key stays the same. |
+
+`unlock`, `password change` and `import` accept `--recovery` to use the recovery key instead of the
+password. Passwords are read from the console, so they cannot be piped in or given as an argument.
+
+## Projects
+
+| Command | Effect |
+| --- | --- |
+| `kryv project add` | Adds the current folder. `--name` chooses its name; `--new` adds it even if it looks like a project in the vault. |
+| `kryv project list` | Lists the projects and their folders. `--deleted` lists the deleted ones. |
+| `kryv project link NAME` | Links the current folder to a project in the vault. |
+| `kryv project remove NAME` | Deletes a project from the vault, but not its folder. |
+| `kryv project restore NAME` | Restores a deleted project with its variables. |
+| `kryv project scan FOLDER` | Watches a folder and lists the projects in it, up to `--depth` levels below (3 by default). Without a folder, searches the watched ones again. |
+
+`NAME` can also be the start of the id of the project. `-C FOLDER` runs any command in another folder.
+
+## Env files
+
+| Command | Effect |
+| --- | --- |
+| `kryv status` | Lists what differs between the files and the vault, by name and never by value. |
+| `kryv push` | Stores the files in the vault. Asks before removing variables, unless `--yes` is given. |
+| `kryv pull` | Writes the files from the vault. |
+| `kryv run -- COMMAND` | Runs a program with the variables of the project. |
+
+`push`, `pull` and `run` work on the files given with `--file`, which can be repeated.
+
+- **Files.** `.env`, `.env.*` and `*.env`, up to three folders deep. Examples and templates,
+  such as `.env.example`, are left out, but their comments become the descriptions of the
+  variables.
+- **Duplicate keys.** The last assignment wins, and `push` warns with the key and its lines.
+  `push --strict` fails instead.
+- **Formatting.** Comments, order and quotes survive a push and a pull. Assignments that a later
+  duplicate overrides do not.
+- **References.** `${OTHER}` is kept as text and never expanded.
+- **Edited files.** `pull` stops if a file was edited since Kryv last saw it, and `push` stops if
+  the vault has values that the file never received. `--force` overrides either.
+- **Git.** Before writing a file, `pull` adds it to `.gitignore` if git does not ignore it yet. It
+  refuses to write one that git tracks, or one inside another repository nested in the project.
+- **Running programs.** `run` uses `.env` and then `.env.local`, or the files given with `--file`.
+  They override inherited variables. Values come from the vault, not from the files on disk.
+
+## Backups
+
+`kryv export FILE` writes an encrypted copy of the vault, without what belongs to this computer, such as
+the folders of the projects. It opens with the password and the recovery key that the vault had when it
+was made.
+
+`kryv import FILE` decrypts and checks every record before restoring anything. If there is already a
+vault, it stops unless `--replace` is given, which keeps the current one next to it under another name.
+The restored vault is locked, and each project has to be linked again to its folder unless the folder
+still has its id.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Unexpected failure |
+| 2 | Wrong usage |
+| 3 | Vault locked, or wrong password |
+| 4 | Vault, project or file not found |
+| 5 | Ambiguous project |
+| 6 | Conflicting changes |
+| 7 | Git tracks a private file |
+| 125 | `kryv run` failed before starting the program; otherwise it returns the program's code |
+
+## Desktop application
+
+Closing the window leaves Kryv in the notification area, where it keeps watching the chosen folders and
+still locks itself after 15 minutes without use.
+
+When a project from the vault is cloned into a watched folder, Kryv offers to write its files. It
+never writes them without asking, and it cannot recognize a project while the vault is locked.
+
+On Windows 11 the window is translucent. The Security screen has an Appearance section to choose the
+material, Acrylic or Mica Alt, or solid colors. Kryv also uses solid colors on Windows 10 and while
+"Transparency effects" is off in the Windows settings. These choices and the theme are kept in
+`%LOCALAPPDATA%\dev.kryv.desktop\appearance.json`, outside the vault.
+
+The installer works without administrator rights and puts the program in
+`%LOCALAPPDATA%\Programs\Kryv`, apart from the vault. Updating keeps the vault and the settings,
+closes Kryv if it is open, and refuses to replace a newer version. The uninstaller keeps them too,
+unless you choose to delete them and confirm it. Both accept `/S` to run without any window, which
+never deletes the vault. They only use the network to download WebView2 from Microsoft if Windows
+lacks it.
+
+## Where data is kept
+
+| Path | Contents |
+| --- | --- |
+| `%LOCALAPPDATA%\Kryv`, or `KRYV_HOME` | The vault and the session |
+| `%LOCALAPPDATA%\dev.kryv.desktop` | Appearance and browser engine data of the application |
+| `%LOCALAPPDATA%\Programs\Kryv` | The application |
+| `.git/kryv-id` or `.kryv-id` in each project | The id of the project |

@@ -5,7 +5,7 @@ not in a public issue.
 
 ## Before a pull request
 
-Run what CI runs (see [README.md](README.md#building) for the tools):
+Run what CI runs (see [README.md](README.md#building-and-testing) for the tools):
 
 ```sh
 cargo fmt --all --check

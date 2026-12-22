@@ -6,7 +6,8 @@ Please do not open a public issue. Use **Report a vulnerability** in the reposit
 **Security** tab on GitHub to reach the maintainers privately. Include the affected version or
 commit, the impact and the steps to reproduce it. Never include real secrets.
 
-There is no stable release yet; only the latest commit on `main` receives fixes.
+There is no stable release yet; only the latest commit on `main` receives fixes. Kryv has not been
+externally audited.
 
 ## Threat model
 

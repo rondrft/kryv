@@ -1,6 +1,7 @@
 # Updates an older version many times, with the application closed and open, and checks what happens
 # to the folder of the vault. Both installers must be built with `config.json`, which makes them
-# install "Kryv Test", so that the real Kryv and its vault are never touched. See README.md.
+# install "Kryv Test", so that the real Kryv and its vault are never touched. See
+# docs/development.md.
 param(
     [Parameter(Mandatory)] [string] $Old,
     [Parameter(Mandatory)] [string] $New,
@@ -18,7 +19,8 @@ $manifest = "$PSScriptRoot\manifest.ps1"
 # The application would open the real vault without it.
 $env:KRYV_HOME = $vault
 
-# What an update may do to each file. Any other difference is an error. README.md explains them.
+# What an update may do to each file. Any other difference is an error. docs/development.md
+# explains them.
 $allowed = @(
     @{ File = 'kryv-app.exe'; Change = 'removed'; Open = $null }
     @{ File = 'uninstall.exe'; Change = 'removed'; Open = $null }
