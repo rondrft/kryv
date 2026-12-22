@@ -221,6 +221,10 @@ impl Vault {
         self.in_batch = false;
         let end = if result.is_ok() { "COMMIT" } else { "ROLLBACK" };
         let ended = self.conn.execute_batch(end).map_err(Error::from);
+        // A failed commit can leave the transaction open, and later changes would join it.
+        if ended.is_err() && !self.conn.is_autocommit() {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
         let value = result?;
         ended?;
         Ok(value)
@@ -439,4 +443,47 @@ pub fn fuzz_backup(bytes: &[u8]) {
         leftovers == [false; 3],
         "opening the backup left files next to it"
     );
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::{Delivery, ProjectData};
+
+    #[test]
+    fn a_failed_commit_leaves_no_transaction_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.kryvdb");
+        let params = KdfParams::floor().unwrap();
+        let password = SecretString::from("not-a-real-password");
+        let (mut vault, _) = LockedVault::create_with_params(&path, &password, &params).unwrap();
+        let data = |name: &str| ProjectData {
+            name: name.into(),
+            remote: None,
+            root_commit: None,
+            notes: None,
+            delivery: Delivery::Files,
+        };
+
+        let failed: Result<()> = vault.atomically(|vault| {
+            vault.projects().create(data("lost"))?;
+            // A child without a parent, which is only noticed by the commit.
+            vault.conn.execute_batch(
+                "PRAGMA defer_foreign_keys = ON;
+                 INSERT INTO env_file (id, project_id, payload, rev, updated_at)
+                 VALUES (x'01', x'02', x'', 1, 0)",
+            )?;
+            Ok(())
+        });
+        assert!(matches!(failed, Err(Error::Database(_))), "{failed:?}");
+        assert!(vault.conn.is_autocommit(), "the transaction is still open");
+
+        vault
+            .atomically(|vault| vault.projects().create(data("kept")))
+            .unwrap();
+        let projects = vault.projects().list().unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].data.name, "kept");
+    }
 }
