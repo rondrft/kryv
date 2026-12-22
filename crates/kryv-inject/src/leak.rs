@@ -62,7 +62,10 @@ impl Scanner {
         if value.contains('\n') {
             // How a value of several lines is usually written in code and in other env files.
             let escaped = Zeroizing::new(value.replace('\r', "").replace('\n', "\\n"));
-            self.insert(number, escaped.as_bytes());
+            // Without its carriage returns it may be too short.
+            if escaped.len() >= WINDOW {
+                self.insert(number, escaped.as_bytes());
+            }
         }
         Some(number)
     }
@@ -201,6 +204,15 @@ mod tests {
         assert_eq!(scanner.find(escaped).len(), 1);
         assert_eq!(scanner.find(value.expose_secret().as_bytes()).len(), 1);
         assert!(scanner.find(b"-----FAKE KEY-----\nabc124").is_empty());
+    }
+
+    #[test]
+    fn a_value_that_gets_short_when_escaped_is_searched_as_it_is() {
+        let mut scanner = Scanner::new().unwrap();
+        let value = "a\r\r\r\r\nb#1";
+        assert_eq!(scanner.add(&SecretString::from(value)), Some(0));
+        assert_eq!(scanner.find(value.as_bytes()).len(), 1);
+        assert!(scanner.find(b"a\\nb#1 and more").is_empty());
     }
 
     proptest! {

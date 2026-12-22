@@ -29,7 +29,7 @@ fuzz_target!(|input: (&str, &[u8])| {
         let json = write(Format::Json).expect("JSON can hold it");
         let body = json.strip_prefix("{\n  \"KEY\": \"").expect("the name");
         let body = body.strip_suffix("\"\n}\n").expect("the end");
-        assert!(!body.contains(['\n', '\r', '\t']));
+        assert!(!body.contains(['\n', '\r', '\t']), "{input:?}");
         match write(Format::Docker) {
             Ok(text) => assert_eq!(text, format!("KEY={value}\n")),
             Err(_) => assert!(value.contains(['\n', '\r'])),
@@ -41,11 +41,11 @@ fuzz_target!(|input: (&str, &[u8])| {
         let mut file = content.to_vec();
         file.extend_from_slice(value.as_bytes());
         file.extend_from_slice(content);
-        assert_eq!(scanner.find(&file).len(), 1);
+        assert_eq!(scanner.find(&file).len(), 1, "{input:?}");
         let needle = value.trim().as_bytes();
         if !value.trim().contains('\n') {
             let is_there = content.windows(needle.len()).any(|part| part == needle);
-            assert_eq!(scanner.find(content).len(), usize::from(is_there));
+            assert_eq!(scanner.find(content).len(), usize::from(is_there), "{input:?}");
         }
     }
 });
