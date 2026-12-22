@@ -53,8 +53,37 @@ unwrap_used = "warn"
 opt-level = 3
 
 [profile.release]
-opt-level = 3
+# A quarter smaller than with 3, and no operation takes measurably longer.
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Cryptography and the database are where the time goes.
+[profile.release.package.argon2]
+opt-level = 3
+
+[profile.release.package.blake2]
+opt-level = 3
+
+[profile.release.package.chacha20]
+opt-level = 3
+
+[profile.release.package.chacha20poly1305]
+opt-level = 3
+
+[profile.release.package.hmac]
+opt-level = 3
+
+[profile.release.package.kryv-crypto]
+opt-level = 3
+
+[profile.release.package.libsqlite3-sys]
+opt-level = 3
+
+[profile.release.package.poly1305]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
