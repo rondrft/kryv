@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use kryv_inject::read_example;
 use kryv_project::{Match, Signal, Stack, inspect, read_id, stack};
-use kryv_vault::{Delivery, Project, ProjectData, ProjectId, VariableId};
+use kryv_vault::{Delivery, EnvFileId, Project, ProjectData, ProjectId, VariableId};
 use secrecy::SecretString;
 
 use crate::sync::Stored;
@@ -52,6 +52,8 @@ pub struct Summary {
 pub struct VariableDetail {
     /// Stable id.
     pub id: VariableId,
+    /// Revision, which an edit has to name.
+    pub rev: u32,
     /// Name.
     pub key: String,
     /// What it is for.
@@ -61,6 +63,8 @@ pub struct VariableDetail {
 /// An env file in the vault.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileDetail {
+    /// Stable id.
+    pub id: EnvFileId,
     /// Path relative to the project.
     pub name: String,
     /// How it compares with the file on disk. `None` if the project has no folder.
@@ -140,10 +144,12 @@ impl Workspace {
             let state = states.iter().position(|(file, _)| *file == name);
             let variables = stored.variables.into_iter();
             FileDetail {
+                id: stored.file.id,
                 state: state.map(|at| states.swap_remove(at).1),
                 variables: variables
                     .map(|variable| VariableDetail {
                         id: variable.id,
+                        rev: variable.rev,
                         key: variable.data.key,
                         description: variable.data.description,
                     })

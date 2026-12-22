@@ -1992,6 +1992,7 @@ dependencies = [
  "kryv-platform",
  "kryv-project",
  "kryv-vault",
+ "proptest",
  "secrecy",
  "tempfile",
  "thiserror 2.0.21",

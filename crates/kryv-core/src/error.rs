@@ -69,6 +69,9 @@ pub enum Error {
     /// A file assigns the same key more than once.
     #[error("`{0}` assigns some keys more than once")]
     DuplicateKeys(String, Vec<Duplicate>),
+    /// The env file already has a variable with that name.
+    #[error("the file already has a variable called `{0}`")]
+    DuplicateVariable(String),
     /// Git tracks a private file, which would be committed with its values.
     #[error("git tracks `{0}`, so its values would end up in the repository")]
     TrackedByGit(String),

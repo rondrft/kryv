@@ -132,7 +132,7 @@ impl Stored {
             .collect()
     }
 
-    fn render(&self) -> Result<SecretString> {
+    pub(crate) fn render(&self) -> Result<SecretString> {
         let layout = self.file.data.layout.as_deref().unwrap_or_default();
         let mut document = parse(layout).unwrap_or_default();
         let values = self.values();
@@ -402,7 +402,7 @@ impl Workspace {
     }
 }
 
-fn stored_files(
+pub(crate) fn stored_files(
     vault: &mut Vault,
     project: ProjectId,
     device: kryv_vault::DeviceId,

@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod edit;
 mod error;
 mod home;
 mod projects;
@@ -10,18 +11,19 @@ mod sync;
 mod views;
 mod workspace;
 
+pub use edit::{Edit, EditKind};
 pub use error::{Error, Result};
 pub use home::{
     Credential, ImportReport, Kryv, SecretStore, Strength, SystemStore, check_password,
     password_strength,
 };
 pub use kryv_crypto::RecoveryKey;
-pub use kryv_inject::{Duplicate, Guard, ParseError, run};
+pub use kryv_inject::{Duplicate, Error as InjectError, Guard, ParseError, run};
 #[cfg(feature = "watch")]
 pub use kryv_project::Watcher;
 pub use kryv_project::{Match, Signal, Signals, Stack, is_project, scan};
 pub use kryv_vault::{
-    Delivery, Error as VaultError, MalformedId, OldKey, Project, ProjectId, VariableId,
+    Delivery, EnvFileId, Error as VaultError, MalformedId, OldKey, Project, ProjectId, VariableId,
 };
 pub use projects::{Candidates, Found};
 pub use sync::{Drift, FilePlan, FileState, PullReport, Pulled, PushPlan, Review};
