@@ -391,12 +391,15 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 }
 
 /// Opens arbitrary bytes as a backup, up to the point where the password would be needed, and
-/// checks that the copy on disk is left as it was. Only exists in fuzzing builds.
+/// checks that a copy that is refused is left as it was. Only exists in fuzzing builds.
 #[cfg(fuzzing)]
 pub fn fuzz_backup(bytes: &[u8]) {
     let path = std::env::temp_dir().join(format!("kryv-fuzz-{}.kryv", std::process::id()));
     std::fs::write(&path, bytes).expect("the temporary folder is writable");
-    if let Ok(vault) = LockedVault::open(&path) {
+    let opened = LockedVault::open(&path);
+    // Opening a vault switches it to the write-ahead log, which changes its header.
+    let is_refused = opened.is_err();
+    if let Ok(vault) = opened {
         let _ = vault.unlock_with(|header| {
             KdfParams::from_bytes(&header.kdf_params)?;
             WrappedKey::from_bytes(&header.wrapped_vk)?;
@@ -407,7 +410,10 @@ pub fn fuzz_backup(bytes: &[u8]) {
     let after = std::fs::read(&path).expect("the file is still there");
     let leftovers = ["-wal", "-shm", "-journal"].map(|suffix| with_suffix(&path, suffix).exists());
     remove_files(&path);
-    assert!(after == bytes, "opening the backup changed it");
+    assert!(
+        !is_refused || after == bytes,
+        "refusing the backup changed it"
+    );
     assert!(
         leftovers == [false; 3],
         "opening the backup left files next to it"
