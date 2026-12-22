@@ -63,6 +63,9 @@ pub enum Error {
     /// The vault changed since the files were last written.
     #[error("the vault has changes that are not in the files on disk")]
     VaultChanged(Vec<Drift>),
+    /// The vault could not be replaced nor put back. Its files have the name given here.
+    #[error("the vault could not be replaced, and it is now called {}; rename it to vault.db, with its -wal file if there is one", .0.display())]
+    ReplaceInterrupted(PathBuf, #[source] std::io::Error),
     /// Another process changed the vault while the user reviewed a plan.
     #[error("the vault changed in the meantime")]
     ChangedMeanwhile,

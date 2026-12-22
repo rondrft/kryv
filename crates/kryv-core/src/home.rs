@@ -259,36 +259,18 @@ impl Kryv {
             }
         };
         let previous = exists.then(|| self.home.join(format!("replaced-{}.db", now_ms())));
-        let moved = self.replace_vault(&incoming, previous.as_deref());
+        if previous.is_some() {
+            self.lock()?;
+            // Opening and closing it folds the write-ahead log into the file. A damaged vault
+            // cannot be opened, but replacing it is precisely what the user wants.
+            drop(LockedVault::open(&self.vault_path()));
+        }
+        let moved = replace_vault(&self.vault_path(), &incoming, previous.as_deref());
         if moved.is_err() {
             remove_vault(&incoming);
         }
         moved?;
         Ok(ImportReport { projects, previous })
-    }
-
-    fn replace_vault(&self, incoming: &Path, previous: Option<&Path>) -> Result<()> {
-        let path = self.vault_path();
-        if let Some(previous) = previous {
-            self.lock()?;
-            // Opening and closing it folds the write-ahead log into the file. A damaged vault
-            // cannot be opened, but replacing it is precisely what the user wants.
-            drop(LockedVault::open(&path));
-            fs::rename(&path, previous)?;
-            for suffix in ["-wal", "-shm"] {
-                let from = with_suffix(&path, suffix);
-                if from.exists() {
-                    fs::rename(from, with_suffix(previous, suffix))?;
-                }
-            }
-        }
-        if let Err(error) = fs::rename(incoming, &path) {
-            if let Some(previous) = previous {
-                fs::rename(previous, &path)?;
-            }
-            return Err(error.into());
-        }
-        Ok(())
     }
 
     fn open_locked(&self) -> Result<LockedVault> {
@@ -403,6 +385,48 @@ fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
     target.sync_all()
 }
 
+/// Puts `incoming` in the place of the vault, and keeps the vault as `previous`. If it fails, the
+/// vault and its write-ahead log are where they were.
+fn replace_vault(path: &Path, incoming: &Path, previous: Option<&Path>) -> Result<()> {
+    let Some(previous) = previous else {
+        return Ok(fs::rename(incoming, path)?);
+    };
+    // With a second name for the vault, the last step replaces it at once, and a crash never leaves
+    // the user without one. Some file systems, such as FAT, have no hard links.
+    let is_linked = fs::hard_link(path, previous).is_ok();
+    let moved = move_log(path, previous).and_then(|()| {
+        if !is_linked {
+            fs::rename(path, previous)?;
+        }
+        fs::rename(incoming, path)
+    });
+    let Err(error) = moved else {
+        return Ok(());
+    };
+    // The log goes first: SQLite would drop it as soon as somebody opened the vault without it.
+    let undone = move_log(previous, path).and_then(|()| match path.try_exists()? {
+        true if is_linked => fs::remove_file(previous),
+        true => Ok(()),
+        false => fs::rename(previous, path),
+    });
+    match undone {
+        Ok(()) => Err(error.into()),
+        Err(_) => Err(Error::ReplaceInterrupted(previous.to_owned(), error)),
+    }
+}
+
+/// Moves the write-ahead log and its index from one vault to another. SQLite would apply a log that
+/// stays next to a vault that is not its own.
+fn move_log(from: &Path, to: &Path) -> io::Result<()> {
+    for suffix in ["-wal", "-shm"] {
+        match fs::rename(with_suffix(from, suffix), with_suffix(to, suffix)) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Best effort: only used to clean up after an error that is already being reported.
 fn remove_vault(path: &Path) {
     for suffix in ["", "-wal", "-shm"] {
@@ -428,4 +452,79 @@ fn now_ms() -> u128 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    const FILES: [&str; 3] = ["vault.db", "vault.db-wal", "vault.db-shm"];
+
+    fn vault() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        for name in FILES {
+            fs::write(dir.path().join(name), name).unwrap();
+        }
+        let path = dir.path().join(VAULT);
+        (dir, path)
+    }
+
+    fn names(folder: &Path) -> Vec<String> {
+        let entries = fs::read_dir(folder).unwrap();
+        let mut names: Vec<String> = entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_replaced_vault_keeps_its_log() {
+        let (dir, path) = vault();
+        let incoming = dir.path().join("incoming.db");
+        fs::write(&incoming, "new").unwrap();
+        let previous = dir.path().join("replaced.db");
+        replace_vault(&path, &incoming, Some(&previous)).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        for (suffix, content) in ["", "-wal", "-shm"].into_iter().zip(FILES) {
+            let kept = with_suffix(&previous, suffix);
+            assert_eq!(fs::read_to_string(kept).unwrap(), content);
+        }
+        assert_eq!(names(dir.path()).len(), 4);
+    }
+
+    #[test]
+    fn a_failed_replacement_puts_every_file_back() {
+        let (dir, path) = vault();
+        let incoming = dir.path().join("missing.db");
+        let previous = dir.path().join("replaced.db");
+        replace_vault(&path, &incoming, Some(&previous)).unwrap_err();
+        let mut expected = FILES;
+        expected.sort_unstable();
+        assert_eq!(names(dir.path()), expected);
+        for name in FILES {
+            assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), name);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_vault_in_use_is_not_replaced() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let (dir, path) = vault();
+        let incoming = dir.path().join("incoming.db");
+        fs::write(&incoming, "new").unwrap();
+        let previous = dir.path().join("replaced.db");
+        // Another program that does not let anybody rename or delete the file.
+        let file = fs::OpenOptions::new().read(true).share_mode(1).open(&path);
+        let file = file.unwrap();
+        replace_vault(&path, &incoming, Some(&previous)).unwrap_err();
+        drop(file);
+        for name in FILES {
+            assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), name);
+        }
+        assert!(!previous.exists());
+    }
 }
