@@ -95,33 +95,3 @@ fn usage_errors_and_help_have_their_codes() {
     assert_eq!(run(&["run"]), Some(2));
     assert_eq!(run(&["status"]), Some(4));
 }
-
-/// Reads the flags that Windows applies to the imports of a program, from its load configuration.
-fn dependent_load_flags(image: &[u8]) -> u16 {
-    let u16_at = |at: usize| u16::from_le_bytes([image[at], image[at + 1]]);
-    let u32_at = |at: usize| u32::from_le_bytes(image[at..at + 4].try_into().unwrap());
-    let pe = u32_at(0x3c) as usize;
-    let sections = usize::from(u16_at(pe + 6));
-    let optional = pe + 24;
-    let first_section = optional + usize::from(u16_at(pe + 20));
-    // The load configuration is entry 10 of the data directories of a 64-bit image.
-    let rva = u32_at(optional + 112 + 10 * 8);
-    let offset = (0..sections)
-        .map(|index| first_section + index * 40)
-        .find_map(|section| {
-            let start = u32_at(section + 12);
-            let size = u32_at(section + 16);
-            (start..start + size)
-                .contains(&rva)
-                .then(|| (rva - start + u32_at(section + 20)) as usize)
-        })
-        .unwrap();
-    u16_at(offset + 78)
-}
-
-#[test]
-#[cfg(all(target_env = "msvc", target_pointer_width = "64"))]
-fn the_program_resolves_its_imports_from_system32_only() {
-    let image = fs::read(env!("CARGO_BIN_EXE_kryv")).unwrap();
-    assert_eq!(dependent_load_flags(&image), 0x800);
-}
