@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use kryv_core::{ExampleReport, FileState, Project, display_text};
+use kryv_core::{ExampleReport, FileState, LeakReport, Project, display_text};
 use serde_json::{Value, json};
 
 /// Writes a value so that no name in it can deceive somebody who reads it in a terminal. Programs
@@ -58,6 +58,25 @@ pub fn example(report: &ExampleReport) -> Value {
         "extra": report.extra,
         "undocumented": report.undocumented,
         "invalid": invalid.collect::<Vec<_>>(),
+    })
+}
+
+pub fn leaks(report: &LeakReport) -> Value {
+    let leaks = report.leaks.iter().map(|leak| {
+        let commit = leak.commit.as_ref();
+        json!({
+            "file": leak.file,
+            "key": leak.key,
+            "path": leak.path,
+            "tracked": leak.is_tracked,
+            "commit": commit.map(|(id, _)| id),
+            "date": commit.map(|(_, date)| date),
+        })
+    });
+    json!({
+        "leaks": leaks.collect::<Vec<_>>(),
+        "skipped": report.skipped,
+        "versions": report.versions,
     })
 }
 

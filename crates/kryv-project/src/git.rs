@@ -7,8 +7,10 @@
 
 use std::env;
 use std::ffi::{OsStr, OsString};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread;
 
 use crate::{Error, Result, network};
 
@@ -47,6 +49,12 @@ const ENVIRONMENT: [(&str, &str); 7] = [
     ("GIT_NO_REPLACE_OBJECTS", "1"),
     ("LC_ALL", "C"),
 ];
+
+/// Mode of the entries that are other repositories.
+const SUBMODULE: &str = "160000";
+
+/// Largest version of a file that is read. Secrets are in text files, which are smaller.
+const MAX_BLOB: u64 = 5 * 1024 * 1024;
 
 /// Returns the version of git, such as `2.47.1`.
 pub fn version() -> Result<String> {
@@ -157,6 +165,174 @@ pub fn is_ignored(folder: &Path, file: &Path) -> Result<bool> {
         0 => Ok(true),
         1 => Ok(false),
         _ => Err(Error::GitFailed),
+    }
+}
+
+/// A version of a file in a repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blob {
+    /// Name of the object.
+    pub id: String,
+    /// Path of the file from the root of the repository.
+    pub path: String,
+    /// Whether it is the version in the index. The others are in the history.
+    pub is_tracked: bool,
+}
+
+/// Lists the versions of files that the index and the history of every branch have, from new to
+/// old. A version that is in several places is there several times. The largest ones are left out.
+pub fn blobs(folder: &Path) -> Result<Vec<Blob>> {
+    let tracked = ["ls-files", "--stage", "--full-name", "-z", "--", ":/"].map(OsStr::new);
+    let tracked = run(folder, &tracked)?;
+    let limit = format!("--filter=blob:limit={MAX_BLOB}");
+    let history = [
+        "rev-list",
+        "--objects",
+        "--all",
+        "--missing=allow-any",
+        &limit,
+        "--",
+    ];
+    let history = run(folder, &history.map(OsStr::new))?;
+    if tracked.code != 0 || history.code != 0 {
+        return Err(Error::GitFailed);
+    }
+    let mut blobs = Vec::new();
+    for entry in tracked.stdout.split(|byte| *byte == 0) {
+        let entry = String::from_utf8_lossy(entry);
+        // Mode, name and stage, and after a tab the path.
+        if let Some((data, path)) = entry.split_once('\t')
+            && let Some(id) = data.split(' ').nth(1)
+            && !data.starts_with(SUBMODULE)
+        {
+            blobs.push(Blob {
+                id: id.to_owned(),
+                path: path.to_owned(),
+                is_tracked: true,
+            });
+        }
+    }
+    for line in history.stdout.split(|byte| *byte == b'\n') {
+        let line = String::from_utf8_lossy(line);
+        // Commits have no path. Folders do, and are skipped when their contents are read.
+        if let Some((id, path)) = line.split_once(' ')
+            && !path.is_empty()
+        {
+            blobs.push(Blob {
+                id: id.to_owned(),
+                path: path.to_owned(),
+                is_tracked: false,
+            });
+        }
+    }
+    Ok(blobs)
+}
+
+/// Reads versions of files one by one. Names of anything else, or that are not there, are skipped.
+pub fn read_blobs(folder: &Path, ids: &[&str], mut each: impl FnMut(&str, &[u8])) -> Result<()> {
+    // Asks for the kinds and sizes first, so that nothing large is ever read.
+    let mut wanted = Vec::new();
+    let check = "--batch-check=%(objectname) %(objecttype) %(objectsize)";
+    batch(folder, check, ids, |output| {
+        for line in output.lines() {
+            let line = line?;
+            let mut words = line.split(' ');
+            if let (Some(id), Some("blob"), Some(size)) = (words.next(), words.next(), words.next())
+                && size.parse::<u64>().is_ok_and(|size| size <= MAX_BLOB)
+            {
+                wanted.push(id.to_owned());
+            }
+        }
+        Ok(())
+    })?;
+    let wanted: Vec<&str> = wanted.iter().map(String::as_str).collect();
+    batch(folder, "--batch", &wanted, |output| {
+        let mut content = Vec::new();
+        let mut header = String::new();
+        loop {
+            header.clear();
+            if output.read_line(&mut header)? == 0 {
+                return Ok(());
+            }
+            let mut words = header.trim_end().split(' ');
+            let (Some(id), Some("blob"), Some(size)) = (words.next(), words.next(), words.next())
+            else {
+                continue;
+            };
+            let size: u64 = size.parse().map_err(io::Error::other)?;
+            if size > MAX_BLOB {
+                return Err(ErrorKind::InvalidData.into());
+            }
+            content.clear();
+            // The contents, and the line break after them.
+            output.take(size + 1).read_to_end(&mut content)?;
+            content.pop();
+            each(id, &content);
+        }
+    })
+}
+
+/// Returns the short name and the date of the oldest commit where a version of a file appears.
+pub fn first_commit_with(folder: &Path, id: &str) -> Result<Option<(String, String)>> {
+    let object = format!("--find-object={id}");
+    let arguments = [
+        "log",
+        "--all",
+        "-m",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-show-signature",
+        "--no-color",
+        "--no-patch",
+        "--format=%h %cs",
+        &object,
+        "--",
+    ];
+    let output = run(folder, &arguments.map(OsStr::new))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let last = text.lines().rfind(|line| !line.is_empty());
+    Ok(last
+        .and_then(|line| line.split_once(' '))
+        .map(|(id, date)| (id.to_owned(), date.to_owned())))
+}
+
+/// Runs `git cat-file` over a list of objects.
+fn batch(
+    folder: &Path,
+    mode: &str,
+    ids: &[&str],
+    read: impl FnOnce(&mut dyn BufRead) -> io::Result<()>,
+) -> Result<()> {
+    let mut command = command(folder, &["cat-file", mode].map(OsStr::new))?;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err(Error::GitFailed);
+    };
+    let result = thread::scope(|scope| {
+        // From another thread, because git stops reading while nobody reads what it says.
+        scope.spawn(move || {
+            for id in ids {
+                // Fails if git ended, which the exit code tells.
+                if writeln!(input, "{id}").is_err() {
+                    break;
+                }
+            }
+        });
+        let result = read(&mut BufReader::with_capacity(64 * 1024, output));
+        if result.is_err() {
+            let _ = child.kill();
+        }
+        result
+    });
+    let status = child.wait()?;
+    result?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Error::GitFailed)
     }
 }
 

@@ -45,6 +45,9 @@ pub enum Error {
     /// The project has no folder on this computer, or it is not there any more.
     #[error("`{0}` has no folder on this computer")]
     NoFolder(String),
+    /// The project is not in a git repository.
+    #[error("{} is not in a git repository", .0.display())]
+    NoRepository(PathBuf),
     /// Two folders carry the same project id, so one is a copy of the other.
     #[error("{} and {} are copies with the same project id", .0.display(), .1.display())]
     CopiedFolder(PathBuf, PathBuf),

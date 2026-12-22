@@ -38,6 +38,7 @@ thing, and returns 8 if something needs attention. Notes, such as a locked vault
 | Command | Effect |
 | --- | --- |
 | `kryv status` | Lists what differs between the files, the vault and `.env.example`, by name and never by value. |
+| `kryv leaks` | Looks for the values of the project in its git repository. |
 | `kryv diff LEFT RIGHT` | Compares two environments. `--values` shows the values too. |
 | `kryv push` | Stores the files in the vault. Asks before removing variables, unless `--yes` is given. |
 | `kryv pull` | Writes the files from the vault. |
@@ -101,6 +102,21 @@ STRIPE_KEY=
 `status`, `push` and `pull` warn about the values that break a rule, without showing them. They never stop
 because of it. An empty value only breaks `@required`.
 
+### Values in the repository
+
+`kryv leaks` looks for the values of the project in the files that git tracks and in the whole history of every
+branch, including what is staged. It says which variable is in which file and since which commit, never the
+value, and returns 8 if it finds any. The search only keeps keyed hashes of the values, and nothing leaves the
+computer.
+
+If it finds something, change that value where it is used and then in the vault. Deleting it from the file
+is not enough: it stays in the history, and in every copy of the repository.
+
+It does not look for values shorter than 8 characters, common words and numbers, addresses without a
+password, or values that are the same in `.env.example`, and it lists the variables that it left out. It
+cannot find a value that was changed before writing it, for example in base64, nor in versions of files
+over 5 MiB or in commits that no branch or tag has.
+
 ## Backups
 
 `kryv export FILE` writes an encrypted copy of the vault, without what belongs to this computer, such as
@@ -114,7 +130,7 @@ still has its id.
 
 ## Output for other programs
 
-`status`, `diff`, `project list` and `doctor` accept `--json`. Names in it are escaped, not changed. It has no
+`status`, `diff`, `leaks`, `project list` and `doctor` accept `--json`. Names in it are escaped, not changed. It has no
 values, except with `diff --values`.
 
 ## Exit codes

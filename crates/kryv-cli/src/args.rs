@@ -95,6 +95,12 @@ pub enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Look for the values of this project in its git repository, history included
+    Leaks {
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Run a program with the variables of this project, without writing them to disk
     Run {
         /// File to take variables from, relative to the project; later ones win.

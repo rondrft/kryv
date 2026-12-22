@@ -6,6 +6,7 @@ mod dotenv;
 mod error;
 mod files;
 mod guard;
+mod leak;
 mod rules;
 mod run;
 
@@ -15,5 +16,6 @@ pub use files::{
     Digest, digest, discover, is_env_name, leftovers, read_example, read_file, write_private,
 };
 pub use guard::{Guard, guard};
+pub use leak::Scanner;
 pub use rules::{Issue, Kind, Rule, rules};
 pub use run::run;

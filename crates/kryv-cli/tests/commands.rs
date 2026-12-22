@@ -553,3 +553,63 @@ fn the_example_file_is_compared_and_its_rules_checked() {
     setup.ok(&["push", "--yes"]);
     assert_eq!(setup.user.errors, "");
 }
+
+#[test]
+fn leaked_values_are_found_and_never_shown() {
+    let mut setup = Setup::new();
+    setup.vault();
+    setup.fails(&["leaks"], 4);
+    let shop = setup.path("shop");
+    git(&shop, &["init", "-q"]);
+    setup.ok(&["project", "add"]);
+    setup.write(".env.example", "PUBLIC=fake-Default-1\n");
+    setup.write(
+        ".env",
+        "OLD=fake-Old-Value-1\nNOW=fake-Now-Value-2\nSTAGED=fake-Staged-3\nSAFE=fake-Safe-4\n\
+         SHORT=ab1\nPUBLIC=fake-Default-1\nEMPTY=\n",
+    );
+    setup.ok(&["push"]);
+    let commit = |message: &str| {
+        git(&shop, &["add", "-A", ":!.env"]);
+        let user = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
+        let command = ["commit", "-q", "-m", message];
+        git(&shop, &[&user[..], &command].concat());
+    };
+    setup.write("config.js", "const old = 'fake-Old-Value-1';\n");
+    commit("one");
+    setup.write("config.js", "const now = 'fake-Now-Value-2';\n");
+    commit("two");
+    setup.write("config.js", "const now = 'fake-Now-Value-2'; // moved\n");
+    fs::create_dir(shop.join("sub dir")).unwrap();
+    setup.write("sub dir/ñ.txt", "xfake-Staged-3x");
+    git(&shop, &["add", "sub dir"]);
+
+    assert_eq!(setup.run_in("shop", &["leaks", "--json"]), 8);
+    let value: serde_json::Value = serde_json::from_str(&setup.user.output).unwrap();
+    let leaks: Vec<_> = value["leaks"].as_array().unwrap().iter().collect();
+    let found: Vec<_> = leaks
+        .iter()
+        .map(|leak| {
+            (
+                leak["key"].as_str().unwrap(),
+                leak["path"].as_str().unwrap(),
+                leak["tracked"].as_bool().unwrap(),
+                leak["commit"].is_string(),
+            )
+        })
+        .collect();
+    let expected = [
+        ("NOW", "config.js", true, true),
+        ("OLD", "config.js", false, true),
+        ("STAGED", "sub dir/ñ.txt", true, false),
+    ];
+    let mut found = found;
+    found.sort_unstable();
+    assert_eq!(found, expected);
+    assert_eq!(value["skipped"], serde_json::json!(["PUBLIC", "SHORT"]));
+
+    assert_eq!(setup.run_in("shop", &["leaks"]), 8);
+    let output = format!("{}{}", setup.user.output, setup.user.errors);
+    assert!(output.contains("OLD of .env is in config.js (only in the history, since "));
+    assert!(!output.contains("fake-"), "{output}");
+}

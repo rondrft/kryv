@@ -62,6 +62,7 @@ pub fn dispatch(
             yes,
         } => context.push(&files, strict, force, yes)?,
         Command::Pull { files, force } => context.pull(&files, force)?,
+        Command::Leaks { json } => return context.leaks(json),
         Command::Run { files, command } => return context.run(&files, &command),
         Command::Export { backup } => {
             let backup = context.folder.join(backup);
@@ -558,6 +559,58 @@ impl Context<'_> {
             self.say(&format!("{}: written{note}", pulled.file));
         }
         self.warn_invalid(&mut workspace, &folder, project.id)
+    }
+
+    fn leaks(&mut self, json: bool) -> Result<i32> {
+        let mut workspace = self.kryv.open()?;
+        let (folder, project) = workspace.project_at(&self.folder)?;
+        let search = workspace.leak_search(&folder, project.id)?;
+        // Reading the history may take long, and the vault must not stay open in the meantime.
+        drop(workspace);
+        let report = search.run()?;
+        let code = if report.leaks.is_empty() {
+            code::OK
+        } else {
+            code::FOUND
+        };
+        if json {
+            self.print_json(&json::leaks(&report));
+            return Ok(code);
+        }
+        for leak in &report.leaks {
+            let place = if leak.is_tracked {
+                "git tracks it now"
+            } else {
+                "only in the history"
+            };
+            let commit = leak.commit.as_ref();
+            let since = commit.map(|(id, date)| format!(", since {id} of {date}"));
+            self.say(&format!(
+                "{} of {} is in {} ({place}{})",
+                leak.key,
+                leak.file,
+                leak.path,
+                since.unwrap_or_default()
+            ));
+        }
+        let versions = count(report.versions, "version");
+        if report.leaks.is_empty() {
+            self.say(&format!("No value was found in {versions} of the files."));
+        } else {
+            self.terminal.print(
+                "\nChange these values where they are used, and then in the vault: whoever has a copy \
+                 of the repository has them.\nDeleting them from the files is not enough, because they \
+                 stay in the history. Rewriting it, for example with\n`git filter-repo`, does not \
+                 reach the copies that others already have.",
+            );
+        }
+        if !report.skipped.is_empty() {
+            self.note(&format!(
+                "note: not searched, because the value is short, common or in the example file: {}",
+                report.skipped.join(", ")
+            ));
+        }
+        Ok(code)
     }
 
     fn run(&mut self, files: &[String], command: &[OsString]) -> Result<i32> {
