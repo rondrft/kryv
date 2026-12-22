@@ -5,6 +5,7 @@
   "build": {
     "beforeDevCommand": { "script": "pnpm dev", "cwd": "../ui" },
     "beforeBuildCommand": { "script": "pnpm build", "cwd": "../ui" },
+    "beforeBundleCommand": { "script": "cargo build --release --locked -p kryv-cli", "cwd": ".." },
     "devUrl": "http://localhost:1420",
     "frontendDist": "../ui/dist"
   },

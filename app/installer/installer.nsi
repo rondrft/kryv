@@ -32,6 +32,8 @@ SetCompressor /SOLID "{{compression}}"
 !define VERSION "{{version}}"
 !define MAINBINARYNAME "{{main_binary_name}}"
 !define MAINBINARYSRCPATH "{{main_binary_path}}"
+; Built by `beforeBundleCommand`, next to the application
+!searchreplace COMMANDSRCPATH "${MAINBINARYSRCPATH}" "${MAINBINARYNAME}.exe" "kryv.exe"
 !define BUNDLEID "{{bundle_id}}"
 !define SIDEBARIMAGE "{{sidebar_image}}"
 !define HEADERIMAGE "{{header_image}}"
@@ -73,6 +75,7 @@ Var Matches
 !include "${TAURIDIR}\installer\theme.nsh"
 !include "${TAURIDIR}\installer\close.nsh"
 !include "${TAURIDIR}\installer\tree.nsh"
+!include "${TAURIDIR}\installer\command.nsh"
 
 Name "${PRODUCTNAME}"
 Caption "${PRODUCTNAME} Setup"
@@ -109,6 +112,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !insertmacro CloseFunctions ""
 !insertmacro CloseFunctions "un."
 !insertmacro TreeFunctions "un."
+!insertmacro CommandFunctions ""
+!insertmacro CommandFunctions "un."
 
 ; ---------------------------------------------------------------------------- Pages
 
@@ -137,6 +142,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_PAGE_HEADER_SUBTEXT "Only the program goes here."
 !define MUI_DIRECTORYPAGE_TEXT_TOP "Kryv is installed for your user only, without administrator rights.$\r$\n$\r$\nYour vault is kept apart, in ${VAULTDIR}."
 !insertmacro MUI_PAGE_DIRECTORY
+
+Page custom ShowCommand LeaveCommand
 
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW StyleInnerPage
 !define MUI_PAGE_HEADER_TEXT "Installing"
@@ -229,6 +236,44 @@ Function LeaveFolder
   ${IfThen} $CloseResult != "yes" ${|} Abort ${|}
 FunctionEnd
 
+Var PathOption
+
+Function ShowCommand
+  Call SkipIfPassive
+  !insertmacro MUI_HEADER_TEXT "Command line" "The kryv command is installed with the application."
+  nsDialogs::Create 1018
+  Pop $StyledDialog
+
+  ${NSD_CreateCheckBox} 0 4u 100% 10u "Add kryv to PATH"
+  Pop $PathOption
+  ${NSD_CreateLabel} 13u 17u 280u 28u "New terminals will find the command by its name. It changes the PATH of your user only, and uninstalling Kryv removes it."
+  Pop $0
+  Call StylePage
+  ${If} $IsDark = 1
+    SetCtlColors $0 ${MUTED} ${BACKGROUND}
+  ${EndIf}
+  !insertmacro LabelOption $IsDark $PathOption 13u 4u 280u 10u "Add kryv to PATH" ClickPath
+  ${If} $AddToPath = 1
+    SendMessage $PathOption ${BM_SETCHECK} ${BST_CHECKED} 0
+  ${EndIf}
+  SendMessage $mui.Button.Next ${WM_SETTEXT} 0 "STR:Install"
+  nsDialogs::Show
+FunctionEnd
+
+Function ClickPath
+  Pop $StyledControl
+  SendMessage $PathOption ${BM_CLICK} 0 0
+FunctionEnd
+
+Function LeaveCommand
+  ${NSD_GetState} $PathOption $0
+  ${If} $0 = ${BST_CHECKED}
+    StrCpy $AddToPath 1
+  ${Else}
+    StrCpy $AddToPath 0
+  ${EndIf}
+FunctionEnd
+
 Function ShowFinish
   StrCpy $StyledDialog $mui.FinishPage
   Call StylePage
@@ -288,6 +333,8 @@ Function .onInit
     ${EndIf}
   ${EndIf}
 
+  Call ReadPathChoice
+
   StrCpy $WelcomeTitle "Welcome to Kryv"
   StrCpy $FinishText "Kryv ${VERSION} is installed. It stays in the notification area when you close its window."
   StrCpy $0 "Setup installs version ${VERSION} for your user. It needs no administrator rights."
@@ -338,6 +385,16 @@ Section Install
   ${EndIf}
 
   SetOutPath $INSTDIR
+  Call ClearCommand
+  ${If} ${Errors}
+    Abort "The kryv command is running and cannot be replaced. End it and try again."
+  ${EndIf}
+  File "/oname=${COMMANDFILE}" "${COMMANDSRCPATH}"
+  FileOpen $0 "$INSTDIR\${COMMANDFILE}" r
+  FileSeek $0 0 END $1
+  FileClose $0
+  IntOp $1 $1 / 1024
+  IntOp $1 $1 + ${ESTIMATEDSIZE}
   File "/oname=${MAINBINARYNAME}.exe" "${MAINBINARYSRCPATH}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
@@ -348,13 +405,14 @@ Section Install
   WriteRegStr HKCU "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
   WriteRegStr HKCU "${UNINSTKEY}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
-  WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" ${ESTIMATEDSIZE}
+  WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" $1
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
   ; Written by the installers before this one
   DeleteRegValue HKCU "${UNINSTKEY}" "MainBinaryName"
   DeleteRegKey HKCU "${MANUKEY}\${PRODUCTNAME}"
   DeleteRegKey /ifempty HKCU "${MANUKEY}"
+  Call UpdatePath
 
   ${If} $PreviousDir == ""
     Call CreateStartShortcut
@@ -373,6 +431,7 @@ Section Install
     ; Only the program: the folder may also hold the vault, and then it stays.
     Delete "$PreviousDir\${MAINBINARYNAME}.exe"
     Delete "$PreviousDir\uninstall.exe"
+    Call ClearPreviousCommand
     RMDir "$PreviousDir"
   ${EndIf}
 
@@ -499,6 +558,12 @@ Section Uninstall
     Abort "Kryv is still open. Close it and try again."
   ${EndIf}
 
+  Call un.ClearCommand
+  ${If} ${Errors}
+    Abort "The kryv command is running and cannot be deleted. End it and try again."
+  ${EndIf}
+  ; The application does it, so it goes first.
+  Call un.RemovePathEntry
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
   Delete "$INSTDIR\uninstall.exe"
   SetOutPath $TEMP

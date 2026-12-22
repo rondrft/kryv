@@ -58,6 +58,9 @@ control the session of a user whose vault is unlocked.
 - **Closing the application from outside.** `kryv-app --quit`, which the installer uses, sends a
   signal without any data to the running application. Only the same user can send it, from the same
   logon session, and all it does is what Quit does in the menu. It never opens the vault.
+- **Changing `PATH`.** The installer adds its folder to the `PATH` of the user, at the end, so that it
+  cannot replace a command that already works. `kryv-app` makes the change and touches no other entry.
+  The uninstaller removes the entry only if the installer added it.
 - **Uninstalling.** "Delete my vault and settings" deletes Kryv's own files by name, and the
   settings folder without entering links or junctions, so nothing outside those folders is removed.
 - **Planted DLLs.** The application and `kryv` load the DLLs they name from System32 only, never

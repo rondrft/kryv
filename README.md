@@ -43,15 +43,7 @@ It does not protect against:
 There are no binaries to download yet. Both programs are built from source, which needs the tools
 listed in [Building and testing](#building-and-testing).
 
-**Command-line tool**
-
-```sh
-cargo build --release -p kryv-cli
-```
-
-This creates `target/release/kryv.exe`. Copy it to a folder in `PATH`.
-
-**Desktop application**
+**Both programs**
 
 ```sh
 cd ui
@@ -60,8 +52,17 @@ pnpm tauri build
 ```
 
 This creates the Windows installer in `target/release/bundle/nsis`. It is not signed, needs no
-administrator rights, and downloads WebView2 from Microsoft if Windows lacks it. It installs the
-application only, not the `kryv` command.
+administrator rights, and downloads WebView2 from Microsoft if Windows lacks it. It installs the desktop
+application and the `kryv` command, and adds their folder to the `PATH` of the user unless "Add kryv to
+PATH" is unticked. Open a new terminal afterwards.
+
+**Command-line tool only**
+
+```sh
+cargo build --release -p kryv-cli
+```
+
+This creates `target/release/kryv.exe`. Copy it to a folder in `PATH`.
 
 ## Quick start
 

@@ -29,8 +29,9 @@ $allowed = @(
     @{ File = 'vault.db-shm'; Change = 'added', 'changed', 'removed'; Open = $true }
 )
 
+# `/NOPATH` because it would change the `PATH` of the user; command.ps1 checks that part.
 function Invoke-Setup([string] $file) {
-    $process = Start-Process $file '/S' -PassThru
+    $process = Start-Process $file '/S /NOPATH' -PassThru
     # Without reading it here, the exit code is lost.
     $null = $process.Handle
     if (-not $process.WaitForExit(90000)) { throw "$file does not end" }
@@ -120,6 +121,7 @@ function Test-Update([bool] $open, [string] $state, [string] $name) {
     if (Get-App) { throw "$name left the old program running" }
     if (Test-Path "$vault\*.exe") { throw "$name left a program next to the vault" }
     if (-not (Test-Path "$program\kryv-app.exe")) { throw "$name did not install the program" }
+    if (-not (Test-Path "$program\kryv.exe")) { throw "$name did not install the command" }
     $short = if ($diff) { ($diff -replace ' \(\d.*') -join ', ' } else { 'identical' }
     "$(Split-Path $name -Leaf): $short"
 }

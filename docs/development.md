@@ -14,7 +14,7 @@ it when you set it.
 | --- | --- |
 | `cargo build --release -p kryv-cli` | `target/release/kryv.exe` |
 | `pnpm tauri dev`, in `ui` | Runs the application and reloads it on changes. It opens the default vault unless `KRYV_HOME` is set. |
-| `pnpm tauri build`, in `ui` | `target/release/kryv-app.exe`, and its installer in `target/release/bundle/nsis` |
+| `pnpm tauri build`, in `ui` | `target/release/kryv-app.exe` and `kryv.exe`, and their installer in `target/release/bundle/nsis` |
 
 ## Installer
 
@@ -55,10 +55,19 @@ use `manifest.ps1`, next to it.
 `app\installer\tests\tree.ps1 -Makensis PATH` checks that deleting the settings folder on uninstall
 does not follow junctions out of it.
 
+`app\installer\tests\command.ps1` checks how the installer handles the `kryv` command and `PATH`, with a
+temporary registry key instead of the real variables. The application changes `PATH` for the installer, so
+it needs a stand-in that uses that key. `makensis.exe` is in `%LOCALAPPDATA%\tauri` after the first build:
+
+```powershell
+cargo build -p kryv-app --example path_entry
+powershell -ExecutionPolicy Bypass -File app\installer\tests\command.ps1 -Makensis PATH -Program target\debug\examples\path_entry.exe
+```
+
 ## Slow tests and fuzzing
 
-A workflow that is started by hand, `.github/workflows/slow.yml`, runs the encryption and payload properties with a
-million cases each and every fuzz target for 30 minutes. To run the properties locally:
+A workflow that is started by hand, `.github/workflows/slow.yml`, runs the encryption and payload
+properties with a million cases each and every fuzz target for 30 minutes. To run the properties locally:
 
 ```sh
 PROPTEST_CASES=1000000 cargo test --release -p kryv-crypto --lib --test records
