@@ -71,7 +71,9 @@ impl From<Summary> for ProjectView {
             id: summary.project.id.to_string(),
             name: display_text(&data.name),
             remote: data.remote.as_deref().map(display_text),
-            folder: summary.folder.map(|folder| folder.display().to_string()),
+            folder: summary
+                .folder
+                .map(|folder| display_text(&folder.display().to_string())),
             files: shown(&summary.files),
             variables: summary.variables,
             status,

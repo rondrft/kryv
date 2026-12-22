@@ -208,7 +208,7 @@ impl App {
         let mut inner = self.inner();
         let mut workspace = self.open(&inner)?;
         let found = workspace.detect(folder)?;
-        let text = found.folder.display().to_string();
+        let text = display_text(&found.folder.display().to_string());
         if matches!(found.matched, Match::Unknown) && !kryv_core::is_project(&found.folder) {
             let count = kryv_core::scan(&found.folder, DEPTH)
                 .map_err(Error::from)?
@@ -489,7 +489,9 @@ impl App {
                 project: id.to_string(),
                 name: display_text(&summary.project.data.name),
                 remote: summary.project.data.remote.as_deref().map(display_text),
-                linked: summary.folder.map(|folder| folder.display().to_string()),
+                linked: summary
+                    .folder
+                    .map(|folder| display_text(&folder.display().to_string())),
                 folders: folders
                     .iter()
                     .map(|(signal, found)| inner.folder_view(*signal, found))
