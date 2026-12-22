@@ -353,6 +353,18 @@ impl Workspace {
         project: ProjectId,
         names: &[String],
     ) -> Result<Vec<(String, SecretString)>> {
+        let variables = self.merged(project, names)?.into_iter();
+        Ok(variables
+            .map(|(key, variable)| (key, variable.data.value))
+            .collect())
+    }
+
+    /// Like [`variables`](Self::variables), with everything about each one.
+    pub(crate) fn merged(
+        &mut self,
+        project: ProjectId,
+        names: &[String],
+    ) -> Result<BTreeMap<String, Variable>> {
         let files = if names.is_empty() {
             let mut stored = self.stored_files(project)?;
             let found: Vec<Stored> = DEFAULT_FILES
@@ -373,9 +385,9 @@ impl Workspace {
         };
         let mut variables = BTreeMap::new();
         for variable in files.into_iter().flat_map(|stored| stored.variables) {
-            variables.insert(variable.data.key, variable.data.value);
+            variables.insert(variable.data.key.clone(), variable);
         }
-        Ok(variables.into_iter().collect())
+        Ok(variables)
     }
 
     /// Returns the named files in the given order, or all of them.

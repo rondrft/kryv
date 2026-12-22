@@ -57,6 +57,20 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Compare two environments, by name and not by value
+    Diff {
+        /// Env file of this project, such as .env.production; the name of a project; or one file
+        /// of a project, as PROJECT:FILE
+        left: String,
+        /// What to compare it with, written in the same way
+        right: String,
+        /// Show the values too
+        #[arg(long)]
+        values: bool,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Store the env files of this project in the vault
     Push {
         /// File to store, relative to the project; all of them by default

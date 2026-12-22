@@ -2025,6 +2025,7 @@ dependencies = [
  "kryv-platform",
  "kryv-project",
  "proptest",
+ "regex",
  "secrecy",
  "sha2",
  "tempfile",

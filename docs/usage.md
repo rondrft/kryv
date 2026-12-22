@@ -37,7 +37,8 @@ thing, and returns 8 if something needs attention. Notes, such as a locked vault
 
 | Command | Effect |
 | --- | --- |
-| `kryv status` | Lists what differs between the files and the vault, by name and never by value. |
+| `kryv status` | Lists what differs between the files, the vault and `.env.example`, by name and never by value. |
+| `kryv diff LEFT RIGHT` | Compares two environments. `--values` shows the values too. |
 | `kryv push` | Stores the files in the vault. Asks before removing variables, unless `--yes` is given. |
 | `kryv pull` | Writes the files from the vault. |
 | `kryv run -- COMMAND` | Runs a program with the variables of the project. |
@@ -59,6 +60,47 @@ thing, and returns 8 if something needs attention. Notes, such as a locked vault
 - **Running programs.** `run` uses `.env` and then `.env.local`, or the files given with `--file`.
   They override inherited variables. Values come from the vault, not from the files on disk.
 
+### Comparing environments
+
+Each side of `kryv diff` is an env file of this project, the name of a project, or `PROJECT:FILE`:
+
+```sh
+kryv diff .env .env.production
+kryv diff shop shop-api:.env.local
+```
+
+A project alone means what `kryv run` would use there: `.env` and then `.env.local`. Everything is read from
+the vault. `-` marks what only the first one has, `+` what only the second one has, and `~` what is
+different.
+
+### The example file
+
+`status` compares the vault with the `.env.example` of each folder (or `.env.sample`, or `.env.template`): the
+variables that it has and the project lacks, those that it does not mention, and those without a comment.
+
+A comment can start with rules for the value. They are shared with the repository, other tools ignore them,
+and they are not part of the description:
+
+```sh
+# Where payments go
+# @required @type=url
+PAYMENTS_URL=
+# @type=enum(debug, info, error) How much to log
+LOG_LEVEL=info
+# @pattern=^sk_test_
+STRIPE_KEY=
+```
+
+| Rule | Meaning |
+| --- | --- |
+| `@required` | It has to be there and have a value. |
+| `@optional` | It is not reported as missing. |
+| `@type=` | `integer`, `number`, `boolean`, `url`, `email`, `port` or `enum(a, b)`. |
+| `@pattern=` | A regular expression, up to the end of the line. It can match any part of the value unless it has `^` and `$`. |
+
+`status`, `push` and `pull` warn about the values that break a rule, without showing them. They never stop
+because of it. An empty value only breaks `@required`.
+
 ## Backups
 
 `kryv export FILE` writes an encrypted copy of the vault, without what belongs to this computer, such as
@@ -72,8 +114,8 @@ still has its id.
 
 ## Output for other programs
 
-`status`, `project list` and `doctor` accept `--json`. Names in it are escaped, not changed, and it never has
-values.
+`status`, `diff`, `project list` and `doctor` accept `--json`. Names in it are escaped, not changed. It has no
+values, except with `diff --values`.
 
 ## Exit codes
 

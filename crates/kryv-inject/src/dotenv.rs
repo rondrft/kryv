@@ -17,6 +17,7 @@ use std::fmt;
 use secrecy::{ExposeSecret, SecretString};
 use zeroize::Zeroizing;
 
+use crate::rules::split;
 use crate::{Error, Result};
 
 const BLANK: [char; 2] = [' ', '\t'];
@@ -497,9 +498,30 @@ fn count_lines(text: &str) -> usize {
 }
 
 /// Reads what each variable is for from the comments of a `.env.example`: the lines right above
-/// it, or else the comment after its value.
+/// it, or else the comment after its value. Rules for the values are left out.
 pub fn descriptions(example: &Document) -> BTreeMap<String, String> {
     let mut found = BTreeMap::new();
+    for (key, mut lines) in comments(example) {
+        let beside = lines.pop().unwrap_or_default();
+        let lines: Vec<&str> = lines.into_iter().map(|line| split(line).1).collect();
+        let above = lines.join(" ");
+        let above = above.trim();
+        let description = if above.is_empty() {
+            split(beside).1
+        } else {
+            above
+        };
+        if !description.is_empty() {
+            found.insert(key.to_owned(), description.to_owned());
+        }
+    }
+    found
+}
+
+/// Returns the comments of every variable: the lines right above it and, last, the one after its
+/// value, which may be empty.
+pub(crate) fn comments(example: &Document) -> Vec<(&str, Vec<&str>)> {
+    let mut found = Vec::new();
     let mut above: Vec<&str> = Vec::new();
     for item in &example.items {
         match item {
@@ -508,13 +530,9 @@ pub fn descriptions(example: &Document) -> BTreeMap<String, String> {
                 None => above.clear(),
             },
             Item::Entry(entry) => {
-                let above = std::mem::take(&mut above).join(" ");
-                let above = above.trim();
-                let beside = comment_text(&entry.suffix).unwrap_or_default();
-                let description = if above.is_empty() { beside } else { above };
-                if !description.is_empty() {
-                    found.insert(entry.key.clone(), description.to_owned());
-                }
+                let mut lines = std::mem::take(&mut above);
+                lines.push(comment_text(&entry.suffix).unwrap_or_default());
+                found.push((entry.key.as_str(), lines));
             }
         }
     }

@@ -482,3 +482,74 @@ fn json_has_names_and_states_but_no_values() {
         "[]\n"
     );
 }
+
+#[test]
+fn environments_are_compared_without_showing_values() {
+    let mut setup = Setup::new();
+    setup.project();
+    setup.write(".env", "SAME=a\nURL=fake-one\nONLY=x\n");
+    setup.write(".env.production", "SAME=a\nURL=fake-two\nNEW=y\n");
+    setup.ok(&["push"]);
+    let output = setup.ok(&["diff", ".env", ".env.production"]);
+    let expected = "- .env\n+ .env.production\n  + NEW\n  - ONLY\n  ~ URL\n\
+                    1 variable with the same value in both.\n";
+    assert_eq!(output, expected);
+    let output = setup.ok(&["diff", ".env", ".env.production", "--values"]);
+    assert!(
+        output.contains("  ~ URL\n      - fake-one\n      + fake-two\n"),
+        "{output}"
+    );
+
+    fs::create_dir(setup.path("other")).unwrap();
+    git(&setup.path("other"), &["init", "-q"]);
+    fs::write(setup.path("other/.env"), "SAME=a\nURL=fake-one\n").unwrap();
+    for command in [&["project", "add"][..], &["push"]] {
+        assert_eq!(setup.run_in("other", command), 0);
+    }
+    let output = setup.ok(&["diff", "shop", "other:.env", "--json"]);
+    let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+    let expected = serde_json::json!({
+        "differences": [{ "key": "ONLY", "state": "onlyInLeft" }],
+        "same": ["SAME", "URL"],
+    });
+    assert_eq!(value, expected);
+    let output = setup.ok(&["diff", "shop", "other", "--json", "--values"]);
+    assert!(output.contains(r#""left": "x""#), "{output}");
+    setup.fails(&["diff", ".env", "nobody"], 4);
+    setup.fails(&["diff", ".env", ".env.test"], 4);
+}
+
+#[test]
+fn the_example_file_is_compared_and_its_rules_checked() {
+    let mut setup = Setup::new();
+    setup.project();
+    setup.write(
+        ".env.example",
+        "# Where payments go\n# @required @type=url\nPAY=\n# @type=port\nPORT=\n\
+         PLAIN=\n# @optional\nDEBUG=\n# @required\nTOKEN=\nGONE=\n",
+    );
+    setup.write(".env", "PAY=fake-not-a-url\nPORT=80\nPLAIN=x\nEXTRA=y\n");
+    setup.ok(&["push"]);
+    let expected = "warning: TOKEN is required and has no value\n\
+                    warning: PAY in .env is not a URL\n";
+    assert_eq!(setup.user.errors, expected);
+    let output = setup.ok(&["status"]);
+    for line in [
+        "  in the example but not here: GONE, TOKEN\n",
+        "  not in the example: EXTRA\n",
+        "  in the example without a comment: PLAIN, PORT\n",
+        "  PAY in .env is not a URL\n",
+    ] {
+        assert!(output.contains(line), "{output}");
+    }
+    assert!(!output.contains("fake-not-a-url"));
+    setup.ok(&["pull"]);
+    assert_eq!(setup.user.errors, expected);
+    let json = setup.ok(&["status", "--json"]);
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["examples"][0]["extra"], serde_json::json!(["EXTRA"]));
+
+    setup.write(".env", "PAY=https://pay.example\nPORT=80\nTOKEN=x\n");
+    setup.ok(&["push", "--yes"]);
+    assert_eq!(setup.user.errors, "");
+}

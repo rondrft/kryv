@@ -6,6 +6,7 @@ mod dotenv;
 mod error;
 mod files;
 mod guard;
+mod rules;
 mod run;
 
 pub use dotenv::{Document, Duplicate, Entry, ParseError, ParseErrorKind, descriptions, parse};
@@ -14,4 +15,5 @@ pub use files::{
     Digest, digest, discover, is_env_name, leftovers, read_example, read_file, write_private,
 };
 pub use guard::{Guard, guard};
+pub use rules::{Issue, Kind, Rule, rules};
 pub use run::run;

@@ -1,12 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::env;
 use std::path::{Path, PathBuf};
 
-use kryv_inject::read_example;
 use kryv_project::{Match, Signal, Stack, inspect, read_id, stack};
 use kryv_vault::{Delivery, EnvFileId, Project, ProjectData, ProjectId, VariableId};
 use secrecy::SecretString;
 
+use crate::example::{ExampleReport, reports};
 use crate::sync::Stored;
 use crate::{Error, FileState, Found, PullReport, Result, Workspace};
 
@@ -88,6 +88,8 @@ pub struct Detail {
     pub signal: Option<Signal>,
     /// Files in the vault.
     pub files: Vec<FileDetail>,
+    /// How they compare with the example files of the folder.
+    pub examples: Vec<ExampleReport>,
     /// Variable whose value changed last, and when, in Unix milliseconds.
     pub last_change: Option<(String, i64)>,
 }
@@ -129,6 +131,7 @@ impl Workspace {
             None
         };
 
+        let examples = folder.map(|folder| reports(folder, &stored));
         let mut last_change: Option<(String, i64)> = None;
         for variable in stored.iter().flat_map(|stored| &stored.variables) {
             // Only the first version of a variable has no history.
@@ -163,6 +166,7 @@ impl Workspace {
         });
         Ok(Detail {
             files: files.collect(),
+            examples: examples.unwrap_or_default(),
             stack: folder.and_then(stack),
             signal,
             last_change,
@@ -367,43 +371,15 @@ fn status(folder: Option<&Path>, stored: &[Stored], states: &[(String, FileState
     if stored.is_empty() {
         return Status::Empty;
     }
-    let missing = missing_variables(folder, stored);
+    let missing: Vec<String> = reports(folder, stored)
+        .into_iter()
+        .flat_map(|report| report.missing)
+        .collect();
     if missing.is_empty() {
         Status::UpToDate
     } else {
         Status::Missing(missing)
     }
-}
-
-/// Returns the variables of the example files that no env file of the same folder has.
-fn missing_variables(folder: &Path, stored: &[Stored]) -> Vec<String> {
-    let parent = |path: &str| {
-        path.rsplit_once('/')
-            .map_or("", |(parent, _)| parent)
-            .to_owned()
-    };
-    let folders: BTreeSet<String> = stored
-        .iter()
-        .map(|stored| parent(&stored.file.data.path))
-        .collect();
-    let mut missing = Vec::new();
-    for subfolder in folders {
-        let files = || {
-            let files = stored.iter();
-            files.filter(|stored| parent(&stored.file.data.path) == subfolder)
-        };
-        let Some(file) = files().next() else { continue };
-        let Some(example) = read_example(folder, &file.file.data.path) else {
-            continue;
-        };
-        let known: BTreeSet<&str> = files()
-            .flat_map(|stored| &stored.variables)
-            .map(|variable| variable.data.key.as_str())
-            .collect();
-        let keys = example.entries().map(|entry| entry.key());
-        missing.extend(keys.filter(|key| !known.contains(key)).map(str::to_owned));
-    }
-    missing
 }
 
 #[cfg(test)]

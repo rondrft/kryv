@@ -25,6 +25,7 @@ hkdf = "0.13.0"
 hmac = { version = "0.13.0", features = ["zeroize"] }
 notify = { version = "9.0.1", default-features = false }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-perl"] }
 rpassword = "7.5.5"
 raw-window-handle = "0.6.2"
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }

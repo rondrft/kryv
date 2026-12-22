@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use kryv_core::{FileState, Project, display_text};
+use kryv_core::{ExampleReport, FileState, Project, display_text};
 use serde_json::{Value, json};
 
 /// Writes a value so that no name in it can deceive somebody who reads it in a terminal. Programs
@@ -42,6 +42,23 @@ pub fn state(file: &str, state: &FileState) -> Value {
         FileState::VaultChanged(keys) => ("vaultChanged", Some(keys)),
     };
     json!({ "file": file, "state": state, "keys": keys })
+}
+
+pub fn example(report: &ExampleReport) -> Value {
+    let invalid = report.invalid.iter().map(|invalid| {
+        json!({
+            "file": invalid.file,
+            "key": invalid.key,
+            "issue": invalid.issue.to_string(),
+        })
+    });
+    json!({
+        "folder": report.folder,
+        "missing": report.missing,
+        "extra": report.extra,
+        "undocumented": report.undocumented,
+        "invalid": invalid.collect::<Vec<_>>(),
+    })
 }
 
 #[cfg(test)]

@@ -224,7 +224,11 @@ pub fn changes(plan: &PushPlan) -> Vec<ChangeView> {
         added: shown(&file.added),
         changed: shown(&file.changed),
         removed: shown(&file.removed),
-        duplicates: file.duplicates.iter().map(|key| key.key.clone()).collect(),
+        duplicates: file
+            .duplicates
+            .iter()
+            .map(|it| display_text(&it.key))
+            .collect(),
         tracked: file.tracked,
         unchanged: file.is_unchanged(),
     });

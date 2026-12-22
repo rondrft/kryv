@@ -3,11 +3,13 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use kryv_core::{
-    Candidates, Credential, Error, FilePlan, FileState, Guard, Kryv, Level, Match, OldKey, Project,
-    RecoveryKey, SecretStore, VaultError, check_password, display_text, run,
+    Candidates, Credential, Environment, Error, FilePlan, FileState, Guard, Invalid, Kryv, Level,
+    Match, OldKey, Project, ProjectId, RecoveryKey, SecretStore, VariableId, VaultError, Workspace,
+    check_password, display_text, is_env_name, run,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 use crate::args::{Args, Command, PasswordCommand, ProjectCommand};
 use crate::failure::{Failure, code, describe_candidates, join};
@@ -47,6 +49,12 @@ pub fn dispatch(
         Command::Project(command) => context.project(command)?,
         Command::Doctor { json } => return context.doctor(json),
         Command::Status { json } => context.status(json)?,
+        Command::Diff {
+            left,
+            right,
+            values,
+            json,
+        } => context.diff(&left, &right, values, json)?,
         Command::Push {
             files,
             strict,
@@ -338,10 +346,12 @@ impl Context<'_> {
         let mut workspace = self.kryv.open()?;
         let (folder, project) = workspace.project_at(&self.folder)?;
         let states = workspace.status(&folder, project.id)?;
+        let examples = workspace.check_example(&folder, project.id)?;
         if json {
             let files = states.iter().map(|(file, state)| json::state(file, state));
             let mut value = json::project(&project, Some(&folder));
             value["files"] = files.collect();
+            value["examples"] = examples.iter().map(json::example).collect();
             self.print_json(&value);
             return Ok(());
         }
@@ -362,7 +372,116 @@ impl Context<'_> {
             };
             self.say(&format!("  {file}: {state}"));
         }
+        for report in examples {
+            let place = match report.folder.as_str() {
+                "" => String::new(),
+                folder => format!(" in {folder}"),
+            };
+            for (what, keys) in [
+                ("in the example but not here", &report.missing),
+                ("not in the example", &report.extra),
+                ("in the example without a comment", &report.undocumented),
+            ] {
+                if !keys.is_empty() {
+                    self.say(&format!("  {what}{place}: {}", keys.join(", ")));
+                }
+            }
+            for invalid in &report.invalid {
+                self.say(&format!("  {}", describe_invalid(invalid)));
+            }
+        }
         Ok(())
+    }
+
+    /// Warns about the values of the vault that break a rule of the example.
+    fn warn_invalid(
+        &mut self,
+        workspace: &mut Workspace,
+        folder: &Path,
+        project: ProjectId,
+    ) -> Result<()> {
+        for report in workspace.check_example(folder, project)? {
+            for invalid in &report.invalid {
+                self.note(&format!("warning: {}", describe_invalid(invalid)));
+            }
+        }
+        Ok(())
+    }
+
+    fn diff(&mut self, left: &str, right: &str, values: bool, json: bool) -> Result<()> {
+        let mut workspace = self.kryv.open()?;
+        let names = [left, right];
+        let [left, right] = [
+            self.environment(&mut workspace, left)?,
+            self.environment(&mut workspace, right)?,
+        ];
+        let comparison = workspace.compare(&left, &right)?;
+        let mut value = |id: Option<VariableId>| -> Result<Option<SecretString>> {
+            match id {
+                Some(id) if values => Ok(Some(workspace.reveal(id)?)),
+                _ => Ok(None),
+            }
+        };
+        let mut found = Vec::new();
+        for difference in &comparison.differences {
+            let sign = match (difference.left, difference.right) {
+                (_, None) => '-',
+                (None, _) => '+',
+                _ => '~',
+            };
+            let pair = (value(difference.left)?, value(difference.right)?);
+            found.push((sign, &difference.key, pair));
+        }
+        if json {
+            let differences = found.iter().map(|(sign, key, (left, right))| {
+                let state = match sign {
+                    '-' => "onlyInLeft",
+                    '+' => "onlyInRight",
+                    _ => "different",
+                };
+                let mut entry = json!({ "key": key, "state": state });
+                if values {
+                    entry["left"] = left.as_ref().map(ExposeSecret::expose_secret).into();
+                    entry["right"] = right.as_ref().map(ExposeSecret::expose_secret).into();
+                }
+                entry
+            });
+            let differences: Vec<Value> = differences.collect();
+            self.print_json(&json!({ "differences": differences, "same": comparison.same }));
+            return Ok(());
+        }
+        self.say(&format!("- {}", names[0]));
+        self.say(&format!("+ {}", names[1]));
+        for (sign, key, (left, right)) in &found {
+            self.say(&format!("  {sign} {key}"));
+            for (sign, value) in [('-', left), ('+', right)] {
+                if let Some(value) = value {
+                    let text = Zeroizing::new(format!("      {sign} {}", value.expose_secret()));
+                    self.say(&text);
+                }
+            }
+        }
+        let same = count(comparison.same.len(), "variable");
+        self.say(&format!("{same} with the same value in both."));
+        Ok(())
+    }
+
+    /// Finds what `FILE`, `PROJECT` or `PROJECT:FILE` name.
+    fn environment(&self, workspace: &mut Workspace, text: &str) -> Result<Environment> {
+        let is_file = |text: &str| is_env_name(text.rsplit(['/', '\\']).next().unwrap_or(text));
+        let (project, file) = match text.rsplit_once(':') {
+            Some((project, file)) if is_file(file) => (Some(project), Some(file)),
+            _ if is_file(text) => (None, Some(text)),
+            _ => (Some(text), None),
+        };
+        let project = match project {
+            Some(name) => workspace.find_project(name)?,
+            None => workspace.project_at(&self.folder)?.1,
+        };
+        Ok(Environment {
+            project: project.id,
+            files: file.map(str::to_owned).into_iter().collect(),
+        })
     }
 
     fn push(&mut self, files: &[String], strict: bool, force: bool, yes: bool) -> Result<()> {
@@ -385,7 +504,7 @@ impl Context<'_> {
             } else {
                 "Stored in the vault."
             });
-        Ok(())
+        self.warn_invalid(&mut workspace, &folder, project.id)
     }
 
     fn describe(&mut self, plan: &FilePlan) {
@@ -438,7 +557,7 @@ impl Context<'_> {
             };
             self.say(&format!("{}: written{note}", pulled.file));
         }
-        Ok(())
+        self.warn_invalid(&mut workspace, &folder, project.id)
     }
 
     fn run(&mut self, files: &[String], command: &[OsString]) -> Result<i32> {
@@ -480,6 +599,13 @@ impl Context<'_> {
                 "this needs confirmation; run it in a terminal or add `--yes`",
             )),
         }
+    }
+}
+
+fn describe_invalid(invalid: &Invalid) -> String {
+    match &invalid.file {
+        Some(file) => format!("{} in {file} {}", invalid.key, invalid.issue),
+        None => format!("{} {}", invalid.key, invalid.issue),
     }
 }
 
