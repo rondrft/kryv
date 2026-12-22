@@ -12,7 +12,7 @@ fn a_panic_shows_no_data() {
         let secret = String::from("ñ-fake-secret");
         let end = secret.len();
         // Inside the first letter, which the usual message explains by quoting the text.
-        println!("{}", &secret[1..end]);
+        let _ = std::hint::black_box(&secret[1..end]);
         return;
     }
     let output = Command::new(env::current_exe().unwrap())

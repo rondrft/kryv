@@ -256,6 +256,7 @@ name = "kryv-fuzz"
 version = "0.0.0"
 dependencies = [
  "kryv-inject",
+ "kryv-platform",
  "kryv-project",
  "kryv-vault",
  "libfuzzer-sys",
