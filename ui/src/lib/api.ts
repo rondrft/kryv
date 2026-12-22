@@ -76,9 +76,39 @@ export interface Detail {
   runCommand: string;
   signal: Signal | null;
   files: EnvFile[];
+  examples: Example[];
   lastChange: { key: string; at: number } | null;
   /** The edit that can be undone. */
   lastEdit: { key: string; kind: "added" | "changed" | "deleted" } | null;
+}
+
+/** How the variables of a folder compare with its example file. */
+export interface Example {
+  example: string;
+  missing: string[];
+  extra: string[];
+  undocumented: string[];
+  /** `issue` is a sentence that starts after the name. */
+  invalid: { key: string; file: string | null; issue: string }[];
+}
+
+export interface Comparison {
+  same: string[];
+  /** Ids of the variable in each file that has it. */
+  differences: { key: string; left: string | null; right: string | null }[];
+}
+
+/** A value that a variable had until a moment. */
+export interface Version {
+  id: string;
+  until: number;
+}
+
+export interface Leaks {
+  leaks: { key: string; file: string; path: string; isTracked: boolean; commit: string | null }[];
+  /** Variables that were not searched for. */
+  skipped: string[];
+  versions: number;
 }
 
 export interface Change {
@@ -183,6 +213,15 @@ export const api = {
     invoke<void>("delete_variable", { variable, rev }),
   undoEdit: (project: string) => invoke<void>("undo_edit", { project }),
   revealValue: (variable: string) => invoke<string>("reveal_value", { variable }),
+  variableHistory: (variable: string) => invoke<Version[]>("variable_history", { variable }),
+  revealVersion: (variable: string, version: string) =>
+    invoke<string>("reveal_version", { variable, version }),
+  /** Whether the value was another one. */
+  restoreVersion: (variable: string, rev: number, version: string) =>
+    invoke<boolean>("restore_version", { variable, rev, version }),
+  /** Both are files, of one project or of two. */
+  compare: (left: string, right: string) => invoke<Comparison>("compare", { left, right }),
+  findLeaks: (project: string) => invoke<Leaks>("find_leaks", { project }),
   copyValue: (variable: string) => invoke<void>("copy_value", { variable }),
   copyRunCommand: (project: string) => invoke<void>("copy_run_command", { project }),
 

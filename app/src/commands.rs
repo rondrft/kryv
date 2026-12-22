@@ -16,8 +16,8 @@ use crate::clipboard::LIFETIME;
 use crate::error::Result;
 use crate::input::{Mode, Proof, Secret, Value};
 use crate::output::{
-    Added, ChangeView, DetailView, DetectionView, Loaded, MatchView, ProjectView, StrengthView,
-    VaultState,
+    Added, ChangeView, ComparisonView, DetailView, DetectionView, LeaksView, Loaded, MatchView,
+    ProjectView, StrengthView, VaultState, VersionView,
 };
 use crate::window;
 
@@ -56,6 +56,11 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         delete_variable,
         undo_edit,
         reveal_value,
+        variable_history,
+        reveal_version,
+        restore_version,
+        compare,
+        find_leaks,
         copy_value,
         copy_run_command,
         detections,
@@ -211,6 +216,31 @@ fn undo_edit(app: Shared<'_>, project: &str) -> Result<()> {
 #[tauri::command(async)]
 fn reveal_value(app: Shared<'_>, variable: &str) -> Result<Revealed> {
     app.reveal_value(variable).map(Revealed)
+}
+
+#[tauri::command(async)]
+fn variable_history(app: Shared<'_>, variable: &str) -> Result<Vec<VersionView>> {
+    app.variable_history(variable)
+}
+
+#[tauri::command(async)]
+fn reveal_version(app: Shared<'_>, variable: &str, version: &str) -> Result<Revealed> {
+    app.reveal_version(variable, version).map(Revealed)
+}
+
+#[tauri::command(async)]
+fn restore_version(app: Shared<'_>, variable: &str, rev: u32, version: &str) -> Result<bool> {
+    app.restore_version(variable, rev, version)
+}
+
+#[tauri::command(async)]
+fn compare(app: Shared<'_>, left: &str, right: &str) -> Result<ComparisonView> {
+    app.compare(left, right)
+}
+
+#[tauri::command(async)]
+fn find_leaks(app: Shared<'_>, project: &str) -> Result<LeaksView> {
+    app.find_leaks(project)
 }
 
 #[tauri::command(async)]

@@ -9,7 +9,15 @@
 
   const FADE = { duration: 120, easing: ease };
 
-  let { id, name }: { id: string; name: string } = $props();
+  interface Props {
+    /** The variable. */
+    id: string;
+    name: string;
+    /** A previous value, instead of the current one. */
+    version?: string;
+  }
+
+  let { id, name, version }: Props = $props();
 
   let value = $state.raw<string | null>(null);
   let timer = 0;
@@ -21,7 +29,9 @@
 
   async function toggle() {
     if (value !== null) return hide();
-    const revealed = await vault.attempt(() => api.revealValue(id));
+    const revealed = await vault.attempt(() =>
+      version ? api.revealVersion(id, version) : api.revealValue(id),
+    );
     if (revealed === undefined || document.hidden) return;
     value = revealed;
     timer = window.setTimeout(hide, VISIBLE);
@@ -63,9 +73,11 @@
   <button aria-label="{value === null ? 'Reveal' : 'Hide'} {name}" onclick={toggle}>
     {value === null ? "Reveal" : "Hide"}
   </button>
-  <button class="copy" aria-label="Copy {name}" title="Copy" onclick={copy}>
-    <Icon name="copy" size={14} />
-  </button>
+  {#if !version}
+    <button class="copy" aria-label="Copy {name}" title="Copy" onclick={copy}>
+      <Icon name="copy" size={14} />
+    </button>
+  {/if}
 </div>
 
 <style>

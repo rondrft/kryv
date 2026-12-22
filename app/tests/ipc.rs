@@ -115,6 +115,17 @@ fn malformed_ids_are_rejected_by_every_command_that_takes_one() {
         ("set_delivery", "project", json!({ "mode": "run" })),
         ("reveal_value", "variable", json!({})),
         ("copy_value", "variable", json!({})),
+        ("variable_history", "variable", json!({})),
+        ("reveal_version", "variable", json!({ "version": id })),
+        ("reveal_version", "version", json!({ "variable": id })),
+        (
+            "restore_version",
+            "version",
+            json!({ "variable": id, "rev": 1 }),
+        ),
+        ("compare", "left", json!({ "right": id })),
+        ("compare", "right", json!({ "left": id })),
+        ("find_leaks", "project", json!({})),
         ("copy_run_command", "project", json!({})),
         ("accept_detection", "project", json!({ "token": 1 })),
         (
@@ -159,6 +170,13 @@ fn well_formed_ids_of_nothing_are_not_found() {
         ("set_delivery", json!({ "project": id, "mode": "files" })),
         ("reveal_value", json!({ "variable": id })),
         ("copy_value", json!({ "variable": id })),
+        ("reveal_version", json!({ "variable": id, "version": id })),
+        (
+            "restore_version",
+            json!({ "variable": id, "rev": 1, "version": id }),
+        ),
+        ("compare", json!({ "left": id, "right": id })),
+        ("find_leaks", json!({ "project": id })),
         ("copy_run_command", json!({ "project": id })),
         ("accept_detection", json!({ "project": id, "token": 1 })),
         (
@@ -556,4 +574,101 @@ fn concurrent_commands_leave_the_vault_consistent() {
     }
     let projects = window.send("list_projects", json!({})).unwrap();
     assert_eq!(projects.as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn previous_values_are_listed_without_them_and_restored() {
+    let window = window();
+    let project = window.save_project();
+    let detail = || {
+        let arguments = json!({ "project": project });
+        window.send("project_detail", arguments).unwrap()["files"][0]["variables"][0].clone()
+    };
+    let id = detail()["id"].clone();
+    let history = || window.send("variable_history", json!({ "variable": id }));
+    assert_eq!(history().unwrap(), json!([]));
+    let arguments = json!({ "variable": id, "rev": detail()["rev"], "value": "fake-new" });
+    window.send("edit_variable", arguments).unwrap();
+    let versions = history().unwrap();
+    assert_eq!(versions.as_array().unwrap().len(), 1);
+    assert!(!versions.to_string().contains("fake"));
+
+    let version = &versions[0]["id"];
+    let arguments = json!({ "variable": id, "version": version });
+    let value = window.send("reveal_version", arguments).unwrap();
+    assert_eq!(value, "fake-value");
+    let restore = json!({ "variable": id, "rev": detail()["rev"], "version": version });
+    let is_changed = window.send("restore_version", restore.clone()).unwrap();
+    assert_eq!(is_changed, true);
+    let is_changed = window.send("restore_version", restore.clone()).unwrap();
+    assert_eq!(is_changed, false, "it already has that value");
+    let reveal = || window.send("reveal_value", json!({ "variable": id }));
+    assert_eq!(reveal().unwrap(), "fake-value");
+    window
+        .send("undo_edit", json!({ "project": project }))
+        .unwrap();
+    assert_eq!(reveal().unwrap(), "fake-new");
+    let error = window.send("restore_version", restore).unwrap_err();
+    assert_eq!(error["kind"], "stale");
+}
+
+#[test]
+fn comparisons_examples_and_leaks_have_no_values() {
+    let window = window();
+    let folder = window.machine.dir.path().join("shop");
+    let project = window.add_project();
+    fs::write(folder.join(".env"), "A=fake-Value-1\nPORT=fake-port\n").unwrap();
+    fs::write(folder.join(".env.local"), "A=fake-Value-2\nB=fake-b\n").unwrap();
+    fs::write(
+        folder.join(".env.example"),
+        "# @type=port\nPORT=\n# Needed\nC=\n",
+    )
+    .unwrap();
+    fs::write(folder.join("notes.txt"), "it was fake-Value-1").unwrap();
+    let status = std::process::Command::new("git")
+        .args(["add", "notes.txt"])
+        .current_dir(&folder)
+        .status();
+    assert!(status.unwrap().success());
+    let arguments = json!({ "project": project, "replace": false });
+    window.send("preview_save", arguments).unwrap();
+    window
+        .send("save_to_vault", json!({ "project": project }))
+        .unwrap();
+
+    let detail = window
+        .send("project_detail", json!({ "project": project }))
+        .unwrap();
+    let example = &detail["examples"][0];
+    assert_eq!(example["example"], ".env.example");
+    assert_eq!(example["missing"], json!(["C"]));
+    assert_eq!(example["extra"], json!(["A", "B"]));
+    assert_eq!(example["invalid"][0]["key"], "PORT");
+    assert_eq!(example["invalid"][0]["file"], ".env");
+
+    let files = &detail["files"];
+    let arguments = json!({ "left": files[0]["id"], "right": files[1]["id"] });
+    let comparison = window.send("compare", arguments).unwrap();
+    let keys: Vec<_> = comparison["differences"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| (&it["key"], it["left"].is_string(), it["right"].is_string()))
+        .collect();
+    let expected = [
+        (&json!("A"), true, true),
+        (&json!("B"), false, true),
+        (&json!("PORT"), true, false),
+    ];
+    assert_eq!(keys, expected);
+
+    let leaks = window
+        .send("find_leaks", json!({ "project": project }))
+        .unwrap();
+    assert_eq!(leaks["leaks"].as_array().unwrap().len(), 1);
+    assert_eq!(leaks["leaks"][0]["path"], "notes.txt");
+    assert_eq!(leaks["leaks"][0]["isTracked"], true);
+    for response in [&detail, &comparison, &leaks] {
+        assert!(!response.to_string().contains("fake-"), "{response}");
+    }
 }

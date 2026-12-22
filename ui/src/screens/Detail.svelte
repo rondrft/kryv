@@ -1,13 +1,15 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import CompareDialog from "../components/CompareDialog.svelte";
   import Choice from "../components/Choice.svelte";
   import Dialog from "../components/Dialog.svelte";
   import Folder from "../components/Folder.svelte";
   import Icon from "../components/Icon.svelte";
+  import LeaksDialog from "../components/LeaksDialog.svelte";
   import ThemeToggle from "../components/ThemeToggle.svelte";
   import Value from "../components/Value.svelte";
   import VariableDialog from "../components/VariableDialog.svelte";
-  import { api, type Change, type Detail, type EnvFile, type Mode, type Variable } from "../lib/api";
+  import { api, type Change, type Detail, type EnvFile, type Leaks, type Mode, type Variable } from "../lib/api";
   import { slider } from "../lib/motion";
   import { ago, count, list, matchedBy } from "../lib/text";
   import { vault } from "../lib/vault.svelte";
@@ -21,6 +23,9 @@
   let conflict = $state.raw<{ kind: "disk" | "vault"; details: string[] } | null>(null);
 
   let editing = $state.raw<{ file: EnvFile; variable?: Variable } | null>(null);
+  let comparing = $state.raw<EnvFile | null>(null);
+  let leaks = $state.raw<Leaks | null>(null);
+  let isSearching = $state(false);
   let opener: HTMLElement | undefined;
   let addButton = $state<HTMLButtonElement>();
 
@@ -50,6 +55,17 @@
       return { tone: "warning", text: `${list(affected)} on disk differs from the vault` };
     return { tone: "good", text: "Files on disk match the vault" };
   });
+
+  /** The panels about the example files. The table already shows what is missing if it is all. */
+  const examples = $derived(
+    (detail?.examples ?? [])
+      .map((example) => ({
+        ...example,
+        missing: project?.status === "missing" ? [] : example.missing,
+        invalid: example.invalid.filter(({ file }) => file !== null),
+      }))
+      .filter((it) => [it.missing, it.extra, it.undocumented, it.invalid].some((all) => all.length)),
+  );
 
   async function load() {
     const loaded = await vault.attempt(
@@ -132,6 +148,12 @@
     await tick();
     // The dialog may have left before the button of a deleted variable did.
     if (document.activeElement === document.body) refocus();
+  }
+
+  async function findLeaks() {
+    isSearching = true;
+    leaks = (await vault.attempt(() => api.findLeaks(id))) ?? null;
+    isSearching = false;
   }
 
   const undo = () => act(() => api.undoEdit(id), "Last change undone");
@@ -217,6 +239,7 @@
                 Undo
               </button>
             {/if}
+            <button class="tool" onclick={() => (comparing = file)}>Compare…</button>
             <button class="tool" bind:this={addButton} onclick={(event) => edit(event, file)}>
               <Icon name="plus" size={15} />
               Add variable
@@ -359,6 +382,41 @@
           </p>
         </section>
       {/if}
+      {#each examples as example (example.example)}
+        <section class="card side">
+          <h2>Compared with {example.example}</h2>
+          {#each example.invalid as { key, file, issue } (`${file} ${key}`)}
+            <p class="state warning">
+              <Icon name="warning" size={16} />
+              <span><span class="mono">{key}</span> of {file} {issue}</span>
+            </p>
+          {/each}
+          {#if example.missing.length}
+            <p class="state warning">
+              <Icon name="warning" size={16} />
+              <span>Missing here: {list(example.missing)}</span>
+            </p>
+          {/if}
+          {#if example.extra.length}
+            <p class="muted">Not in the example: {list(example.extra)}</p>
+          {/if}
+          {#if example.undocumented.length}
+            <p class="muted">Without a description: {list(example.undocumented)}</p>
+          {/if}
+        </section>
+      {/each}
+      {#if detail.files.length && project.folder}
+        <section class="card side">
+          <h2>Leaked values</h2>
+          <p class="muted">
+            Looks for the values of this project in its git repository, history included. Nothing
+            leaves this computer.
+          </p>
+          <button class="button" disabled={isSearching} onclick={findLeaks}>
+            {isSearching ? "Searching…" : "Search the repository"}
+          </button>
+        </section>
+      {/if}
     </aside>
   </div>
 {/if}
@@ -367,6 +425,10 @@
   {#key editing}
     <VariableDialog {...editing} onclose={() => (editing = null)} ondone={edited} ongone={refocus} />
   {/key}
+{:else if comparing}
+  <CompareDialog project={id} file={comparing} onclose={() => (comparing = null)} />
+{:else if leaks}
+  <LeaksDialog report={leaks} onclose={() => (leaks = null)} />
 {:else if review}
   <Dialog
     title={changes.length ? "Save these changes to the vault?" : "Nothing to save"}

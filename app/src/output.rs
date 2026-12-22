@@ -1,9 +1,10 @@
-//! What the interface receives. Only [`crate::App::reveal_value`] and
-//! [`crate::App::create_vault`] return secrets, and they return a single one.
+//! What the interface receives. Only [`crate::App::reveal_value`],
+//! [`crate::App::reveal_version`] and [`crate::App::create_vault`] return secrets, and they return a
+//! single one.
 
 use kryv_core::{
-    Delivery, Detail, Edit, EditKind, FileState, PushPlan, Signal, Status, Strength, Summary,
-    display_text,
+    Comparison, Delivery, Detail, Edit, EditKind, ExampleReport, FileState, LeakReport, PushPlan,
+    Signal, Status, Strength, Summary, display_text,
 };
 use serde::Serialize;
 
@@ -96,6 +97,8 @@ pub struct DetailView {
     pub run_command: String,
     pub signal: Option<&'static str>,
     pub files: Vec<FileView>,
+    /// What the example files of the folder say about the variables.
+    pub examples: Vec<ExampleView>,
     pub last_change: Option<LastChange>,
     /// The edit that can be undone.
     pub last_edit: Option<EditView>,
@@ -174,6 +177,12 @@ impl From<Detail> for DetailView {
         });
         Self {
             files: files.collect(),
+            examples: detail
+                .examples
+                .iter()
+                .filter(|report| !report.is_empty())
+                .map(Into::into)
+                .collect(),
             stack: detail.stack.map(|stack| stack.label),
             setting: detail.stack.and_then(|stack| stack.setting),
             run_command: run_command(detail.stack.map(|stack| stack.start)),
@@ -184,6 +193,120 @@ impl From<Detail> for DetailView {
             }),
             last_edit: None,
             project: detail.summary.into(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExampleView {
+    /// The example file, from the folder of the project.
+    pub example: String,
+    pub missing: Vec<String>,
+    pub extra: Vec<String>,
+    pub undocumented: Vec<String>,
+    pub invalid: Vec<InvalidView>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct InvalidView {
+    pub key: String,
+    pub file: Option<String>,
+    /// What is wrong, to follow the name.
+    pub issue: String,
+}
+
+impl From<&ExampleReport> for ExampleView {
+    fn from(report: &ExampleReport) -> Self {
+        let example = match report.folder.as_str() {
+            "" => ".env.example".to_owned(),
+            folder => format!("{folder}/.env.example"),
+        };
+        let invalid = report.invalid.iter().map(|invalid| InvalidView {
+            key: display_text(&invalid.key),
+            file: invalid.file.as_deref().map(display_text),
+            issue: display_text(&invalid.issue.to_string()),
+        });
+        Self {
+            example: display_text(&example),
+            missing: shown(&report.missing),
+            extra: shown(&report.extra),
+            undocumented: shown(&report.undocumented),
+            invalid: invalid.collect(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct ComparisonView {
+    /// Names with the same value in both files.
+    pub same: Vec<String>,
+    pub differences: Vec<DifferenceView>,
+}
+
+/// A variable that is not the same in both files, with its id in each one that has it.
+#[derive(Debug, Serialize)]
+pub struct DifferenceView {
+    pub key: String,
+    pub left: Option<String>,
+    pub right: Option<String>,
+}
+
+impl From<Comparison> for ComparisonView {
+    fn from(comparison: Comparison) -> Self {
+        let differences = comparison.differences.iter().map(|it| DifferenceView {
+            key: display_text(&it.key),
+            left: it.left.map(|id| id.to_string()),
+            right: it.right.map(|id| id.to_string()),
+        });
+        Self {
+            same: shown(&comparison.same),
+            differences: differences.collect(),
+        }
+    }
+}
+
+/// A value that a variable had.
+#[derive(Debug, Serialize)]
+pub struct VersionView {
+    pub id: String,
+    /// Until when it had it, in Unix milliseconds.
+    pub until: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LeaksView {
+    pub leaks: Vec<LeakView>,
+    pub skipped: Vec<String>,
+    pub versions: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeakView {
+    pub key: String,
+    pub file: String,
+    pub path: String,
+    pub is_tracked: bool,
+    /// The first commit that has it, with its date.
+    pub commit: Option<String>,
+}
+
+impl From<LeakReport> for LeaksView {
+    fn from(report: LeakReport) -> Self {
+        let leaks = report.leaks.iter().map(|leak| LeakView {
+            key: display_text(&leak.key),
+            file: display_text(&leak.file),
+            path: display_text(&leak.path),
+            is_tracked: leak.is_tracked,
+            commit: leak
+                .commit
+                .as_ref()
+                .map(|(id, date)| display_text(&format!("{id} of {date}"))),
+        });
+        Self {
+            leaks: leaks.collect(),
+            skipped: shown(&report.skipped),
+            versions: report.versions,
         }
     }
 }

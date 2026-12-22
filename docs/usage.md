@@ -205,6 +205,10 @@ stops instead of overwriting them.
 Descriptions are stored with the variable. They become a comment only when Kryv adds a variable to a file
 that did not have it. A variable cannot be renamed; add another one and delete the first.
 
+The screen of a project also shows what does not agree with `.env.example`, compares a file with another
+of the same project or of any other, and searches the repository for leaked values. The previous values
+of a variable are in its Edit dialog. Those of a deleted one only in `kryv history`.
+
 On Windows 11 the window is translucent. The Security screen has an Appearance section to choose the
 material, Acrylic or Mica Alt, or solid colors. Kryv also uses solid colors on Windows 10 and while
 "Transparency effects" is off in the Windows settings. These choices and the theme are kept in

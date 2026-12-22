@@ -15,8 +15,8 @@ use crate::clipboard::{self, CopiedValue};
 use crate::error::{Failure, Kind, Result};
 use crate::input::{Mode, Proof};
 use crate::output::{
-    Added, ChangeView, DetailView, DetectionView, FolderView, Loaded, MatchView, Named,
-    ProjectView, StrengthView, VaultState, changes, shown, signal,
+    Added, ChangeView, ComparisonView, DetailView, DetectionView, FolderView, LeaksView, Loaded,
+    MatchView, Named, ProjectView, StrengthView, VaultState, VersionView, changes, shown, signal,
 };
 
 /// How deep a watched folder is searched for projects.
@@ -381,6 +381,56 @@ impl App {
     pub fn reveal_value(&self, variable: &str) -> Result<SecretString> {
         let id: VariableId = variable.parse()?;
         Ok(self.open(&self.inner())?.reveal(id)?)
+    }
+
+    /// Lists when a variable had other values, without the values.
+    pub fn variable_history(&self, variable: &str) -> Result<Vec<VersionView>> {
+        let id = variable.parse()?;
+        let versions = self.open(&self.inner())?.history(id)?.into_iter();
+        Ok(versions
+            .map(|version| VersionView {
+                id: version.id.to_string(),
+                until: version.until,
+            })
+            .collect())
+    }
+
+    /// Returns one previous value for the user to see.
+    pub fn reveal_version(&self, variable: &str, version: &str) -> Result<SecretString> {
+        let (id, version) = (variable.parse()?, version.parse()?);
+        Ok(self.open(&self.inner())?.reveal_version(id, version)?)
+    }
+
+    /// Gives a variable that is still at `rev` a value that it had. Returns whether it changed.
+    pub fn restore_version(&self, variable: &str, rev: u32, version: &str) -> Result<bool> {
+        let (id, version) = (variable.parse()?, version.parse()?);
+        let mut inner = self.inner();
+        let edit = self.open(&inner)?.restore_version(id, rev, version)?;
+        let is_changed = edit.is_some();
+        if is_changed {
+            inner.edit = edit;
+        }
+        Ok(is_changed)
+    }
+
+    /// Compares two files of the vault, of one project or of two.
+    pub fn compare(&self, left: &str, right: &str) -> Result<ComparisonView> {
+        let (left, right) = (left.parse()?, right.parse()?);
+        let mut workspace = self.open(&self.inner())?;
+        let left = workspace.environment(left)?;
+        let right = workspace.environment(right)?;
+        Ok(workspace.compare(&left, &right)?.into())
+    }
+
+    /// Looks for the values of a project in its repository.
+    pub fn find_leaks(&self, project: &str) -> Result<LeaksView> {
+        let id = project.parse()?;
+        let mut workspace = self.open(&self.inner())?;
+        let (folder, _) = workspace.folder_of(id)?;
+        let search = workspace.leak_search(&folder, id)?;
+        // It may take long, and meanwhile the vault has to be able to lock itself.
+        drop(workspace);
+        Ok(search.run()?.into())
     }
 
     /// Copies one value without showing it to the interface.

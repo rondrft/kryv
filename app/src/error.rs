@@ -80,6 +80,7 @@ impl From<Error> for Failure {
             | Error::NoFolder(_)
             | Error::FileNotInVault(_)
             | Error::FileNotOnDisk(_)
+            | Error::VariableNotFound(_)
             | Error::Vault(VaultError::NotFound) => Kind::NotFound,
             Error::DuplicateVariable(_) => Kind::Duplicate,
             Error::Inject(InjectError::InvalidKey(_) | InjectError::InvalidValue(_)) => {

@@ -1,6 +1,7 @@
 import { render } from "svelte/server";
 import { expect, test } from "vitest";
 import { Draft } from "../lib/draft.svelte";
+import LeaksDialog from "./LeaksDialog.svelte";
 import ValueEditor from "./ValueEditor.svelte";
 import VariableDialog from "./VariableDialog.svelte";
 
@@ -39,4 +40,17 @@ test("the value is never part of the markup", () => {
     expect(body).not.toContain("fake");
   }
   draft.clear();
+});
+
+test("leaks say where the values are and what to do", () => {
+  const leak = { key: "A", file: ".env", path: "a.js", isTracked: false, commit: "abc of 2026-01-01" };
+  const report = { leaks: [leak], skipped: ["B"], versions: 3 };
+  const { body } = render(LeaksDialog, { props: { report, onclose: ignore } });
+  expect(body).toContain("only in the history, since abc of 2026-01-01");
+  expect(body).toContain("Change these values");
+  expect(body).toContain("in the example file: B");
+  const clean = { leaks: [], skipped: [], versions: 3 };
+  const { body: other } = render(LeaksDialog, { props: { report: clean, onclose: ignore } });
+  expect(other).toContain("None of them is in 3 versions");
+  expect(other).toContain(">Close</button>");
 });

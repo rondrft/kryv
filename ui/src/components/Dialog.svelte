@@ -6,7 +6,7 @@
     title: string;
     onclose: () => void;
     children: Snippet;
-    actions: Snippet;
+    actions?: Snippet;
   }
 
   let { title, onclose, children, actions }: Props = $props();
@@ -31,8 +31,8 @@
     <h2 id="dialog-title">{title}</h2>
     <div class="body muted">{@render children()}</div>
     <footer>
-      <button class="button" onclick={onclose}>Cancel</button>
-      {@render actions()}
+      <button class="button" onclick={onclose}>{actions ? "Cancel" : "Close"}</button>
+      {@render actions?.()}
     </footer>
   </section>
 </dialog>

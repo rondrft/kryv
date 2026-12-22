@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { api, type EnvFile, type Failure, type Variable } from "../lib/api";
+  import { api, type EnvFile, type Failure, type Variable, type Version } from "../lib/api";
   import { Draft, isName } from "../lib/draft.svelte";
+  import { ago } from "../lib/text";
   import { vault } from "../lib/vault.svelte";
   import Dialog from "./Dialog.svelte";
+  import Value from "./Value.svelte";
   import ValueEditor from "./ValueEditor.svelte";
 
   interface Props {
@@ -29,6 +31,7 @@
   let description = $state(original?.description ?? "");
   let isBusy = $state(false);
   let isDeleting = $state(false);
+  let versions = $state.raw<Version[] | null>(null);
   let error = $state("");
   const draft = new Draft(() => editor?.conceal());
   if (!original) draft.replace();
@@ -75,6 +78,19 @@
     void run(() => api.deleteVariable(id, rev), `${key} deleted from the vault`);
   }
 
+  async function showHistory() {
+    if (!original) return;
+    error = "";
+    versions = (await vault.attempt(() => api.variableHistory(original.id), fail)) ?? null;
+  }
+
+  function restore(version: Version) {
+    if (!original) return;
+    const { id, rev, key } = original;
+    const action = async () => void (await api.restoreVersion(id, rev, version.id));
+    void run(action, `${key} has its previous value again`);
+  }
+
   async function reveal() {
     if (!original) return undefined;
     error = "";
@@ -92,6 +108,21 @@
     {#snippet actions()}
       <button class="button primary" disabled={isBusy} onclick={remove}>Delete</button>
     {/snippet}
+  </Dialog>
+{:else if original && versions}
+  <Dialog title="Previous values of {original.key}" onclose={() => (versions = null)}>
+    {#each versions as version (version.id)}
+      <div class="version">
+        <span title={new Date(version.until).toLocaleString()}>
+          Until {ago(version.until, Date.now())}
+        </span>
+        <Value id={original.id} name="the value until {ago(version.until, Date.now())}" version={version.id} />
+        <button class="button" disabled={isBusy} onclick={() => restore(version)}>Restore</button>
+      </div>
+    {:else}
+      <p>It never had another value.</p>
+    {/each}
+    {#if error}<p class="error-text" role="alert">{error}</p>{/if}
   </Dialog>
 {:else}
   <Dialog title={original ? `Edit ${original.key}` : `Add a variable to ${fileName}`} {onclose}>
@@ -129,6 +160,7 @@
     </form>
     {#snippet actions()}
       {#if original}
+        <button class="button" disabled={isBusy} onclick={showHistory}>History…</button>
         <button class="button" disabled={isBusy} onclick={() => (isDeleting = true)}>
           Delete…
         </button>
@@ -145,6 +177,13 @@
     display: grid;
     gap: 18px;
     padding-top: 6px;
+  }
+
+  .version {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
   }
 
   .mono {

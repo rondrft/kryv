@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use kryv_vault::{ProjectId, VariableId};
+use kryv_vault::{EnvFileId, ProjectId, VariableId};
 use secrecy::ExposeSecret;
 
 use crate::{Result, Workspace};
@@ -38,6 +38,15 @@ pub struct Comparison {
 }
 
 impl Workspace {
+    /// The environment that a single file is.
+    pub fn environment(&mut self, file: EnvFileId) -> Result<Environment> {
+        let file = self.vault.env_files().get(file)?;
+        Ok(Environment {
+            project: file.project_id,
+            files: vec![file.data.path],
+        })
+    }
+
     /// Compares two environments, of one project or of two.
     pub fn compare(&mut self, left: &Environment, right: &Environment) -> Result<Comparison> {
         let left = self.merged(left.project, &left.files)?;
