@@ -27,3 +27,7 @@ pub(crate) fn delete_secret(_: &str) -> io::Result<()> {
 pub(crate) fn leave_ctrl_c_to_children() -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
+
+pub(crate) fn restrict_dll_search() -> io::Result<()> {
+    Ok(())
+}

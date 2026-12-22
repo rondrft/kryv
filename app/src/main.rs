@@ -6,5 +6,6 @@
 use std::process::ExitCode;
 
 fn main() -> tauri::Result<ExitCode> {
+    kryv_platform::restrict_dll_search()?;
     kryv_app::run()
 }

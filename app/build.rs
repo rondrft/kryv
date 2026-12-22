@@ -34,6 +34,10 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc") {
+        // LOAD_LIBRARY_SEARCH_SYSTEM32, for the DLLs that load before `main` can restrict the search.
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
     let manifest = AppManifest::new().commands(COMMANDS);
     let attributes = Attributes::new().app_manifest(manifest);
     if let Err(error) = tauri_build::try_build(attributes) {

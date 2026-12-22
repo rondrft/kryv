@@ -21,6 +21,9 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
+use windows_sys::Win32::System::LibraryLoader::{
+    LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::core::BOOL;
 use zeroize::{Zeroize, Zeroizing};
@@ -184,6 +187,11 @@ pub(crate) fn leave_ctrl_c_to_children() -> io::Result<()> {
     // A handler rather than the "ignore" flag, because children would inherit the flag.
     // SAFETY: the handler is a static function that only looks at its argument.
     check(unsafe { SetConsoleCtrlHandler(Some(swallow_ctrl_c), 1) })
+}
+
+pub(crate) fn restrict_dll_search() -> io::Result<()> {
+    // SAFETY: the call takes only flags.
+    check(unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) })
 }
 
 extern "system" fn swallow_ctrl_c(event: u32) -> BOOL {

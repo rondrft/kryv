@@ -49,6 +49,9 @@ control the session of a user whose vault is unlocked.
   logon session, and all it does is what Quit does in the menu. It never opens the vault.
 - **Uninstalling.** "Delete my vault and settings" deletes Kryv's own files by name, and the
   settings folder without entering links or junctions, so nothing outside those folders is removed.
+- **Planted DLLs.** The application and `kryv` load the DLLs they name from System32 only, never from
+  their own folder, the current folder or `PATH`. This holds for the imports that Windows resolves
+  before the program starts, set when it is linked, and for those loaded later.
 - **Vaults from a newer version.** Kryv refuses to open them, and does not write to the file.
 - **Files that are not vaults.** Kryv reads the first 100 bytes before giving a file to SQLite. If
   they do not identify a vault, it refuses the file and creates nothing next to it.
