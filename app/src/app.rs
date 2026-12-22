@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use kryv_core::{
-    Credential, Delivery, Error, Found, Kryv, Match, OldKey, ProjectId, RecoveryKey, Review,
+    Credential, Delivery, Edit, Error, Found, Kryv, Match, OldKey, ProjectId, RecoveryKey, Review,
     Signal, Suggestion, VariableId, VaultError, Watcher, Workspace, password_strength,
 };
 use secrecy::{ExposeSecret, SecretString};
@@ -22,6 +22,9 @@ use crate::output::{
 const DEPTH: u32 = 3;
 /// Most folders that can be loaded at once, far above any real vault.
 const MAX_LOADS: usize = 500;
+/// Longest name and description of a variable, in bytes.
+const MAX_KEY: usize = 256;
+const MAX_DESCRIPTION: usize = 1024;
 
 /// What the application tells the interface without being asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +57,8 @@ struct Inner {
     dismissed: HashSet<PathBuf>,
     announced: HashSet<PathBuf>,
     backup: Option<PathBuf>,
+    /// The last edit of a variable, which can be undone. Holds no value.
+    edit: Option<Edit>,
     /// Lets the user choose a new password right after using the recovery key.
     recovery: Option<RecoveryKey>,
     watcher: Option<Watcher>,
@@ -71,6 +76,7 @@ impl App {
                 dismissed: HashSet::new(),
                 announced: HashSet::new(),
                 backup: None,
+                edit: None,
                 recovery: None,
                 watcher: None,
             }),
@@ -189,7 +195,11 @@ impl App {
     /// Describes a project.
     pub fn project_detail(&self, project: &str) -> Result<DetailView> {
         let id = project.parse()?;
-        Ok(self.peek(&self.inner())?.detail(id)?.into())
+        let inner = self.inner();
+        let mut detail = DetailView::from(self.peek(&inner)?.detail(id)?);
+        let edit = inner.edit.as_ref().filter(|edit| edit.project == id);
+        detail.last_edit = edit.map(Into::into);
+        Ok(detail)
     }
 
     /// Adds a folder that the user chose in a system dialog.
@@ -282,7 +292,10 @@ impl App {
         if plan.review() != review {
             return Err(Failure::stale());
         }
-        Ok(workspace.push(&plan)?)
+        workspace.push(&plan)?;
+        // Undoing it would take back a part of what was saved now.
+        inner.edit = None;
+        Ok(())
     }
 
     /// Writes the files of a project. Returns how many were written.
@@ -301,6 +314,66 @@ impl App {
             Mode::Run => Delivery::Run,
         };
         Ok(self.open(&self.inner())?.set_delivery(id, delivery)?)
+    }
+
+    /// Adds a variable to a file of the vault.
+    pub fn add_variable(
+        &self,
+        file: &str,
+        key: &str,
+        value: &SecretString,
+        description: &str,
+    ) -> Result<()> {
+        let file = file.parse()?;
+        if key.len() > MAX_KEY {
+            return Err(Failure::invalid("name"));
+        }
+        check_description(description)?;
+        let mut inner = self.inner();
+        let edit = self
+            .open(&inner)?
+            .add_variable(file, key, value, description)?;
+        inner.edit = Some(edit);
+        Ok(())
+    }
+
+    /// Changes what is given of a variable that is still at `rev`.
+    pub fn edit_variable(
+        &self,
+        variable: &str,
+        rev: u32,
+        value: Option<&SecretString>,
+        description: Option<&str>,
+    ) -> Result<()> {
+        let id = variable.parse()?;
+        check_description(description.unwrap_or_default())?;
+        let mut inner = self.inner();
+        let edit = self
+            .open(&inner)?
+            .edit_variable(id, rev, value, description)?;
+        if edit.is_some() {
+            inner.edit = edit;
+        }
+        Ok(())
+    }
+
+    /// Deletes a variable that is still at `rev`.
+    pub fn delete_variable(&self, variable: &str, rev: u32) -> Result<()> {
+        let id = variable.parse()?;
+        let mut inner = self.inner();
+        let edit = self.open(&inner)?.delete_variable(id, rev)?;
+        inner.edit = Some(edit);
+        Ok(())
+    }
+
+    /// Undoes the last edit, if it was in this project.
+    pub fn undo_edit(&self, project: &str) -> Result<()> {
+        let id = project.parse()?;
+        let mut inner = self.inner();
+        let mut workspace = self.open(&inner)?;
+        let edit = inner.edit.take_if(|edit| edit.project == id);
+        // Taken even if it fails, because it would fail again.
+        Ok(workspace.undo(&edit.ok_or_else(Failure::stale)?)?)
     }
 
     /// Returns one value for the user to see.
@@ -493,6 +566,7 @@ impl App {
         self.copied.clear();
         inner.reviews.clear();
         inner.folders.clear();
+        inner.edit = None;
         inner.recovery = None;
         inner.watcher = None;
     }
@@ -578,6 +652,13 @@ impl Inner {
         });
         single.collect()
     }
+}
+
+fn check_description(text: &str) -> Result<()> {
+    if text.len() > MAX_DESCRIPTION {
+        return Err(Failure::invalid("description"));
+    }
+    Ok(())
 }
 
 fn parse_recovery(text: &SecretString) -> Result<RecoveryKey> {

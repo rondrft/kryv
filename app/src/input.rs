@@ -9,6 +9,9 @@ use zeroize::Zeroize;
 /// Longest password or recovery key accepted, in bytes. Far above any real one.
 const MAX_SECRET: usize = 1024;
 
+/// Longest value of a variable accepted, in bytes. Enough for a chain of certificates.
+const MAX_VALUE: usize = 64 * 1024;
+
 /// A password or recovery key.
 pub struct Secret(pub SecretString);
 
@@ -20,31 +23,50 @@ impl fmt::Debug for Secret {
 
 impl<'de> Deserialize<'de> for Secret {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct SecretVisitor;
+        let visitor = SecretVisitor { max: MAX_SECRET };
+        deserializer.deserialize_string(visitor).map(Self)
+    }
+}
 
-        impl Visitor<'_> for SecretVisitor {
-            type Value = Secret;
+/// The value of a variable.
+pub struct Value(pub SecretString);
 
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(f, "a text of at most {MAX_SECRET} bytes")
-            }
+impl fmt::Debug for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Value")
+    }
+}
 
-            fn visit_str<E: Error>(self, text: &str) -> Result<Secret, E> {
-                // The default error would repeat the text.
-                if text.len() > MAX_SECRET {
-                    return Err(E::custom("the text is too long"));
-                }
-                Ok(Secret(SecretString::from(text)))
-            }
+impl<'de> Deserialize<'de> for Value {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let visitor = SecretVisitor { max: MAX_VALUE };
+        deserializer.deserialize_string(visitor).map(Self)
+    }
+}
 
-            fn visit_string<E: Error>(self, mut text: String) -> Result<Secret, E> {
-                let secret = self.visit_str(&text);
-                text.zeroize();
-                secret
-            }
+struct SecretVisitor {
+    max: usize,
+}
+
+impl Visitor<'_> for SecretVisitor {
+    type Value = SecretString;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a text of at most {} bytes", self.max)
+    }
+
+    fn visit_str<E: Error>(self, text: &str) -> Result<SecretString, E> {
+        // The default error would repeat the text.
+        if text.len() > self.max {
+            return Err(E::custom("the text is too long"));
         }
+        Ok(SecretString::from(text))
+    }
 
-        deserializer.deserialize_string(SecretVisitor)
+    fn visit_string<E: Error>(self, mut text: String) -> Result<SecretString, E> {
+        let secret = self.visit_str(&text);
+        text.zeroize();
+        secret
     }
 }
 

@@ -14,7 +14,7 @@ use crate::app::App;
 use crate::appearance::{Appearance, SavedAppearance};
 use crate::clipboard::LIFETIME;
 use crate::error::Result;
-use crate::input::{Mode, Proof, Secret};
+use crate::input::{Mode, Proof, Secret, Value};
 use crate::output::{
     Added, ChangeView, DetailView, DetectionView, Loaded, MatchView, ProjectView, StrengthView,
     VaultState,
@@ -51,6 +51,10 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         save_to_vault,
         write_files,
         set_delivery,
+        add_variable,
+        edit_variable,
+        delete_variable,
+        undo_edit,
         reveal_value,
         copy_value,
         copy_run_command,
@@ -168,6 +172,40 @@ fn write_files(app: Shared<'_>, project: &str, overwrite: bool) -> Result<usize>
 #[tauri::command(async)]
 fn set_delivery(app: Shared<'_>, project: &str, mode: Mode) -> Result<()> {
     app.set_delivery(project, mode)
+}
+
+#[tauri::command(async)]
+fn add_variable(
+    app: Shared<'_>,
+    file: &str,
+    key: &str,
+    value: Value,
+    description: &str,
+) -> Result<()> {
+    app.add_variable(file, key, &value.0, description)
+}
+
+/// Leaves alone what is missing.
+#[tauri::command(async)]
+fn edit_variable(
+    app: Shared<'_>,
+    variable: &str,
+    rev: u32,
+    value: Option<Value>,
+    description: Option<&str>,
+) -> Result<()> {
+    let value = value.as_ref().map(|value| &value.0);
+    app.edit_variable(variable, rev, value, description)
+}
+
+#[tauri::command(async)]
+fn delete_variable(app: Shared<'_>, variable: &str, rev: u32) -> Result<()> {
+    app.delete_variable(variable, rev)
+}
+
+#[tauri::command(async)]
+fn undo_edit(app: Shared<'_>, project: &str) -> Result<()> {
+    app.undo_edit(project)
 }
 
 #[tauri::command(async)]

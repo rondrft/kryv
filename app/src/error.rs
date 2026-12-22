@@ -1,4 +1,4 @@
-use kryv_core::{Error, MalformedId, VaultError};
+use kryv_core::{Error, InjectError, MalformedId, VaultError};
 use serde::Serialize;
 
 /// Result of a command.
@@ -16,6 +16,8 @@ pub enum Kind {
     WeakPassword,
     /// The input is malformed or out of range.
     Invalid,
+    /// The file already has a variable with that name.
+    Duplicate,
     /// Something does not exist any more.
     NotFound,
     /// Files on disk were edited.
@@ -79,6 +81,10 @@ impl From<Error> for Failure {
             | Error::FileNotInVault(_)
             | Error::FileNotOnDisk(_)
             | Error::Vault(VaultError::NotFound) => Kind::NotFound,
+            Error::DuplicateVariable(_) => Kind::Duplicate,
+            Error::Inject(InjectError::InvalidKey(_) | InjectError::InvalidValue(_)) => {
+                Kind::Invalid
+            }
             Error::DiskChanged(_) => Kind::DiskChanged,
             Error::VaultChanged(_) => Kind::VaultChanged,
             Error::ChangedMeanwhile | Error::Vault(VaultError::Conflict { .. }) => Kind::Stale,

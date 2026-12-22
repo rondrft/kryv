@@ -1,7 +1,9 @@
 //! What the interface receives. Only [`crate::App::reveal_value`] and
 //! [`crate::App::create_vault`] return secrets, and they return a single one.
 
-use kryv_core::{Delivery, Detail, FileState, PushPlan, Signal, Status, Strength, Summary};
+use kryv_core::{
+    Delivery, Detail, Edit, EditKind, FileState, PushPlan, Signal, Status, Strength, Summary,
+};
 use serde::Serialize;
 
 use crate::input::Mode;
@@ -92,6 +94,28 @@ pub struct DetailView {
     pub signal: Option<&'static str>,
     pub files: Vec<FileView>,
     pub last_change: Option<LastChange>,
+    /// The edit that can be undone.
+    pub last_edit: Option<EditView>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EditView {
+    pub key: String,
+    /// One of `added`, `changed`, `deleted`.
+    pub kind: &'static str,
+}
+
+impl From<&Edit> for EditView {
+    fn from(edit: &Edit) -> Self {
+        Self {
+            key: edit.key.clone(),
+            kind: match edit.kind {
+                EditKind::Added => "added",
+                EditKind::Changed(_) => "changed",
+                EditKind::Deleted => "deleted",
+            },
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -103,6 +127,7 @@ pub struct LastChange {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileView {
+    pub id: String,
     pub name: String,
     /// One of `same`, `onlyInVault`, `diskChanged`, `vaultChanged`, or nothing without a folder.
     pub state: Option<&'static str>,
@@ -113,6 +138,7 @@ pub struct FileView {
 #[derive(Debug, Serialize)]
 pub struct VariableView {
     pub id: String,
+    pub rev: u32,
     pub key: String,
     pub description: Option<String>,
 }
@@ -131,10 +157,12 @@ impl From<Detail> for DetailView {
             };
             let variables = file.variables.into_iter().map(|variable| VariableView {
                 id: variable.id.to_string(),
+                rev: variable.rev,
                 key: variable.key,
                 description: variable.description,
             });
             FileView {
+                id: file.id.to_string(),
                 name: file.name,
                 state,
                 changed_keys,
@@ -148,6 +176,7 @@ impl From<Detail> for DetailView {
             run_command: run_command(detail.stack.map(|stack| stack.start)),
             signal: detail.signal.map(signal),
             last_change: detail.last_change.map(|(key, at)| LastChange { key, at }),
+            last_edit: None,
             project: detail.summary.into(),
         }
     }

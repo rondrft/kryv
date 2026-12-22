@@ -76,6 +76,16 @@ impl Window {
         let projects = self.send("list_projects", json!({})).unwrap();
         projects[0]["id"].as_str().unwrap().to_owned()
     }
+
+    /// Adds a project and stores its file.
+    fn save_project(&self) -> String {
+        let id = self.add_project();
+        let arguments = json!({ "project": id, "replace": false });
+        self.send("preview_save", arguments).unwrap();
+        self.send("save_to_vault", json!({ "project": id }))
+            .unwrap();
+        id
+    }
 }
 
 #[test]
@@ -107,6 +117,18 @@ fn malformed_ids_are_rejected_by_every_command_that_takes_one() {
         ("copy_value", "variable", json!({})),
         ("copy_run_command", "project", json!({})),
         ("accept_detection", "project", json!({ "token": 1 })),
+        (
+            "add_variable",
+            "file",
+            json!({ "key": "B", "value": "x", "description": "" }),
+        ),
+        (
+            "edit_variable",
+            "variable",
+            json!({ "rev": 1, "value": "x" }),
+        ),
+        ("delete_variable", "variable", json!({ "rev": 1 })),
+        ("undo_edit", "project", json!({})),
     ];
     for (command, name, arguments) in commands {
         for value in &malformed {
@@ -139,6 +161,12 @@ fn well_formed_ids_of_nothing_are_not_found() {
         ("copy_value", json!({ "variable": id })),
         ("copy_run_command", json!({ "project": id })),
         ("accept_detection", json!({ "project": id, "token": 1 })),
+        (
+            "add_variable",
+            json!({ "file": id, "key": "B", "value": "x", "description": "" }),
+        ),
+        ("edit_variable", json!({ "variable": id, "rev": 1 })),
+        ("delete_variable", json!({ "variable": id, "rev": 1 })),
     ] {
         let error = window.send(command, arguments).unwrap_err();
         assert_eq!(error["kind"], "notFound", "{command}");
@@ -264,10 +292,151 @@ fn values_leave_only_through_reveal() {
 }
 
 #[test]
+fn variables_are_edited_and_the_last_edit_is_undone() {
+    let window = window();
+    let project = window.save_project();
+    let detail = || {
+        let arguments = json!({ "project": project });
+        window.send("project_detail", arguments).unwrap()
+    };
+    let first = detail();
+    assert_eq!(first["lastEdit"], json!(null));
+    let file = &first["files"][0];
+    let variable = &file["variables"][0];
+    let undo = || window.send("undo_edit", json!({ "project": project }));
+    assert_eq!(undo().unwrap_err()["kind"], "stale");
+
+    let value = "fake \"new\"\nvalue";
+    let arguments = json!({
+        "variable": variable["id"],
+        "rev": variable["rev"],
+        "value": value,
+        "description": "What it is",
+    });
+    window.send("edit_variable", arguments.clone()).unwrap();
+    let error = window.send("edit_variable", arguments).unwrap_err();
+    assert_eq!(error["kind"], "stale");
+    let edited = detail();
+    assert_eq!(edited["lastEdit"], json!({ "key": "A", "kind": "changed" }));
+    assert_eq!(edited["files"][0]["state"], "vaultChanged");
+    assert_eq!(
+        edited["files"][0]["variables"][0]["description"],
+        "What it is"
+    );
+    assert!(!edited.to_string().contains("fake"));
+    let reveal = || window.send("reveal_value", json!({ "variable": variable["id"] }));
+    assert_eq!(reveal().unwrap(), value);
+    undo().unwrap();
+    assert_eq!(reveal().unwrap(), "fake-value");
+    assert_eq!(undo().unwrap_err()["kind"], "stale");
+
+    let arguments = json!({ "file": file["id"], "key": "B", "value": "fake-b", "description": "" });
+    window.send("add_variable", arguments.clone()).unwrap();
+    let error = window.send("add_variable", arguments).unwrap_err();
+    assert_eq!(error["kind"], "duplicate");
+    let current = detail();
+    let added = &current["files"][0]["variables"][1];
+    let arguments = json!({ "variable": added["id"], "rev": added["rev"] });
+    window.send("delete_variable", arguments).unwrap();
+    assert_eq!(
+        detail()["files"][0]["variables"].as_array().unwrap().len(),
+        1
+    );
+    undo().unwrap();
+    assert_eq!(
+        detail()["files"][0]["variables"].as_array().unwrap().len(),
+        2
+    );
+
+    let arguments = json!({ "variable": added["id"], "rev": 3 });
+    window.send("delete_variable", arguments).unwrap();
+    window.send("lock", json!({})).unwrap();
+    assert_eq!(undo().unwrap_err()["kind"], "locked");
+    window
+        .machine
+        .app
+        .unlock(common::password(PASSWORD))
+        .unwrap();
+    assert_eq!(undo().unwrap_err()["kind"], "stale", "kept after locking");
+}
+
+#[test]
+fn bad_edits_are_rejected_without_repeating_values() {
+    let window = window();
+    let project = window.save_project();
+    let arguments = json!({ "project": project });
+    let detail = window.send("project_detail", arguments.clone()).unwrap();
+    let file = &detail["files"][0]["id"];
+    let variable = &detail["files"][0]["variables"][0]["id"];
+    let long = "fake-secret".repeat(6000);
+    let long_text = "a".repeat(1025);
+
+    let add = |key: Value, value: Value, description: Value| {
+        let arguments =
+            json!({ "file": file, "key": key, "value": value, "description": description });
+        window.send("add_variable", arguments).unwrap_err()
+    };
+    for key in [
+        "",
+        " ",
+        "B C",
+        "B=1",
+        "#B",
+        "B\n",
+        "\0",
+        "ñ",
+        &"B".repeat(257),
+    ] {
+        assert_eq!(add(json!(key), json!("x"), json!(""))["kind"], "invalid");
+    }
+    assert_eq!(
+        add(json!("B"), json!("x"), json!(long_text))["kind"],
+        "invalid"
+    );
+    for error in [
+        add(json!("B"), json!(long), json!("")),
+        add(json!("B"), json!("fake-secret\0"), json!("")),
+        add(json!("B"), json!(["fake-secret"]), json!("")),
+        add(json!("B"), json!(null), json!("")),
+        add(json!(null), json!("fake-secret"), json!("")),
+        add(json!("B"), json!("fake-secret"), json!(null)),
+    ] {
+        assert!(!error.to_string().contains("fake-secret"), "{error}");
+    }
+
+    for (name, value) in [
+        ("rev", json!(-1)),
+        ("rev", json!("1")),
+        ("rev", json!(null)),
+        ("rev", json!(0)),
+        ("rev", json!(2)),
+        ("value", json!(long)),
+        ("value", json!("fake-secret\0")),
+        ("value", json!(1)),
+        ("description", json!(long_text)),
+        ("description", json!(["fake-secret"])),
+    ] {
+        let mut arguments = json!({ "variable": variable, "rev": 1, "value": "x" });
+        arguments[name] = value;
+        let error = window.send("edit_variable", arguments).unwrap_err();
+        assert!(
+            !error.to_string().contains("fake-secret"),
+            "{name}: {error}"
+        );
+    }
+    let error = window.send("delete_variable", json!({ "variable": variable, "rev": 2 }));
+    assert_eq!(error.unwrap_err()["kind"], "stale");
+    assert_eq!(window.send("project_detail", arguments).unwrap(), detail);
+}
+
+#[test]
 fn other_pages_and_undeclared_commands_are_refused() {
     let window = window();
     let remote = window.send_from("https://evil.example", "list_projects", json!({}));
     assert!(remote.is_err());
+    let arguments = json!({ "project": "0".repeat(32) });
+    let remote = window.send_from("https://evil.example", "undo_edit", arguments);
+    assert!(remote.unwrap_err().is_string(), "it reached the command");
     for command in ["plugin:window|create", "plugin:webview|create_webview", "x"] {
         assert!(window.send(command, json!({})).is_err(), "{command}");
     }
