@@ -106,7 +106,8 @@ control the session of a user whose vault is unlocked.
   application, and JavaScript cannot erase text, so they can also stay in the memory of its page.
   Windows Error Reporting is told to leave the heap out of the dump of a crash, where these copies
   live, but a full dump taken on purpose, for example from Task Manager, contains them. The page
-  runs in processes of the browser engine, whose crash reports Kryv does not control.
+  runs in processes of the browser engine, whose crash reports Kryv does not control. If Kryv itself
+  fails unexpectedly, it prints the place in its code and never the message, which could quote data.
 - **Clipboard and screen readers.** Other programs can read a value while it is in the clipboard or
   on the screen. The recovery key, if you select and copy it yourself, is not cleared.
 
