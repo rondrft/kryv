@@ -12,6 +12,7 @@ cargo-fuzz = true
 
 [dependencies]
 kryv-inject = { path = "../crates/kryv-inject" }
+kryv-platform = { path = "../crates/kryv-platform" }
 kryv-project = { path = "../crates/kryv-project" }
 kryv-vault = { path = "../crates/kryv-vault" }
 libfuzzer-sys = "0.4.13"
@@ -48,6 +49,27 @@ bench = false
 [[bin]]
 name = "remote"
 path = "fuzz_targets/remote.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "edit"
+path = "fuzz_targets/edit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "path"
+path = "fuzz_targets/path.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "settings"
+path = "fuzz_targets/settings.rs"
 test = false
 doc = false
 bench = false

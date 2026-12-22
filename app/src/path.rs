@@ -11,6 +11,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::{env, io};
 
+use kryv_platform::path_list;
 use winreg::enums::{HKEY_CURRENT_USER, REG_EXPAND_SZ, REG_SZ, RegType};
 use winreg::{RegKey, RegValue};
 
@@ -18,7 +19,6 @@ use winreg::{RegKey, RegValue};
 /// as the uninstaller.
 const COMMANDS: &str = "bin";
 const VALUE: &str = "Path";
-const SEPARATOR: u16 = b';' as u16;
 /// Windows cannot hand a longer variable to a program.
 const MAX_LENGTH: usize = 32_766;
 
@@ -62,81 +62,37 @@ pub fn user_environment() -> io::Result<RegKey> {
 
 /// Adds a folder at the end, unless an entry already names it. Returns whether it was added.
 pub fn add(environment: &RegKey, folder: &Path) -> io::Result<bool> {
-    let entry: Vec<u16> = folder.as_os_str().encode_wide().collect();
-    // Windows would split it or expand it.
-    if entry
-        .iter()
-        .any(|unit| b";%\"".map(u16::from).contains(unit))
-    {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
     let (kind, mut text) = read(environment)?;
-    if names(&text, &entry) {
-        return Ok(false);
-    }
-    match text.last() {
-        None => text.extend(entry),
-        // Keeps the separator last, so that removing the entry leaves the value as it was.
-        Some(&SEPARATOR) => {
-            text.extend(entry);
-            text.push(SEPARATOR);
-        }
-        Some(_) => {
-            text.push(SEPARATOR);
-            text.extend(entry);
-        }
-    }
+    let was_added =
+        path_list::insert(&mut text, &wide(folder)).ok_or(io::ErrorKind::InvalidInput)?;
     if text.len() > MAX_LENGTH {
         return Err(io::ErrorKind::FileTooLarge.into());
     }
-    write(environment, kind, text)?;
-    Ok(true)
+    if was_added {
+        write(environment, kind, text)?;
+    }
+    Ok(was_added)
 }
 
 /// Returns whether an entry names the folder, however it is written.
 pub fn contains(environment: &RegKey, folder: &Path) -> io::Result<bool> {
-    let entry: Vec<u16> = folder.as_os_str().encode_wide().collect();
-    let (_, text) = read(environment)?;
-    Ok(names(&text, &entry))
-}
-
-fn names(text: &[u16], entry: &[u16]) -> bool {
-    let wanted = normalized(entry);
-    text.split(|unit| *unit == SEPARATOR)
-        .any(|entry| normalized(entry) == wanted)
+    Ok(path_list::contains(&read(environment)?.1, &wide(folder)))
 }
 
 /// Removes an entry that [`add`] added. Returns whether it was there, written exactly like that.
 pub fn remove(environment: &RegKey, entry: &OsStr) -> io::Result<bool> {
-    let entry: Vec<u16> = entry.encode_wide().collect();
-    if entry.is_empty() {
-        return Ok(false);
-    }
     let (kind, mut text) = read(environment)?;
-    let mut found = None;
-    let mut start = 0;
-    for part in text.split(|unit| *unit == SEPARATOR) {
-        if part == entry {
-            found = Some(start..start + part.len());
-        }
-        start += part.len() + 1;
-    }
-    let Some(mut range) = found else {
-        return Ok(false);
-    };
-    // One separator goes with it.
-    if range.end < text.len() {
-        range.end += 1;
-    } else if range.start > 0 {
-        range.start -= 1;
-    }
-    text.drain(range);
-    if text.is_empty() {
+    let was_removed = path_list::remove(&mut text, &wide(entry));
+    if was_removed && text.is_empty() {
         environment.delete_value(VALUE)?;
-    } else {
+    } else if was_removed {
         write(environment, kind, text)?;
     }
-    Ok(true)
+    Ok(was_removed)
+}
+
+fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
+    text.as_ref().encode_wide().collect()
 }
 
 fn read(environment: &RegKey) -> io::Result<(RegType, Vec<u16>)> {
@@ -164,36 +120,4 @@ fn write(environment: &RegKey, kind: RegType, mut text: Vec<u16>) -> io::Result<
         bytes: Cow::Owned(bytes),
     };
     environment.set_raw_value(VALUE, &value)
-}
-
-/// The folder that an entry names, to compare it with another one.
-fn normalized(entry: &[u16]) -> String {
-    let text = String::from_utf16_lossy(entry)
-        .replace('"', "")
-        .replace('/', "\\");
-    expanded(text.trim()).trim_end_matches('\\').to_lowercase()
-}
-
-/// Replaces `%NAME%` like Windows does, which leaves unknown names as they are.
-fn expanded(text: &str) -> String {
-    let mut result = String::new();
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once('%') {
-        result.push_str(before);
-        let value = after.split_once('%').and_then(|(name, tail)| {
-            let value = (!name.is_empty()).then(|| env::var(name).ok())??;
-            Some((value, tail))
-        });
-        match value {
-            Some((value, tail)) => {
-                result.push_str(&value);
-                rest = tail;
-            }
-            None => {
-                result.push('%');
-                rest = after;
-            }
-        }
-    }
-    result + rest
 }

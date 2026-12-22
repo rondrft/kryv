@@ -2035,6 +2035,7 @@ dependencies = [
 name = "kryv-platform"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "raw-window-handle",
  "tempfile",
  "windows-sys 0.61.2",

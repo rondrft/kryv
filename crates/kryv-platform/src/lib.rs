@@ -4,8 +4,10 @@
 //! creating a file that only the current user can open, keeping a secret for the current logon
 //! session, leaving Ctrl+C to a child process, loading DLLs from System32 only, keeping the heap out
 //! of crash reports, preparing the window of the application, waiting for changes in a registry
-//! key, and asking the running application to close.
+//! key, and asking the running application to close. The text of `PATH` is here too, because only
+//! Windows writes it like this.
 
+pub mod path_list;
 #[cfg(all(windows, feature = "window"))]
 mod registry;
 #[cfg(all(windows, feature = "window"))]
