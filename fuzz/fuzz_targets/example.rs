@@ -13,15 +13,13 @@ fuzz_target!(|input: (&str, &str)| {
     let described = descriptions(&example);
     let rules = rules(&example);
     for entry in example.entries() {
-        if let Some(rule) = rules.get(entry.key())
-            && let Some(issue) = rule.check(value)
-        {
-            let text = issue.to_string();
-            // The text of a rule may be in the message, but the value never.
-            assert!(
-                value.len() < 8 || !text.contains(value) || source.contains(value),
-                "{issue:?} {input:?}"
-            );
+        if let Some(rule) = rules.get(entry.key()) {
+            let _ = rule.check(value);
+            // Starts with something that no message has.
+            let marked = format!("\u{1}value{value}");
+            let issue = rule.check(&marked).map(|issue| issue.to_string());
+            let shows = issue.is_some_and(|text| text.contains("\u{1}value"));
+            assert!(!shows || source.contains("\u{1}value"));
         }
         let _ = described.get(entry.key());
     }

@@ -315,10 +315,10 @@ mod tests {
             if let Ok(example) = parse(&format!("# {comment}\nKEY=\n")) {
                 let _ = descriptions(&example);
                 if let Some(rule) = rules(&example).get("KEY") {
-                    let issue = rule.check(&value).map(|issue| issue.to_string());
-                    let is_long = value.chars().count() > 3;
-                    let shows = issue.is_some_and(|it| is_long && it.contains(&value));
-                    prop_assert!(!shows || comment.contains(&value));
+                    let _ = rule.check(&value);
+                    let marked = rule.check(&format!("\u{1}{value}"));
+                    let text = marked.map(|issue| issue.to_string()).unwrap_or_default();
+                    prop_assert!(!text.contains('\u{1}'), "the message has the value");
                 }
             }
         }
