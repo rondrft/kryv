@@ -286,3 +286,33 @@ fn examples_are_read_from_the_same_folder() {
     let example = read_example(dir.path(), "api/.env.local").unwrap();
     assert!(example.get("PORT").is_some());
 }
+
+#[cfg(windows)]
+#[test]
+fn short_names_do_not_hide_what_a_path_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path();
+    fs::create_dir(project.join(".git")).unwrap();
+    fs::write(project.join("production-values.env"), "KEY=fake\n").unwrap();
+    for (file, short) in [(".git", "GIT~1"), ("production-values.env", "PRODUC~1.ENV")] {
+        let mut fsutil = Command::new("fsutil");
+        fsutil.args(["file", "setshortname"]);
+        fsutil.arg(project.join(file)).arg(short);
+        // Needs an administrator and a volume that has short names.
+        if !fsutil.output().is_ok_and(|output| output.status.success()) {
+            return;
+        }
+        assert!(project.join(short).exists());
+    }
+    let text = SecretString::from("KEY=new\n");
+    for file in ["GIT~1/x.env", "git~1/x.env", "PRODUC~1.ENV"] {
+        let result = write_private(project, file, &text);
+        assert!(matches!(result, Err(Error::InvalidPath(_))), "{file}");
+    }
+    assert_eq!(fs::read_dir(project.join(".git")).unwrap().count(), 0);
+
+    // An ordinary name with the same character.
+    fs::write(project.join("copy~1.env"), "KEY=old\n").unwrap();
+    write_private(project, "copy~1.env", &text).unwrap();
+    write_private(project, "new~1.env", &text).unwrap();
+}

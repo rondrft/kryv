@@ -40,7 +40,7 @@ control the session of a user whose vault is unlocked.
 - **Hostile backups.** `import` decrypts and checks every record before restoring, and discards what
   belongs to a device, such as the folders to watch. Env files are
   written only inside the project, only under env file names, never through links and never under
-  names that Windows reserves for devices, such as `COM1.env`. Writing replaces the file, so a hard
+  names that Windows reserves for devices, such as `COM1.env`, or through short names such as `GIT~1`. Writing replaces the file, so a hard
   link to another file loses the link instead of changing that file.
 - **Env files on disk.** Files written by `pull` are readable only by the user and the system,
   and are ignored by git before they are written.

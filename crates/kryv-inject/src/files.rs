@@ -187,9 +187,25 @@ fn resolve_any(project: &Path, file: &str) -> Result<PathBuf> {
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 return Err(Error::Link(file.to_owned()));
             }
+            Ok(_) if part.contains('~') && !is_listed(&path)? => return Err(invalid()),
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
     }
     Ok(path)
+}
+
+/// Whether the folder of a file shows it with this name. Windows also answers to short names, such
+/// as `GIT~1` for `.git`, which would hide from the other checks what the path really is.
+fn is_listed(path: &Path) -> Result<bool> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(false);
+    };
+    let name = name.to_string_lossy().to_lowercase();
+    for entry in fs::read_dir(folder)? {
+        if entry?.file_name().to_string_lossy().to_lowercase() == name {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
