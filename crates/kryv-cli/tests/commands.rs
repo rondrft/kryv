@@ -170,6 +170,16 @@ fn git(folder: &Path, arguments: &[&str]) {
     assert!(status.success());
 }
 
+fn git_output(folder: &Path, arguments: &[&str]) -> String {
+    let mut command = Command::new("git");
+    let output = command
+        .args(arguments)
+        .current_dir(folder)
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap()
+}
+
 #[test]
 fn a_lost_computer_is_recovered_from_a_backup() {
     let mut setup = Setup::new();
@@ -617,11 +627,28 @@ fn leaked_values_are_found_and_never_shown() {
     found.sort_unstable();
     assert_eq!(found, expected);
     assert_eq!(value["skipped"], serde_json::json!(["PUBLIC", "SHORT"]));
+    assert_eq!(value["incomplete"], false);
+    let first = git_output(&shop, &["log", "--format=%H", "--reverse"]);
+    for leak in leaks.iter().filter(|leak| leak["key"] == "OLD") {
+        assert!(first.starts_with(leak["commit"].as_str().unwrap()));
+    }
 
     assert_eq!(setup.run_in("shop", &["leaks"]), 8);
     let output = format!("{}{}", setup.user.output, setup.user.errors);
     assert!(output.contains("OLD of .env is in config.js (only in the history, since "));
     assert!(!output.contains("fake-"), "{output}");
+
+    // A shallow clone says that it does not have everything.
+    let source = format!("file://{}", shop.display().to_string().replace('\\', "/"));
+    let clone = setup.path("shallow");
+    git(
+        &shop,
+        &["clone", "-q", "--depth=1", &source, clone.to_str().unwrap()],
+    );
+    assert_eq!(setup.run_in("shallow", &["project", "link", "shop"]), 0);
+    assert_eq!(setup.run_in("shallow", &["leaks", "--json"]), 8);
+    let value: serde_json::Value = serde_json::from_str(&setup.user.output).unwrap();
+    assert_eq!(value["incomplete"], true);
 }
 
 #[test]

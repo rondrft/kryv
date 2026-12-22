@@ -109,6 +109,8 @@ export interface Leaks {
   /** Variables that were not searched for. */
   skipped: string[];
   versions: number;
+  /** The clone lacks part of the history, which was not searched. */
+  isIncomplete: boolean;
 }
 
 export interface Change {

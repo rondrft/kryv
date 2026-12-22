@@ -77,6 +77,7 @@ pub fn leaks(report: &LeakReport) -> Value {
         "leaks": leaks.collect::<Vec<_>>(),
         "skipped": report.skipped,
         "versions": report.versions,
+        "incomplete": report.is_incomplete,
     })
 }
 

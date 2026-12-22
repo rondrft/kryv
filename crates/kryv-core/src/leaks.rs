@@ -1,7 +1,7 @@
 //! Looks for the values of a project in what its repository has: the files that git tracks and every
 //! version of every file in the history.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use kryv_inject::{Scanner, read_example};
@@ -36,6 +36,8 @@ pub struct LeakReport {
     pub skipped: Vec<String>,
     /// How many versions of files were read.
     pub versions: usize,
+    /// Whether the clone lacks part of the history, which was not searched.
+    pub is_incomplete: bool,
 }
 
 /// A search that is ready to run. It holds no values, so the vault does not have to stay open.
@@ -100,7 +102,8 @@ impl LeakSearch {
         if self.names.is_empty() {
             return Ok(report);
         }
-        let blobs = git::blobs(&self.folder)?;
+        let (blobs, is_incomplete) = git::blobs(&self.folder)?;
+        report.is_incomplete = is_incomplete;
         let mut positions: HashMap<&str, Vec<usize>> = HashMap::new();
         for (at, blob) in blobs.iter().enumerate() {
             positions.entry(&blob.id).or_default().push(at);
@@ -122,6 +125,10 @@ impl LeakSearch {
             }
         })?;
         report.versions = versions;
+        let oldest = places.values().filter_map(|place| place.oldest);
+        let oldest: BTreeSet<&str> = oldest.map(|at| blobs[at].id.as_str()).collect();
+        let oldest: Vec<&str> = oldest.into_iter().collect();
+        let commits = git::first_commits(&self.folder, &oldest)?;
         for ((number, path), place) in places {
             let (file, key) = &self.names[number];
             let oldest = place.oldest.map(|at| blobs[at].id.as_str());
@@ -130,10 +137,7 @@ impl LeakSearch {
                 key: key.clone(),
                 path: path.to_owned(),
                 is_tracked: place.is_tracked,
-                commit: match oldest {
-                    Some(id) => git::first_commit_with(&self.folder, id)?,
-                    None => None,
-                },
+                commit: oldest.and_then(|id| commits.get(id)).cloned(),
             });
         }
         Ok(report)

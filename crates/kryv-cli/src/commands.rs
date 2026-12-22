@@ -624,6 +624,11 @@ impl Context<'_> {
                  reach the copies that others already have.",
             );
         }
+        if report.is_incomplete {
+            self.note(
+                "note: this clone does not have the whole history, and what it lacks was not searched",
+            );
+        }
         if !report.skipped.is_empty() {
             self.note(&format!(
                 "note: not searched, because the value is short, common or in the example file: {}",

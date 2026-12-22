@@ -138,7 +138,8 @@ is not enough: it stays in the history, and in every copy of the repository.
 It does not look for values shorter than 8 characters, common words and numbers, addresses without a
 password, or values that are the same in `.env.example`, and it lists the variables that it left out. It
 cannot find a value that was changed before writing it, for example in base64, nor in versions of files
-over 5 MiB or in commits that no branch or tag has.
+over 5 MiB or in commits that no branch or tag has. It downloads nothing, so it says when a shallow or partial
+clone lacks part of the history.
 
 ## Backups
 

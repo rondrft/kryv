@@ -5,6 +5,7 @@
 //! refuses network access and passes fixed arguments without a shell. A repository that leads git to
 //! a network path is refused before git runs.
 
+use std::collections::HashMap;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
@@ -52,6 +53,9 @@ const ENVIRONMENT: [(&str, &str); 7] = [
 
 /// Mode of the entries that are other repositories.
 const SUBMODULE: &str = "160000";
+
+/// Characters of the name of a commit that are shown.
+const SHORT_NAME: usize = 10;
 
 /// Largest version of a file that is read. Secrets are in text files, which are smaller.
 const MAX_BLOB: u64 = 5 * 1024 * 1024;
@@ -181,7 +185,10 @@ pub struct Blob {
 
 /// Lists the versions of files that the index and the history of every branch have, from new to
 /// old. A version that is in several places is there several times. The largest ones are left out.
-pub fn blobs(folder: &Path) -> Result<Vec<Blob>> {
+///
+/// Also says whether something is missing: a shallow or partial clone lacks part of the history,
+/// and it is never downloaded.
+pub fn blobs(folder: &Path) -> Result<(Vec<Blob>, bool)> {
     let tracked = ["ls-files", "--stage", "--full-name", "-z", "--", ":/"].map(OsStr::new);
     let tracked = run(folder, &tracked)?;
     let limit = format!("--filter=blob:limit={MAX_BLOB}");
@@ -189,7 +196,7 @@ pub fn blobs(folder: &Path) -> Result<Vec<Blob>> {
         "rev-list",
         "--objects",
         "--all",
-        "--missing=allow-any",
+        "--missing=print",
         &limit,
         "--",
     ];
@@ -197,6 +204,11 @@ pub fn blobs(folder: &Path) -> Result<Vec<Blob>> {
     if tracked.code != 0 || history.code != 0 {
         return Err(Error::GitFailed);
     }
+    let shallow = run(
+        folder,
+        &["rev-parse", "--is-shallow-repository"].map(OsStr::new),
+    )?;
+    let mut is_incomplete = shallow.stdout.starts_with(b"true");
     let mut blobs = Vec::new();
     for entry in tracked.stdout.split(|byte| *byte == 0) {
         let entry = String::from_utf8_lossy(entry);
@@ -213,6 +225,11 @@ pub fn blobs(folder: &Path) -> Result<Vec<Blob>> {
         }
     }
     for line in history.stdout.split(|byte| *byte == b'\n') {
+        // The name of an object that is not there.
+        if line.starts_with(b"?") {
+            is_incomplete = true;
+            continue;
+        }
         let line = String::from_utf8_lossy(line);
         // Commits have no path. Folders do, and are skipped when their contents are read.
         if let Some((id, path)) = line.split_once(' ')
@@ -225,7 +242,7 @@ pub fn blobs(folder: &Path) -> Result<Vec<Blob>> {
             });
         }
     }
-    Ok(blobs)
+    Ok((blobs, is_incomplete))
 }
 
 /// Reads versions of files one by one. Names of anything else, or that are not there, are skipped.
@@ -272,28 +289,49 @@ pub fn read_blobs(folder: &Path, ids: &[&str], mut each: impl FnMut(&str, &[u8])
     })
 }
 
-/// Returns the short name and the date of the oldest commit where a version of a file appears.
-pub fn first_commit_with(folder: &Path, id: &str) -> Result<Option<(String, String)>> {
-    let object = format!("--find-object={id}");
-    let arguments = [
-        "log",
-        "--all",
-        "-m",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-show-signature",
-        "--no-color",
-        "--no-patch",
-        "--format=%h %cs",
-        &object,
-        "--",
-    ];
-    let output = run(folder, &arguments.map(OsStr::new))?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    let last = text.lines().rfind(|line| !line.is_empty());
-    Ok(last
-        .and_then(|line| line.split_once(' '))
-        .map(|(id, date)| (id.to_owned(), date.to_owned())))
+/// Returns the short name and the date of the oldest commit where each version of a file appears.
+pub fn first_commits(folder: &Path, ids: &[&str]) -> Result<HashMap<String, (String, String)>> {
+    let mut found = HashMap::new();
+    // Windows does not accept a command longer than 32 KiB.
+    for ids in ids.chunks(200) {
+        let objects = ids.iter().map(|id| format!("--find-object={id}"));
+        let objects: Vec<String> = objects.collect();
+        let mut arguments = [
+            "log",
+            "--all",
+            "-m",
+            "--root",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-show-signature",
+            "--no-color",
+            "--format=%h %cs",
+        ]
+        .map(OsStr::new)
+        .to_vec();
+        arguments.extend(objects.iter().map(OsStr::new));
+        arguments.push(OsStr::new("--"));
+        let output = run(folder, &arguments)?;
+        let mut commit = None;
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            if let Some(change) = line.strip_prefix(':') {
+                // Both modes, and the names before and after.
+                if let (Some(id), Some(commit)) = (change.split(' ').nth(3), &commit)
+                    && ids.contains(&id)
+                {
+                    // From new to old, so the last one stays.
+                    found.insert(id.to_owned(), Clone::clone(commit));
+                }
+            } else if let Some((id, date)) = line.split_once(' ') {
+                let id = id.chars().take(SHORT_NAME).collect();
+                commit = Some((id, date.to_owned()));
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// Runs `git cat-file` over a list of objects.

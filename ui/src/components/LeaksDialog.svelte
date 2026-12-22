@@ -28,6 +28,9 @@
       has them. Deleting them from the files is not enough, because they stay in the history.
     </p>
   {/if}
+  {#if report.isIncomplete}
+    <p>This clone does not have the whole history, and what it lacks was not searched.</p>
+  {/if}
   {#if report.skipped.length}
     <p>
       Not searched, because the value is short, common or in the example file: {list(report.skipped)}

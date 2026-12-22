@@ -274,10 +274,12 @@ pub struct VersionView {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LeaksView {
     pub leaks: Vec<LeakView>,
     pub skipped: Vec<String>,
     pub versions: usize,
+    pub is_incomplete: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -307,6 +309,7 @@ impl From<LeakReport> for LeaksView {
             leaks: leaks.collect(),
             skipped: shown(&report.skipped),
             versions: report.versions,
+            is_incomplete: report.is_incomplete,
         }
     }
 }
