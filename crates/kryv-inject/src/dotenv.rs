@@ -77,8 +77,8 @@ pub struct Entry {
     prefix: String,
     /// The value as written, with its quotes.
     raw: Zeroizing<String>,
-    /// Text after the value: spaces, comment and line end.
-    suffix: String,
+    /// Text after the value: spaces, comment and line end. A comment may hold an old value.
+    suffix: Zeroizing<String>,
 }
 
 impl Entry {
@@ -200,7 +200,7 @@ impl Document {
             quote: Quote::None,
             prefix: format!("{key}="),
             raw: Zeroizing::default(),
-            suffix: newline.to_owned(),
+            suffix: newline.to_owned().into(),
         };
         if !is_plain(value.expose_secret()) {
             entry.quote = preferred_quotes(value.expose_secret())[0];
@@ -247,12 +247,12 @@ impl Document {
         SecretString::from(text.as_str())
     }
 
-    /// Returns the file with every value emptied: comments, order and quotes only.
-    pub fn layout(&self) -> String {
-        let mut text = String::new();
-        for item in &self.items {
-            match item {
-                Item::Other(other) => text.push_str(other),
+    /// Returns the file with every value emptied: comments, order and quotes only. A commented-out
+    /// line can still hold a value.
+    pub fn layout(&self) -> Zeroizing<String> {
+        let parts = || {
+            self.items.iter().flat_map(|item| match item {
+                Item::Other(text) => [text.as_str(), "", ""],
                 Item::Entry(entry) => {
                     let quotes = match entry.quote {
                         Quote::None => "",
@@ -260,10 +260,12 @@ impl Document {
                         Quote::Double => "\"\"",
                         Quote::Backtick => "``",
                     };
-                    text.extend([entry.prefix.as_str(), quotes, &entry.suffix]);
+                    [entry.prefix.as_str(), quotes, &entry.suffix]
                 }
-            }
-        }
+            })
+        };
+        let mut text = Zeroizing::new(String::with_capacity(parts().map(str::len).sum()));
+        text.extend(parts());
         text
     }
 
@@ -344,7 +346,7 @@ fn parse_entry(text: &str, line: usize) -> std::result::Result<(Entry, usize), P
         quote,
         prefix: text[..value_at].to_owned(),
         raw: raw.to_owned().into(),
-        suffix: suffix.to_owned(),
+        suffix: suffix.to_owned().into(),
     };
     Ok((entry, value_at + raw_len + suffix.len()))
 }

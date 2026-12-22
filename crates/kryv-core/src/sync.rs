@@ -133,7 +133,8 @@ impl Stored {
     }
 
     pub(crate) fn render(&self) -> Result<SecretString> {
-        let layout = self.file.data.layout.as_deref().unwrap_or_default();
+        let layout = self.file.data.layout.as_ref();
+        let layout = layout.map(|layout| layout.as_str()).unwrap_or_default();
         let mut document = parse(layout).unwrap_or_default();
         let values = self.values();
         document.retain(|key| values.contains_key(key));

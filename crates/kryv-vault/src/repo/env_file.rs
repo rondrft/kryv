@@ -2,6 +2,7 @@ use std::fmt;
 
 use kryv_crypto::Aad;
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use zeroize::Zeroizing;
 
 use super::audit::{self, AuditAction, AuditObject};
 use super::{check_rev, project, variable};
@@ -20,8 +21,9 @@ pub struct EnvFileData {
     pub path: String,
     /// Kind of environment, such as `local` or `production`.
     pub environment: String,
-    /// The file without its values: comments, order and quoting.
-    pub layout: Option<String>,
+    /// The file without its values: comments, order and quoting. Erased from memory when dropped,
+    /// because a commented-out line can hold a value.
+    pub layout: Option<Zeroizing<String>>,
 }
 
 /// Leaves out the layout, because a commented-out line can hold a value.
@@ -160,7 +162,7 @@ impl Sealed {
                 let data = EnvFileData {
                     path: codec::text(path)?.to_owned(),
                     environment: codec::text(environment)?.to_owned(),
-                    layout: codec::optional_text(layout)?,
+                    layout: codec::optional_text(layout)?.map(Zeroizing::new),
                 };
                 Ok((data, codec::deletion(self.deleted, deletion)?))
             },
@@ -283,7 +285,7 @@ fn save(tx: &Connection, keys: &Keys, file: &EnvFile, deletion: Option<DeletionI
         [
             Some(file.data.path.as_bytes()),
             Some(file.data.environment.as_bytes()),
-            file.data.layout.as_deref().map(str::as_bytes),
+            file.data.layout.as_ref().map(|layout| layout.as_bytes()),
             deletion.as_ref().map(|id| id.as_bytes().as_slice()),
         ],
     )?;

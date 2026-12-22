@@ -138,7 +138,7 @@ fn quotes_change_only_when_they_have_to() {
 fn the_layout_has_no_values() {
     let source = "# top\nA=fake\nexport B='fake' # note\nC=\"fake\nfake\"\nD=`fake`\n";
     let layout = parse(source).unwrap().layout();
-    assert_eq!(layout, "# top\nA=\nexport B='' # note\nC=\"\"\nD=``\n");
+    assert_eq!(*layout, "# top\nA=\nexport B='' # note\nC=\"\"\nD=``\n");
 }
 
 #[test]
