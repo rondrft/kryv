@@ -16,6 +16,11 @@ impl Workspace {
         Self { vault, device }
     }
 
+    /// Decrypts and authenticates every record of the vault.
+    pub fn verify(&self) -> Result<()> {
+        Ok(self.vault.verify()?)
+    }
+
     /// Writes an encrypted backup to `path`, which must not exist. It opens with the same
     /// password and recovery key.
     pub fn export(&self, path: &Path) -> Result<()> {

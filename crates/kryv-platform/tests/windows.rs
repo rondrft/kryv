@@ -148,3 +148,24 @@ fn crash_reports_leave_the_heap_out() {
     assert_eq!(result, 0);
     assert_ne!(flags & WER_FAULT_REPORTING_FLAG_NOHEAP, 0);
 }
+
+#[test]
+fn files_that_others_can_open_are_told_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let private = dir.path().join("private");
+    kryv_platform::create_private(&private).unwrap();
+    assert!(kryv_platform::is_private(&private).unwrap());
+    let grant = |right: &str| {
+        let output = Command::new("icacls.exe")
+            .arg(&private)
+            .args(["/grant", right])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+    };
+    grant("*S-1-5-32-544:F");
+    assert!(kryv_platform::is_private(&private).unwrap());
+    grant("*S-1-5-32-545:R");
+    assert!(!kryv_platform::is_private(&private).unwrap());
+    assert!(kryv_platform::is_private(&dir.path().join("missing")).is_err());
+}

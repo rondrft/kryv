@@ -67,14 +67,23 @@ fn is_temporary(name: &str) -> bool {
 
 /// Finds the private files of a project, as paths relative to it with `/` separators.
 pub fn discover(project: &Path) -> Result<Vec<String>> {
+    find(project, |name| is_env_name(name) && !is_temporary(name))
+}
+
+/// Finds the copies that writing a file leaves if the computer stops in the middle. They hold
+/// values, and nothing uses them.
+pub fn leftovers(project: &Path) -> Result<Vec<String>> {
+    find(project, is_temporary)
+}
+
+fn find(project: &Path, is_wanted: impl Fn(&str) -> bool) -> Result<Vec<String>> {
     let mut found = Vec::new();
     let mut pending = vec![(project.to_owned(), String::new(), SEARCH_DEPTH)];
     while let Some((folder, prefix, depth)) = pending.pop() {
         for entry in fs::read_dir(&folder)? {
             let entry = entry?;
             if let Some(name) = entry.file_name().to_str()
-                && is_env_name(name)
-                && !is_temporary(name)
+                && is_wanted(name)
                 && entry.file_type()?.is_file()
             {
                 found.push(format!("{prefix}{name}"));

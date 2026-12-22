@@ -125,6 +125,12 @@ impl LockedVault {
         Ok(Self { conn })
     }
 
+    /// Checks the structure of the database, which does not need any key. [`Vault::verify`] also
+    /// decrypts what it holds.
+    pub fn check(&self) -> Result<()> {
+        crate::backup::check_structure(&self.conn)
+    }
+
     /// Unlocks the vault with the master password. Blocks for the calibrated time.
     pub fn unlock(self, password: &SecretString) -> Result<Vault, UnlockError> {
         self.unlock_with(|header| {

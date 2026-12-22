@@ -10,14 +10,16 @@ use windows_sys::Win32::Foundation::{
     ERROR_NOT_FOUND, GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree,
 };
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+    GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::Credentials::{
     CRED_PERSIST_SESSION, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
     CredWriteW,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce, GetTokenInformation,
+    INHERIT_ONLY_ACE, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
@@ -25,6 +27,7 @@ use windows_sys::Win32::System::ErrorReporting::{WER_FAULT_REPORTING_FLAG_NOHEAP
 use windows_sys::Win32::System::LibraryLoader::{
     LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
 };
+use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::core::BOOL;
 use zeroize::{Zeroize, Zeroizing};
@@ -86,6 +89,62 @@ impl PrivateAccess {
     }
 }
 
+pub(crate) fn is_private(path: &Path) -> io::Result<bool> {
+    /// The system, the administrators, who can open anything anyway, and the owner.
+    const TRUSTED: [&str; 3] = ["S-1-5-18", "S-1-5-32-544", "S-1-3-4"];
+    let name = wide(long_path(path)?.as_os_str())?;
+    let mut list: *mut ACL = ptr::null_mut();
+    let mut descriptor = Local(ptr::null_mut());
+    // SAFETY: `name` is NUL-terminated and every out pointer points to a local. The list points
+    // into the descriptor, which lives until the end of the function.
+    let code = unsafe {
+        GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut list,
+            ptr::null_mut(),
+            &mut descriptor.0,
+        )
+    };
+    if code != 0 {
+        return Err(io::Error::from_raw_os_error(code as i32));
+    }
+    if list.is_null() {
+        // Without a list, everybody has access.
+        return Ok(false);
+    }
+    let user = current_user_sid()?;
+    // SAFETY: the list is not null and belongs to the descriptor.
+    let count = unsafe { (*list).AceCount };
+    for at in 0..u32::from(count) {
+        let mut entry = ptr::null_mut();
+        // SAFETY: the list is valid and the out pointer points to a local.
+        check(unsafe { GetAce(list, at, &mut entry) })?;
+        // SAFETY: every entry starts with a header.
+        let header = unsafe { *entry.cast::<ACE_HEADER>() };
+        let kind = u32::from(header.AceType);
+        let is_denied = kind == ACCESS_DENIED_ACE_TYPE;
+        if is_denied || u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
+            continue;
+        }
+        if kind != ACCESS_ALLOWED_ACE_TYPE {
+            // Rare kinds, which Kryv never creates.
+            return Ok(false);
+        }
+        // SAFETY: an entry of this type is an ACCESS_ALLOWED_ACE, whose last field starts the SID.
+        let sid = unsafe { &raw mut (*entry.cast::<ACCESS_ALLOWED_ACE>()).SidStart };
+        // SAFETY: the SID is inside the entry, which Windows validated with the list.
+        let sid = unsafe { sid_text(sid.cast()) }?;
+        if sid != user && !TRUSTED.contains(&sid.as_str()) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn current_user_sid() -> io::Result<String> {
     let mut token = ptr::null_mut();
     // SAFETY: returns a constant pseudo-handle and has no preconditions.
@@ -111,9 +170,17 @@ fn current_user_sid() -> io::Result<String> {
     })?;
     // SAFETY: the call above succeeded, so the buffer starts with an initialized TOKEN_USER.
     let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
-    let mut text = ptr::null_mut();
     // SAFETY: the SID points into `buffer`, which is still alive.
-    check(unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) })?;
+    unsafe { sid_text(user.User.Sid) }
+}
+
+/// # Safety
+///
+/// `sid` must point to a valid SID.
+unsafe fn sid_text(sid: PSID) -> io::Result<String> {
+    let mut text = ptr::null_mut();
+    // SAFETY: the caller guarantees that the SID is valid, and the out pointer points to a local.
+    check(unsafe { ConvertSidToStringSidW(sid, &mut text) })?;
     let text = Local(text.cast());
 
     let mut sid = String::new();

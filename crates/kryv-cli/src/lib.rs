@@ -5,6 +5,7 @@
 mod args;
 mod commands;
 mod failure;
+mod json;
 mod terminal;
 
 use std::ffi::OsString;

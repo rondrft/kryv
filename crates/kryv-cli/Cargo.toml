@@ -17,6 +17,7 @@ kryv-core.workspace = true
 kryv-platform.workspace = true
 rpassword.workspace = true
 secrecy.workspace = true
+serde_json.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

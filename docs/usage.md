@@ -14,6 +14,12 @@
 `unlock`, `password change` and `import` accept `--recovery` to use the recovery key instead of the
 password. Passwords are read from the console, so they cannot be piped in or given as an argument.
 
+## Checking the installation
+
+`kryv doctor` looks at the command and `PATH`, git, the permissions of the vault, every record in it if it
+is unlocked, the session, and the folders of the projects. It changes nothing, says what to do about each
+thing, and returns 8 if something needs attention. Notes, such as a locked vault, do not count.
+
 ## Projects
 
 | Command | Effect |
@@ -64,6 +70,11 @@ vault, it stops unless `--replace` is given, which keeps the current one next to
 The restored vault is locked, and each project has to be linked again to its folder unless the folder
 still has its id.
 
+## Output for other programs
+
+`status`, `project list` and `doctor` accept `--json`. Names in it are escaped, not changed, and it never has
+values.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -76,6 +87,7 @@ still has its id.
 | 5 | Ambiguous project |
 | 6 | Conflicting changes |
 | 7 | Git tracks a private file |
+| 8 | A check found something that needs attention |
 | 125 | `kryv run` failed before starting the program; otherwise it returns the program's code |
 
 ## Desktop application

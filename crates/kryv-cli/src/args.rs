@@ -13,6 +13,7 @@ Exit codes:
   5    ambiguous project
   6    conflicting changes
   7    git tracks a private file
+  8    a check found something that needs attention
   125  `kryv run` failed before starting the program; otherwise it returns the program's code";
 
 /// Encrypted vault for the .env files of your projects.
@@ -44,8 +45,18 @@ pub enum Command {
     /// Manage the projects in the vault
     #[command(subcommand)]
     Project(ProjectCommand),
+    /// Check the installation, the vault and the folders of the projects
+    Doctor {
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Compare the env files of this project with the vault
-    Status,
+    Status {
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Store the env files of this project in the vault
     Push {
         /// File to store, relative to the project; all of them by default
@@ -124,6 +135,9 @@ pub enum ProjectCommand {
         /// List the deleted ones, which can be restored
         #[arg(long)]
         deleted: bool,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Link this folder to a project in the vault
     Link {

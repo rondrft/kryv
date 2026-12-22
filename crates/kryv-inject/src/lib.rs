@@ -10,6 +10,8 @@ mod run;
 
 pub use dotenv::{Document, Duplicate, Entry, ParseError, ParseErrorKind, descriptions, parse};
 pub use error::{Error, Result};
-pub use files::{Digest, digest, discover, is_env_name, read_example, read_file, write_private};
+pub use files::{
+    Digest, digest, discover, is_env_name, leftovers, read_example, read_file, write_private,
+};
 pub use guard::{Guard, guard};
 pub use run::run;

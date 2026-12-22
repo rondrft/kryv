@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod doctor;
 mod edit;
 mod error;
 mod home;
@@ -13,6 +14,7 @@ mod text;
 mod views;
 mod workspace;
 
+pub use doctor::{Check, Level};
 pub use edit::{Edit, EditKind};
 pub use error::{Error, Result};
 pub use home::{

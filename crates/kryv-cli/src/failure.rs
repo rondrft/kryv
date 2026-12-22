@@ -15,6 +15,8 @@ pub mod code {
     pub const AMBIGUOUS: i32 = 5;
     pub const CONFLICT: i32 = 6;
     pub const TRACKED: i32 = 7;
+    /// A check worked and found a problem.
+    pub const FOUND: i32 = 8;
     pub const RUN: i32 = 125;
 }
 

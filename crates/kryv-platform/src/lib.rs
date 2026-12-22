@@ -42,6 +42,11 @@ pub fn create_private(path: &Path) -> io::Result<File> {
     imp::create_private(path)
 }
 
+/// Whether only the current user, the system and its administrators can open a file.
+pub fn is_private(path: &Path) -> io::Result<bool> {
+    imp::is_private(path)
+}
+
 /// Keeps a secret under `name` until the user logs off. It is never written to disk.
 pub fn store_secret(name: &str, secret: &[u8]) -> io::Result<()> {
     imp::store_secret(name, secret)

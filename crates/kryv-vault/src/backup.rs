@@ -40,12 +40,7 @@ impl Vault {
     /// that come from outside, such as a backup.
     pub fn verify(&self) -> Result<()> {
         let (conn, keys) = self.read();
-        let report: String = conn.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
-        let mut foreign_keys = conn.prepare("PRAGMA foreign_key_check")?;
-        // A trigger or view added to the file would run as part of later writes.
-        if report != "ok" || foreign_keys.exists([])? || !schema::is_pristine(conn)? {
-            return Err(Error::Integrity { table: "schema" });
-        }
+        check_structure(conn)?;
         repo::verify(conn, keys)
     }
 
@@ -68,6 +63,16 @@ impl Vault {
         copy.close().map_err(|(_, error)| error)?;
         Ok(())
     }
+}
+
+pub(crate) fn check_structure(conn: &Connection) -> Result<()> {
+    let report: String = conn.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
+    let mut foreign_keys = conn.prepare("PRAGMA foreign_key_check")?;
+    // A trigger or view added to the file would run as part of later writes.
+    if report != "ok" || foreign_keys.exists([])? || !schema::is_pristine(conn)? {
+        return Err(Error::Integrity { table: "schema" });
+    }
+    Ok(())
 }
 
 fn strip_local_data(copy: &Connection) -> Result<()> {

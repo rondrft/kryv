@@ -441,3 +441,44 @@ fn names_cannot_deceive_the_reader() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn doctor_says_what_is_wrong_and_returns_a_code() {
+    let mut setup = Setup::new();
+    assert!(setup.ok(&["doctor"]).contains("kryv init"));
+    setup.project();
+    let output = setup.ok(&["doctor"]);
+    assert!(output.contains("Vault: every record decrypts"), "{output}");
+    setup.write(".env.kryv-0123456789abcdef", "KEY=fake\n");
+    assert_eq!(setup.run_in("shop", &["doctor"]), 8);
+    assert!(setup.user.output.contains("PROBLEM  Unfinished files"));
+    assert_eq!(setup.run_in("shop", &["doctor", "--json"]), 8);
+    let value: serde_json::Value = serde_json::from_str(&setup.user.output).unwrap();
+    assert_eq!(value["ok"], false);
+    let levels: Vec<_> = value["checks"].as_array().unwrap().iter().collect();
+    assert!(levels.iter().any(|check| check["level"] == "problem"));
+}
+
+#[test]
+fn json_has_names_and_states_but_no_values() {
+    let mut setup = Setup::new();
+    setup.project();
+    setup.write(".env", "KEY=old-fake-value\n");
+    setup.ok(&["push"]);
+    setup.write(".env", "KEY=new-fake-value\n");
+    let output = setup.ok(&["status", "--json"]);
+    assert!(!output.contains("fake-value"));
+    let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(value["name"], "shop");
+    let expected = serde_json::json!([
+        { "file": ".env", "state": "diskChanged", "keys": ["KEY"] }
+    ]);
+    assert_eq!(value["files"], expected);
+    let output = setup.ok(&["project", "list", "--json"]);
+    let list: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(list[0]["id"], value["id"]);
+    assert_eq!(
+        setup.ok(&["project", "list", "--deleted", "--json"]),
+        "[]\n"
+    );
+}

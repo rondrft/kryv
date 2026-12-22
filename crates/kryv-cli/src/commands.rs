@@ -3,14 +3,15 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use kryv_core::{
-    Candidates, Credential, Error, FilePlan, FileState, Guard, Kryv, Match, OldKey, Project,
+    Candidates, Credential, Error, FilePlan, FileState, Guard, Kryv, Level, Match, OldKey, Project,
     RecoveryKey, SecretStore, VaultError, check_password, display_text, run,
 };
 use secrecy::{ExposeSecret, SecretString};
+use serde_json::{Value, json};
 
 use crate::args::{Args, Command, PasswordCommand, ProjectCommand};
 use crate::failure::{Failure, code, describe_candidates, join};
-use crate::{Result, Terminal};
+use crate::{Result, Terminal, json};
 
 /// Characters of an id that are shown, enough to tell projects apart.
 const SHORT_ID: usize = 8;
@@ -44,7 +45,8 @@ pub fn dispatch(
             context.change_password(recovery)?;
         }
         Command::Project(command) => context.project(command)?,
-        Command::Status => context.status()?,
+        Command::Doctor { json } => return context.doctor(json),
+        Command::Status { json } => context.status(json)?,
         Command::Push {
             files,
             strict,
@@ -98,6 +100,46 @@ impl Context<'_> {
     /// Like [`say`](Self::say), for notices.
     fn note(&mut self, line: &str) {
         self.terminal.warn(&display_text(line));
+    }
+
+    /// Prints data for other programs.
+    fn print_json(&mut self, value: &Value) {
+        self.terminal.print(&json::text(value));
+    }
+
+    fn doctor(&mut self, json: bool) -> Result<i32> {
+        let program = env::current_exe()?;
+        let checks = self.kryv.diagnose(&program, env::var_os("PATH").as_deref());
+        let has_problem = checks.iter().any(|check| check.level == Level::Problem);
+        if json {
+            let checks = checks.iter().map(|check| {
+                let level = match check.level {
+                    Level::Good => "ok",
+                    Level::Note => "note",
+                    Level::Problem => "problem",
+                };
+                json!({
+                    "name": check.name,
+                    "level": level,
+                    "text": check.text,
+                    "advice": check.advice,
+                })
+            });
+            self.print_json(&json!({ "ok": !has_problem, "checks": checks.collect::<Vec<_>>() }));
+        } else {
+            for check in &checks {
+                let level = match check.level {
+                    Level::Good => "ok     ",
+                    Level::Note => "note   ",
+                    Level::Problem => "PROBLEM",
+                };
+                self.say(&format!("{level}  {}: {}", check.name, check.text));
+                if let Some(advice) = check.advice {
+                    self.say(&format!("         {advice}"));
+                }
+            }
+        }
+        Ok(if has_problem { code::FOUND } else { code::OK })
     }
 
     fn init(&mut self) -> Result<()> {
@@ -180,7 +222,7 @@ impl Context<'_> {
     fn project(&mut self, command: ProjectCommand) -> Result<()> {
         match command {
             ProjectCommand::Add { name, new } => self.add(name.as_deref(), new),
-            ProjectCommand::List { deleted } => self.list(deleted),
+            ProjectCommand::List { deleted, json } => self.list(deleted, json),
             ProjectCommand::Link { project } => {
                 let mut workspace = self.kryv.open()?;
                 let project = workspace.find_project(&project)?;
@@ -230,8 +272,23 @@ impl Context<'_> {
         Ok(())
     }
 
-    fn list(&mut self, deleted: bool) -> Result<()> {
+    fn list(&mut self, deleted: bool, json: bool) -> Result<()> {
         let mut workspace = self.kryv.open()?;
+        if json {
+            let projects: Vec<Value> = if deleted {
+                let projects = workspace.list_deleted_projects()?;
+                projects.iter().map(|it| json::project(it, None)).collect()
+            } else {
+                let projects = workspace.list_projects()?;
+                let folder = |folder: &Option<PathBuf>| folder.clone().filter(|it| it.is_dir());
+                projects
+                    .iter()
+                    .map(|(project, known)| json::project(project, folder(known).as_deref()))
+                    .collect()
+            };
+            self.print_json(&Value::from(projects));
+            return Ok(());
+        }
         let mut lines = Vec::new();
         if deleted {
             let projects = workspace.list_deleted_projects()?;
@@ -277,12 +334,20 @@ impl Context<'_> {
         Ok(())
     }
 
-    fn status(&mut self) -> Result<()> {
+    fn status(&mut self, json: bool) -> Result<()> {
         let mut workspace = self.kryv.open()?;
         let (folder, project) = workspace.project_at(&self.folder)?;
+        let states = workspace.status(&folder, project.id)?;
+        if json {
+            let files = states.iter().map(|(file, state)| json::state(file, state));
+            let mut value = json::project(&project, Some(&folder));
+            value["files"] = files.collect();
+            self.print_json(&value);
+            return Ok(());
+        }
         let text = format!("{} in {}", label(&project), folder.display());
         self.say(&text);
-        for (file, state) in workspace.status(&folder, project.id)? {
+        for (file, state) in states {
             let state = match state {
                 FileState::Same => "up to date".to_owned(),
                 FileState::OnlyOnDisk => "only on disk".to_owned(),

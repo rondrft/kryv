@@ -280,6 +280,21 @@ impl Kryv {
         Ok(LockedVault::open(&self.vault_path())?)
     }
 
+    pub(crate) fn home(&self) -> &Path {
+        &self.home
+    }
+
+    /// The files with contents of the vault.
+    pub(crate) fn vault_files(&self) -> Vec<PathBuf> {
+        let vault = self.vault_path();
+        let log = with_suffix(&vault, "-wal");
+        vec![vault, log, self.home.join(SESSION_FILE)]
+    }
+
+    pub(crate) fn check_structure(&self) -> Result<()> {
+        Ok(self.open_locked()?.check()?)
+    }
+
     fn vault_path(&self) -> PathBuf {
         self.home.join(VAULT)
     }
@@ -383,6 +398,11 @@ fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
     let mut target = kryv_platform::create_private(to)?;
     io::copy(&mut source, &mut target)?;
     target.sync_all()
+}
+
+/// Whether a file of the data folder is a vault under another name, without its log.
+pub(crate) fn is_same_vault_file(name: &str) -> bool {
+    name.ends_with(".db") && name != VAULT
 }
 
 /// Puts `incoming` in the place of the vault, and keeps the vault as `previous`. If it fails, the

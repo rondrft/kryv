@@ -48,6 +48,15 @@ const ENVIRONMENT: [(&str, &str); 7] = [
     ("LC_ALL", "C"),
 ];
 
+/// Returns the version of git, such as `2.47.1`.
+pub fn version() -> Result<String> {
+    // Works in any folder, and asks nothing about this one.
+    let output = command_in(&env::temp_dir(), &["--version"].map(OsStr::new))?.output()?;
+    first_line(&output.stdout)
+        .and_then(|line| Some(line.strip_prefix("git version ")?.to_owned()))
+        .ok_or(Error::GitFailed)
+}
+
 /// Returns the URL of `origin`, if there is one.
 pub fn origin_url(folder: &Path) -> Result<Option<String>> {
     let output = run(
@@ -166,6 +175,10 @@ fn run(folder: &Path, arguments: &[&OsStr]) -> Result<Output> {
 
 fn command(folder: &Path, arguments: &[&OsStr]) -> Result<Command> {
     network::check(folder)?;
+    command_in(folder, arguments)
+}
+
+fn command_in(folder: &Path, arguments: &[&OsStr]) -> Result<Command> {
     let mut command = Command::new(find_git().ok_or(Error::GitMissing)?);
     for (name, _) in env::vars_os() {
         if name
