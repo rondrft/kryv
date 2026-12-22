@@ -3,17 +3,17 @@ use std::fmt;
 use std::path::Path;
 
 use kryv_inject::{
-    Digest, Document, Duplicate, Guard, descriptions, digest, discover, guard, parse, read_example,
-    read_file, write_private,
+    Digest, Document, Duplicate, Format, Guard, descriptions, digest, discover, format, guard,
+    parse, read_example, read_file, write_new, write_private,
 };
-use kryv_project::git;
+use kryv_project::{exists, git};
 use kryv_vault::{EnvFile, EnvFileData, ProjectId, Variable, VariableData, VariableId, Vault};
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::{Error, Result, Workspace};
 
 /// Files that [`Workspace::variables`] reads when none is named, from lowest to highest priority.
-const DEFAULT_FILES: [&str; 2] = [".env", ".env.local"];
+pub(crate) const DEFAULT_FILES: [&str; 2] = [".env", ".env.local"];
 
 /// A file whose values on disk and in the vault differ.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -359,6 +359,31 @@ impl Workspace {
             .collect())
     }
 
+    /// Writes the variables of a project to a new file that only the user can open, in a format for
+    /// other programs. The values are not encrypted there. Fails if git could commit the file.
+    pub fn export_variables(
+        &mut self,
+        project: ProjectId,
+        names: &[String],
+        to: Format,
+        path: &Path,
+    ) -> Result<()> {
+        let text = format(&self.variables(project, names)?, to)?;
+        let path = std::path::absolute(path)?;
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput).into());
+        };
+        if folder
+            .ancestors()
+            .any(|folder| exists(&folder.join(".git")))
+            && (git::is_tracked(folder, Path::new(name))?
+                || !git::is_ignored(folder, Path::new(name))?)
+        {
+            return Err(Error::NotIgnored(path));
+        }
+        Ok(write_new(&path, &text)?)
+    }
+
     /// Like [`variables`](Self::variables), with everything about each one.
     pub(crate) fn merged(
         &mut self,
@@ -618,7 +643,7 @@ fn normalize(name: &str) -> String {
 }
 
 /// Windows file names ignore case, so two spellings are the same file.
-fn same_name(a: &str, b: &str) -> bool {
+pub(crate) fn same_name(a: &str, b: &str) -> bool {
     if cfg!(windows) {
         a.to_lowercase() == b.to_lowercase()
     } else {

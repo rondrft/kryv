@@ -1,7 +1,8 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
+use clap_complete::Shell;
 
 const EXIT_CODES: &str = "\
 Exit codes:
@@ -111,10 +112,41 @@ pub enum Command {
         #[arg(last = true, required = true, value_name = "COMMAND")]
         command: Vec<OsString>,
     },
+    /// Show when a variable changed, and restore a previous value
+    History {
+        /// Name of the variable
+        key: String,
+        /// File of the variable; .env.local and then .env by default
+        #[arg(short, long, value_name = "FILE")]
+        file: Option<String>,
+        /// Show the values too
+        #[arg(long, conflicts_with = "restore")]
+        values: bool,
+        /// Give the variable the value with this number, and bring it back if it was deleted
+        #[arg(long, value_name = "NUMBER")]
+        restore: Option<usize>,
+        /// Print the result as JSON
+        #[arg(long, conflicts_with = "restore")]
+        json: bool,
+    },
     /// Save an encrypted backup, which opens with the same password and recovery key
+    ///
+    /// With --format, saves the variables of this project instead, without encryption, for programs
+    /// that cannot be started with `kryv run`.
     Export {
-        /// New file to create, such as backup.kryv
-        backup: PathBuf,
+        /// New file to create, such as backup.kryv; `-` writes the variables to another program
+        target: PathBuf,
+        /// Save the variables of this project in this format, NOT encrypted
+        #[arg(long)]
+        format: Option<ExportFormat>,
+        /// File to take variables from, as in `kryv run`
+        #[arg(short, long = "file", value_name = "FILE", requires = "format")]
+        files: Vec<String>,
+    },
+    /// Print a script that completes the commands in a shell
+    Completions {
+        /// Shell to write it for
+        shell: Shell,
     },
     /// Restore a backup
     Import {
@@ -127,6 +159,18 @@ pub enum Command {
         #[arg(long)]
         recovery: bool,
     },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ExportFormat {
+    /// Lines for `docker run --env-file`
+    Docker,
+    /// A JSON object
+    Json,
+    /// `export` lines for a POSIX shell
+    Shell,
+    /// `$env:` lines for PowerShell
+    Powershell,
 }
 
 #[derive(Debug, Subcommand)]

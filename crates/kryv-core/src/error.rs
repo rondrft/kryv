@@ -57,6 +57,12 @@ pub enum Error {
     /// The project has no such file in the vault.
     #[error("the vault has no `{0}` for this project")]
     FileNotInVault(String),
+    /// The project has no variable with that name.
+    #[error("there is no variable called `{0}`")]
+    VariableNotFound(String),
+    /// Git would commit a file with values.
+    #[error("git does not ignore {}, so its values could end up in the repository", .0.display())]
+    NotIgnored(PathBuf),
     /// The project folder has no env files, or not the requested one.
     #[error("there is no {0} in the project folder")]
     FileNotOnDisk(String),

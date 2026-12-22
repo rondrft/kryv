@@ -161,6 +161,17 @@ pub fn write_private(project: &Path, file: &str, text: &SecretString) -> Result<
     Ok(digest(text))
 }
 
+/// Writes a file that only the user can open. Fails if it exists.
+pub fn write_new(path: &Path, text: &SecretString) -> std::io::Result<()> {
+    let mut file = kryv_platform::create_private(path)?;
+    let written = file.write_all(text.expose_secret().as_bytes());
+    if written.is_err() {
+        drop(file);
+        let _ = fs::remove_file(path);
+    }
+    written
+}
+
 fn fill(path: &Path, text: &SecretString) -> std::io::Result<()> {
     let mut file = kryv_platform::create_private(path)?;
     file.write_all(text.expose_secret().as_bytes())?;

@@ -41,6 +41,20 @@ pub struct Previous {
     description: Option<String>,
 }
 
+impl EditKind {
+    /// A change of the value that has just been made, with the description that there was.
+    pub(crate) fn replaced(
+        vault: &mut Vault,
+        id: VariableId,
+        description: Option<String>,
+    ) -> Result<Self> {
+        Ok(Self::Changed(Previous {
+            value: last_version(vault, id)?,
+            description,
+        }))
+    }
+}
+
 impl Workspace {
     /// Adds a variable to an env file that is already in the vault. Fails if the file has one with
     /// that name.
@@ -168,7 +182,7 @@ impl Workspace {
     }
 
     /// Makes a change and checks that the file can still be written, or changes nothing.
-    fn edit(
+    pub(crate) fn edit(
         &mut self,
         change: impl FnOnce(&mut Vault) -> Result<Option<(Variable, EditKind)>>,
     ) -> Result<Option<Edit>> {

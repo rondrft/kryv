@@ -2,16 +2,18 @@ use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use clap::CommandFactory;
+use clap_complete::generate;
 use kryv_core::{
-    Candidates, Credential, Environment, Error, FilePlan, FileState, Guard, Invalid, Kryv, Level,
-    Match, OldKey, Project, ProjectId, RecoveryKey, SecretStore, VariableId, VaultError, Workspace,
-    check_password, display_text, is_env_name, run,
+    Candidates, Credential, Environment, Error, FilePlan, FileState, Format, Guard, Invalid, Kryv,
+    Level, Match, OldKey, Project, ProjectId, RecoveryKey, SecretStore, VariableId, VaultError,
+    Workspace, check_password, display_text, is_env_name, run,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
-use crate::args::{Args, Command, PasswordCommand, ProjectCommand};
+use crate::args::{Args, Command, ExportFormat, PasswordCommand, ProjectCommand};
 use crate::failure::{Failure, code, describe_candidates, join};
 use crate::{Result, Terminal, json};
 
@@ -64,11 +66,29 @@ pub fn dispatch(
         Command::Pull { files, force } => context.pull(&files, force)?,
         Command::Leaks { json } => return context.leaks(json),
         Command::Run { files, command } => return context.run(&files, &command),
-        Command::Export { backup } => {
-            let backup = context.folder.join(backup);
+        Command::History {
+            key,
+            file,
+            values,
+            restore,
+            json,
+        } => context.history(&key, file.as_deref(), restore, values, json)?,
+        Command::Export {
+            target,
+            format: Some(format),
+            files,
+        } => context.export_variables(&target, format, &files)?,
+        Command::Export { target, .. } => {
+            let backup = context.folder.join(target);
             context.kryv.open()?.export(&backup)?;
             let text = format!("Backup saved to {}.", backup.display());
             context.say(&text);
+        }
+        Command::Completions { shell } => {
+            let mut script = Vec::new();
+            generate(shell, &mut Args::command(), "kryv", &mut script);
+            let script = String::from_utf8_lossy(&script);
+            context.terminal.data(&script).map_err(Failure::Console)?;
         }
         Command::Import {
             backup,
@@ -613,6 +633,113 @@ impl Context<'_> {
         Ok(code)
     }
 
+    fn history(
+        &mut self,
+        key: &str,
+        file: Option<&str>,
+        restore: Option<usize>,
+        values: bool,
+        json: bool,
+    ) -> Result<()> {
+        let mut workspace = self.kryv.open()?;
+        let (_, project) = workspace.project_at(&self.folder)?;
+        let found = workspace.find_variable(project.id, file, key)?;
+        let versions = workspace.history(found.id)?;
+        if let Some(number) = restore {
+            let version = number.checked_sub(1).and_then(|at| versions.get(at));
+            let version = version.ok_or(Failure::Usage(
+                "there is no value with that number; see them with `kryv history NAME`",
+            ))?;
+            let edit = workspace.restore_version(found.id, found.rev, version.id)?;
+            self.say(&match edit {
+                Some(_) => format!(
+                    "Restored {key} of {} in the vault. Next: `kryv pull`.",
+                    found.file
+                ),
+                None => format!("{key} of {} already has that value.", found.file),
+            });
+            return Ok(());
+        }
+        let mut lines = Vec::new();
+        for (at, version) in versions.iter().enumerate() {
+            let value = match values {
+                true => Some(workspace.reveal_version(found.id, version.id)?),
+                false => None,
+            };
+            lines.push((at + 1, date(version.until), value));
+        }
+        if json {
+            let versions = lines.iter().map(|(number, until, value)| {
+                let mut entry = json!({ "number": number, "until": until });
+                if let Some(value) = value {
+                    entry["value"] = value.expose_secret().into();
+                }
+                entry
+            });
+            self.print_json(&json!({
+                "key": found.key,
+                "file": found.file,
+                "deleted": found.deleted_at.map(date),
+                "versions": versions.collect::<Vec<_>>(),
+            }));
+            return Ok(());
+        }
+        let deleted = found
+            .deleted_at
+            .map(|at| format!(", deleted on {}", date(at)));
+        self.say(&format!(
+            "{key} in {}{}",
+            found.file,
+            deleted.unwrap_or_default()
+        ));
+        if lines.is_empty() {
+            self.terminal.print("  It never had another value.");
+        }
+        for (number, until, value) in &lines {
+            self.say(&format!("  {number}  until {until}"));
+            if let Some(value) = value {
+                self.say(&Zeroizing::new(format!("     {}", value.expose_secret())));
+            }
+        }
+        Ok(())
+    }
+
+    fn export_variables(
+        &mut self,
+        target: &Path,
+        format: ExportFormat,
+        files: &[String],
+    ) -> Result<()> {
+        let format = match format {
+            ExportFormat::Docker => Format::Docker,
+            ExportFormat::Json => Format::Json,
+            ExportFormat::Shell => Format::Shell,
+            ExportFormat::Powershell => Format::PowerShell,
+        };
+        let to_program = target.as_os_str() == "-";
+        if to_program && self.terminal.is_screen() {
+            return Err(Failure::Usage(
+                "this would show every value on the screen; send it to a program, or to a file by \
+                 giving its name instead of `-`",
+            ));
+        }
+        let mut workspace = self.kryv.open()?;
+        let (_, project) = workspace.project_at(&self.folder)?;
+        if to_program {
+            let variables = workspace.variables(project.id, files)?;
+            let text = kryv_core::format(&variables, format).map_err(Error::from)?;
+            let written = self.terminal.data(text.expose_secret());
+            return written.map_err(Failure::Console);
+        }
+        let target = self.folder.join(target);
+        workspace.export_variables(project.id, files, format, &target)?;
+        self.say(&format!(
+            "Saved to {}, NOT encrypted. Delete it when you do not need it.",
+            target.display()
+        ));
+        Ok(())
+    }
+
     fn run(&mut self, files: &[String], command: &[OsString]) -> Result<i32> {
         let Some((program, arguments)) = command.split_first() else {
             return Err(Failure::Usage("there is no program to run"));
@@ -655,6 +782,28 @@ impl Context<'_> {
     }
 }
 
+/// Writes Unix milliseconds as a date and time in UTC, such as `2026-01-31 12:05 UTC`.
+fn date(at: i64) -> String {
+    let minutes = at.div_euclid(60_000);
+    let (days, minutes) = (minutes.div_euclid(1440), minutes.rem_euclid(1440));
+    // Days since 0000-03-01 in periods of 400 years, which all have the same length. Years that
+    // start in March have the leap day at the end.
+    let days = days + 719_468;
+    let (era, day) = (days.div_euclid(146_097), days.rem_euclid(146_097));
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let shifted = (5 * day + 2) / 153;
+    let month = if shifted < 10 {
+        shifted + 3
+    } else {
+        shifted - 9
+    };
+    let year = year + era * 400 + i64::from(month <= 2);
+    let day = day - (153 * shifted + 2) / 5 + 1;
+    let (hour, minute) = (minutes / 60, minutes % 60);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
+}
+
 fn describe_invalid(invalid: &Invalid) -> String {
     match &invalid.file {
         Some(file) => format!("{} in {file} {}", invalid.key, invalid.issue),
@@ -670,4 +819,22 @@ fn label(project: &Project) -> String {
 fn count(number: usize, noun: &str) -> String {
     let plural = if number == 1 { "" } else { "s" };
     format!("{number} {noun}{plural}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::date;
+
+    #[test]
+    fn dates_are_written_in_utc() {
+        for (at, expected) in [
+            (0, "1970-01-01 00:00 UTC"),
+            (951_782_400_000, "2000-02-29 00:00 UTC"),
+            (1_798_761_599_000, "2026-12-31 23:59 UTC"),
+            (1_709_251_260_000, "2024-03-01 00:01 UTC"),
+            (-60_000, "1969-12-31 23:59 UTC"),
+        ] {
+            assert_eq!(date(at), expected);
+        }
+    }
 }

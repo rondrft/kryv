@@ -38,6 +38,8 @@ thing, and returns 8 if something needs attention. Notes, such as a locked vault
 | Command | Effect |
 | --- | --- |
 | `kryv status` | Lists what differs between the files, the vault and `.env.example`, by name and never by value. |
+| `kryv history NAME` | Lists when a variable changed. `--values` shows the previous values and `--restore NUMBER` brings one back. |
+| `kryv export --format FORMAT FILE` | Writes the variables, not encrypted, for programs that cannot be started with `kryv run`. |
 | `kryv leaks` | Looks for the values of the project in its git repository. |
 | `kryv diff LEFT RIGHT` | Compares two environments. `--values` shows the values too. |
 | `kryv push` | Stores the files in the vault. Asks before removing variables, unless `--yes` is given. |
@@ -102,6 +104,27 @@ STRIPE_KEY=
 `status`, `push` and `pull` warn about the values that break a rule, without showing them. They never stop
 because of it. An empty value only breaks `@required`.
 
+### Previous values
+
+`kryv history` finds the variable in `.env.local` and then in `.env`, or in the file given with `--file`.
+`--restore` changes only the vault, keeps the current value in the history, and also brings back a variable
+that was deleted. `kryv pull` then writes the file.
+
+### Files for other programs
+
+`kryv run` is the safest way to give the variables to a program, because it writes nothing. For those that need
+a file, `kryv export --format` writes one in the format `docker` (for `--env-file`), `json`, `shell` (`export`
+lines) or `powershell`. It takes the same files as `kryv run`.
+
+The file is not encrypted. Only your user can open it, it never replaces another one, and inside a
+repository it has to be in `.gitignore` already. A value that the format cannot hold exactly is an error:
+`docker` has no way to write several lines. Instead of a file, `-` sends the variables to another program, but
+never to the screen:
+
+```sh
+kryv export --format json - | jq keys
+```
+
 ### Values in the repository
 
 `kryv leaks` looks for the values of the project in the files that git tracks and in the whole history of every
@@ -130,8 +153,19 @@ still has its id.
 
 ## Output for other programs
 
-`status`, `diff`, `leaks`, `project list` and `doctor` accept `--json`. Names in it are escaped, not changed. It has no
-values, except with `diff --values`.
+`status`, `diff`, `history`, `leaks`, `project list` and `doctor` accept `--json`. Names in it are escaped, not
+changed. It has no values, except with `--values`.
+
+## Completing commands
+
+`kryv completions powershell` prints a script that completes the commands when you press Tab. To have it in
+every session of PowerShell, add this line to the file that `$PROFILE` names:
+
+```powershell
+kryv completions powershell | Out-String | Invoke-Expression
+```
+
+There are scripts for `bash`, `zsh`, `fish` and `elvish` too.
 
 ## Exit codes
 

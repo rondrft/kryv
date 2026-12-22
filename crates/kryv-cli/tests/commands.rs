@@ -42,6 +42,7 @@ impl SecretStore for MemoryStore {
 struct User {
     secrets: VecDeque<String>,
     answer: Option<bool>,
+    is_screen: bool,
     output: String,
     errors: String,
 }
@@ -55,6 +56,15 @@ impl Terminal for User {
     fn warn(&mut self, text: &str) {
         self.errors.push_str(text);
         self.errors.push('\n');
+    }
+
+    fn data(&mut self, text: &str) -> io::Result<()> {
+        self.output.push_str(text);
+        Ok(())
+    }
+
+    fn is_screen(&self) -> bool {
+        self.is_screen
     }
 
     fn secret(&mut self, _prompt: &str) -> io::Result<SecretString> {
@@ -612,4 +622,98 @@ fn leaked_values_are_found_and_never_shown() {
     let output = format!("{}{}", setup.user.output, setup.user.errors);
     assert!(output.contains("OLD of .env is in config.js (only in the history, since "));
     assert!(!output.contains("fake-"), "{output}");
+}
+
+#[test]
+fn previous_values_are_listed_and_restored() {
+    let mut setup = Setup::new();
+    setup.project();
+    for value in ["fake-1", "fake-2", "fake-3"] {
+        setup.write(".env", &format!("KEY={value}\nOTHER=x\n"));
+        setup.ok(&["push"]);
+    }
+    let output = setup.ok(&["history", "KEY"]);
+    assert!(output.starts_with("KEY in .env\n  1  until 20"), "{output}");
+    assert!(!output.contains("fake-"));
+    let output = setup.ok(&["history", "KEY", "--values"]);
+    assert!(output.contains("     fake-2\n") && output.contains("     fake-1\n"));
+
+    setup.ok(&["history", "KEY", "--restore", "2"]);
+    setup.ok(&["pull"]);
+    assert_eq!(setup.read(".env"), "KEY=fake-1\nOTHER=x\n");
+    let output = setup.ok(&["history", "KEY", "--json", "--values"]);
+    let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(value["versions"].as_array().unwrap().len(), 3);
+    assert_eq!(value["versions"][0]["value"], "fake-3");
+
+    // A deleted variable comes back with the value that it had.
+    setup.write(".env", "OTHER=x\n");
+    setup.ok(&["push", "--yes"]);
+    assert!(setup.ok(&["history", "KEY"]).contains(", deleted on 20"));
+    setup.ok(&["history", "KEY", "--restore", "1"]);
+    setup.ok(&["pull"]);
+    assert!(setup.read(".env").contains("KEY=fake-1"));
+
+    setup.fails(&["history", "KEY", "--restore", "9"], 2);
+    setup.fails(&["history", "KEY", "--restore", "0"], 2);
+    setup.fails(&["history", "NOBODY"], 4);
+    setup.fails(&["history", "KEY", "-f", ".env.test"], 4);
+}
+
+#[test]
+fn variables_are_exported_with_the_rules_of_private_files() {
+    let mut setup = Setup::new();
+    setup.project();
+    setup.write(".env", "KEY=\"fake 'a' $b\"\n");
+    setup.write(".env.local", "LOCAL=fake\n");
+    setup.ok(&["push"]);
+    let target = setup.path("vars.txt");
+    let name = target.to_str().unwrap();
+    let output = setup.ok(&["export", "--format", "docker", name]);
+    assert!(output.contains("NOT encrypted"));
+    let text = fs::read_to_string(&target).unwrap();
+    assert_eq!(text, "KEY=fake 'a' $b\nLOCAL=fake\n");
+    // It never replaces a file.
+    setup.fails(&["export", "--format", "json", name], 1);
+    assert_eq!(fs::read_to_string(&target).unwrap(), text);
+
+    // Inside the repository git has to ignore it, and .gitignore only has the env files.
+    let export = ["export", "--format", "json", "vars.json", "-f", ".env"];
+    let errors = setup.fails(&export, 7);
+    assert!(errors.contains(".gitignore"), "{errors}");
+    assert!(!setup.path("shop/vars.json").exists());
+    setup.write(".gitignore", "vars.json\n");
+    setup.ok(&export);
+    let value: serde_json::Value = serde_json::from_str(&setup.read("vars.json")).unwrap();
+    assert_eq!(value, serde_json::json!({ "KEY": "fake 'a' $b" }));
+
+    let to_program = ["export", "--format", "shell", "-"];
+    let output = setup.ok(&to_program);
+    assert_eq!(
+        output,
+        "export KEY='fake '\\''a'\\'' $b'\nexport LOCAL='fake'\n"
+    );
+    setup.user.is_screen = true;
+    let errors = setup.fails(&to_program, 2);
+    assert!(errors.contains("on the screen"), "{errors}");
+    assert_eq!(setup.user.output, "");
+
+    setup.write(".env", "KEY=\"fake\nlines\"\n");
+    setup.ok(&["push"]);
+    let errors = setup.fails(&["export", "--format", "docker", "../b.txt"], 1);
+    assert!(errors.contains("several lines") && !errors.contains("fake"));
+    assert!(!setup.path("b.txt").exists());
+}
+
+#[test]
+fn completions_are_written_for_each_shell() {
+    let mut setup = Setup::new();
+    for shell in ["powershell", "bash", "zsh", "fish"] {
+        let script = setup.ok(&["completions", shell]);
+        assert!(
+            script.contains("doctor") && script.contains("kryv"),
+            "{shell}"
+        );
+    }
+    setup.fails(&["completions", "nonsense"], 2);
 }

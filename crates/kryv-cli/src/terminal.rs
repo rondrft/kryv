@@ -10,6 +10,10 @@ pub trait Terminal {
     fn print(&mut self, text: &str);
     /// Prints a notice or an error, apart from the results.
     fn warn(&mut self, text: &str);
+    /// Writes data for another program, exactly as it is.
+    fn data(&mut self, text: &str) -> io::Result<()>;
+    /// Whether a person sees what is printed.
+    fn is_screen(&self) -> bool;
     /// Asks for a secret without showing it.
     fn secret(&mut self, prompt: &str) -> io::Result<SecretString>;
     /// Asks a yes or no question. Returns `None` if there is nobody to answer.
@@ -28,6 +32,16 @@ impl Terminal for Console {
 
     fn warn(&mut self, text: &str) {
         let _ = writeln!(io::stderr(), "{}", printable(text));
+    }
+
+    fn data(&mut self, text: &str) -> io::Result<()> {
+        let mut output = io::stdout().lock();
+        output.write_all(text.as_bytes())?;
+        output.flush()
+    }
+
+    fn is_screen(&self) -> bool {
+        io::stdout().is_terminal()
     }
 
     fn secret(&mut self, prompt: &str) -> io::Result<SecretString> {

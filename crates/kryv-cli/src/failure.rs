@@ -61,6 +61,7 @@ impl Failure {
             | Error::NotAProject(_)
             | Error::NoFolder(_)
             | Error::NoRepository(_)
+            | Error::VariableNotFound(_)
             | Error::FileNotInVault(_)
             | Error::FileNotOnDisk(_) => code::NOT_FOUND,
             Error::NotLinked(_, candidates) if candidates.names.is_empty() => code::NOT_FOUND,
@@ -75,7 +76,7 @@ impl Failure {
             | Error::ChangedMeanwhile
             | Error::DuplicateKeys(..)
             | Error::Vault(VaultError::Conflict { .. }) => code::CONFLICT,
-            Error::TrackedByGit(_) => code::TRACKED,
+            Error::TrackedByGit(_) | Error::NotIgnored(_) => code::TRACKED,
             _ => code::GENERAL,
         }
     }
@@ -161,6 +162,7 @@ fn hint(error: &Error) -> Option<String> {
         Error::VaultChanged(_) => {
             "update the files with `kryv pull`, or keep them with `kryv push --force`"
         }
+        Error::NotIgnored(_) => "choose a folder outside the repository, or add it to .gitignore",
         Error::ChangedMeanwhile => "nothing was stored; try again",
         Error::TrackedByGit(file) => {
             return Some(format!(

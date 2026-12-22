@@ -114,4 +114,9 @@ control the session of a user whose vault is unlocked.
   on the screen. Quitting clears a value that Kryv copied, but if the application is killed or the
   computer loses power within the 30 seconds, nobody clears it. The recovery key, if you select and copy it yourself, is not cleared.
 
+`kryv export --format` and `kryv history --values` or `kryv diff --values` take values out of the vault because
+you ask for it. The first writes a file that is not encrypted, which only your user can open and git has
+to ignore; it refuses to write to the screen. `kryv leaks` keeps only hashes of the values, with a random
+key, while it reads the repository.
+
 Deleting a variable keeps its last value, encrypted, in the history so it can be restored.

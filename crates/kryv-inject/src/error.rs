@@ -22,6 +22,9 @@ pub enum Error {
     /// A value contains a NUL character, which neither files nor processes can hold.
     #[error("the value of `{0}` contains a NUL character")]
     InvalidValue(String),
+    /// The format has no way to write a value of several lines.
+    #[error("the value of `{0}` has several lines, which this format cannot hold")]
+    SeveralLines(String),
     /// The name cannot be used as an environment variable.
     #[error("`{0}` is not a valid variable name")]
     InvalidKey(String),
