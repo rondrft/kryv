@@ -65,7 +65,8 @@ fields in increasing tag order. Unknown tags are an error, so a newer field need
 Ids are random 16-byte values, and timestamps are Unix milliseconds. A backup is written with
 `VACUUM INTO`, emptied of the device tables and switched to `journal_mode=DELETE`, so that it is one
 self-contained file. Importing decrypts and checks every record, the database integrity and the schema
-before it replaces anything.
+before it replaces anything, and empties the device tables again, in case the file was not made by an
+export.
 
 ## Session
 

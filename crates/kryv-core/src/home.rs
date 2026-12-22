@@ -390,6 +390,8 @@ pub fn check_password(password: &SecretString) -> Result<()> {
 fn check_backup(path: &Path, credential: Credential<'_>) -> Result<usize> {
     let mut vault = credential.unlock(LockedVault::open(path)?)?;
     vault.verify()?;
+    // Whoever made the file must not choose which folders are watched here.
+    vault.forget_local_data()?;
     Ok(vault.projects().list()?.len())
 }
 

@@ -49,6 +49,13 @@ impl Vault {
         repo::verify(conn, keys)
     }
 
+    /// Deletes everything tied to one device, which a vault that comes from outside may still have.
+    pub fn forget_local_data(&mut self) -> Result<()> {
+        let (tx, _) = self.write()?;
+        delete_local_data(&tx)?;
+        tx.commit()
+    }
+
     fn copy_to(&self, path: &Path) -> Result<()> {
         let target = path
             .to_str()
@@ -65,9 +72,14 @@ fn strip_local_data(copy: &Connection) -> Result<()> {
     // A single file is easier to move around than one with a write-ahead log.
     copy.pragma_update(None, "journal_mode", "DELETE")?;
     copy.pragma_update(None, "secure_delete", "ON")?;
-    for table in LOCAL_TABLES {
-        copy.execute(&format!("DELETE FROM {table}"), [])?;
-    }
+    delete_local_data(copy)?;
     copy.execute_batch("VACUUM")?;
+    Ok(())
+}
+
+fn delete_local_data(conn: &Connection) -> Result<()> {
+    for table in LOCAL_TABLES {
+        conn.execute(&format!("DELETE FROM {table}"), [])?;
+    }
     Ok(())
 }

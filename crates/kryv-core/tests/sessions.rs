@@ -148,6 +148,32 @@ fn everything_comes_back_from_a_backup() {
     assert_eq!(fs::read_to_string(folder.join(".env")).unwrap(), source);
 }
 
+/// A whole vault passes for a backup, and could bring folders that somebody else chose, even on
+/// another computer of the network.
+#[test]
+fn a_backup_brings_no_folders_to_watch() {
+    let other = unlocked();
+    let folder = other.repository("shop");
+    let mut workspace = other.open();
+    add(&mut workspace, &folder);
+    workspace.add_root(other.dir.path(), 3).unwrap();
+    assert!(!workspace.watched_folders().unwrap().is_empty());
+    drop(workspace);
+    let backup = other.dir.path().join("backup.kryv");
+    fs::copy(other.dir.path().join("home/vault.db"), &backup).unwrap();
+
+    let machine = locked();
+    let password = password();
+    let credential = Credential::Password(&password);
+    let report = machine.kryv.import(&backup, credential, true).unwrap();
+    assert_eq!(report.projects, 1);
+    machine.kryv.unlock(credential).unwrap();
+    let mut workspace = machine.open();
+    assert_eq!(workspace.list_projects().unwrap().len(), 1);
+    assert!(workspace.watched_folders().unwrap().is_empty());
+    assert!(workspace.scan_roots().unwrap().is_empty());
+}
+
 #[test]
 fn replacing_a_vault_keeps_the_old_one() {
     let machine = unlocked();
