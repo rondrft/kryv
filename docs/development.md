@@ -76,6 +76,13 @@ cd fuzz
 cargo fuzz run -O dotenv       # or payload, backup, signals, remote
 ```
 
+Almost no random file passes the first check of a vault, so give `backup` valid ones to start from. From
+`fuzz`, before running it:
+
+```sh
+cargo run --locked --manifest-path ../Cargo.toml -p kryv-vault --example fuzz_seeds -- corpus/backup
+```
+
 `cargo run --release -p kryv-core --example scale_vault -- HOME FOLDERS 200 5000` fills a new vault with
 fake projects and prints how long the usual operations take. It leaves the vault unlocked; run
 `kryv lock` with `KRYV_HOME` set to HOME, or delete HOME, when you are done.

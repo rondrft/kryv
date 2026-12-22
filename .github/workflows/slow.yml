@@ -41,4 +41,7 @@ jobs:
       - run: rustup toolchain install
       # The install action has no prebuilt cargo-fuzz, so it is built from its published source.
       - run: cargo install cargo-fuzz --version 0.13.2 --locked
+      # Almost no random file passes the first check of a vault, so this target starts from valid ones.
+      - if: matrix.target == 'backup'
+        run: cargo run --locked --manifest-path ../Cargo.toml -p kryv-vault --example fuzz_seeds -- corpus/backup
       - run: cargo fuzz run -O ${{ matrix.target }} -- -max_total_time=1800
