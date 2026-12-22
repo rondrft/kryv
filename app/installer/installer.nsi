@@ -7,6 +7,8 @@ Unicode true
 ManifestDPIAware true
 ManifestDPIAwareness PerMonitorV2
 SetCompressor /SOLID "{{compression}}"
+; Covers the two copies of the application that the installer carries, so that one costs nothing.
+SetCompressorDictSize 32
 
 {{#if signed_plugins_path}}
 !addplugindir "{{signed_plugins_path}}"
