@@ -86,6 +86,21 @@ still locks itself after 15 minutes without use.
 When a project from the vault is cloned into a watched folder, Kryv offers to write its files. It
 never writes them without asking, and it cannot recognize a project while the vault is locked.
 
+The page of a project can add, edit and delete variables and their descriptions. These changes only touch
+the vault: the page then offers to write the files, and `kryv pull` does the same. Until then, `kryv push`
+stops instead of overwriting them.
+
+- Values are written as they are, without quotes or escapes, and can have several lines, up to 64 KiB.
+  Kryv adds the quotes that the file needs. A file cannot have two variables with the same name.
+- A value stays hidden until you reveal it, and "Replace without revealing" never shows the old one. It
+  is hidden again after 15 seconds without typing, which does not lose what you wrote.
+- Every change is a new revision, and the previous value stays in the encrypted history. "Undo", or
+  Ctrl+Z, takes back the last change until you make another one, save the files to the vault or lock it.
+- If something else changed the variable in the meantime, such as `kryv push`, the change is refused.
+
+Descriptions are stored with the variable. They become a comment only when Kryv adds a variable to a file
+that did not have it. A variable cannot be renamed; add another one and delete the first.
+
 On Windows 11 the window is translucent. The Security screen has an Appearance section to choose the
 material, Acrylic or Mica Alt, or solid colors. Kryv also uses solid colors on Windows 10 and while
 "Transparency effects" is off in the Windows settings. These choices and the theme are kept in

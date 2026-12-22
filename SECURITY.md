@@ -51,7 +51,10 @@ control the session of a user whose vault is unlocked.
   other origin, inline code and network access. It can call a fixed list of commands, which
   validate every input, and it never names a path: folders and files are chosen in system dialogs.
   Values reach the page one at a time, when the user reveals them, and are hidden after 15 seconds
-  or when the window is hidden. Copying a value does not go through the page; the clipboard is
+  or when the window is hidden. While the user edits a value, the page holds the text in its memory
+  until the editor closes, and in the document only while it is shown. The application checks names,
+  sizes and the revision that the user saw, and the last change is undone from the encrypted history,
+  so no old value is kept in memory for it. Copying a value does not go through the page; the clipboard is
   cleared after 30 seconds and the value stays out of the clipboard history and of other devices.
 - **A forgotten window.** The application opens the vault for each operation and erases the keys
   afterwards. The session ends after 15 minutes without use, also while the window is hidden.
