@@ -20,9 +20,9 @@ pub enum Format {
 
 /// Writes the variables in a format. Fails if it cannot hold one of them exactly.
 pub fn format(variables: &[(String, SecretString)], format: Format) -> Result<SecretString> {
-    // Every character of a value takes at most six, so the buffer never grows and leaves no copies.
+    // Every byte of a value takes at most ten characters, in PowerShell, so the buffer never grows and leaves no copies.
     let size = |(key, value): &(String, SecretString)| {
-        key.len() * 6 + value.expose_secret().len() * 6 + 32
+        key.len() * 6 + value.expose_secret().len() * 10 + 32
     };
     let size = variables.iter().map(size).sum::<usize>() + 8;
     let mut text = Zeroizing::new(String::with_capacity(size));
@@ -64,10 +64,20 @@ pub fn format(variables: &[(String, SecretString)], format: Format) -> Result<Se
                 }
                 text.extend(["$env:", key, " = '"]);
                 for c in value.chars() {
-                    text.push(c);
-                    // PowerShell takes all of these as the quote that ends the text.
-                    if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+                    if c == '\'' {
+                        text.push_str("''");
+                    } else if c.is_ascii() {
                         text.push(c);
+                    } else {
+                        // Windows PowerShell reads a script with the code page of the system, where
+                        // the bytes of a letter such as `Ñ` can be a quote that ends the text.
+                        for unit in c.encode_utf16(&mut [0; 2]) {
+                            text.push_str("' + [char]0x");
+                            for shift in [12, 8, 4, 0] {
+                                push_hex(&mut text, *unit >> shift);
+                            }
+                            text.push_str(" + '");
+                        }
                     }
                 }
                 text.push_str("'\n");
@@ -95,6 +105,12 @@ fn push_replacing(text: &mut String, value: &str, is: impl Fn(char) -> bool, wit
     }
 }
 
+/// Writes the last four bits of a number.
+fn push_hex(text: &mut String, number: u16) {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    text.push(char::from(DIGITS[usize::from(number & 15)]));
+}
+
 fn write_json(text: &mut String, value: &str) {
     text.push('"');
     for c in value.chars() {
@@ -106,11 +122,10 @@ fn write_json(text: &mut String, value: &str) {
             '\t' => text.push_str("\\t"),
             // The only others that JSON does not allow.
             c if u32::from(c) < 0x20 => {
-                const HEX: &[u8; 16] = b"0123456789abcdef";
-                let code = c as usize;
+                let code = c as u16;
                 text.push_str("\\u00");
-                text.push(char::from(HEX[code >> 4]));
-                text.push(char::from(HEX[code & 15]));
+                push_hex(text, code >> 4);
+                push_hex(text, code);
             }
             c => text.push(c),
         }
@@ -153,8 +168,9 @@ mod tests {
         );
         assert_eq!(write(&[], Format::Json).unwrap(), "{}\n");
         assert_eq!(
-            write(&[("A", "a’b")], Format::PowerShell).unwrap(),
-            "$env:A = 'a’’b'\n"
+            write(&[("A", "Ñ’\u{1f511}'")], Format::PowerShell).unwrap(),
+            "$env:A = '' + [char]0x00d1 + '' + [char]0x2019 + '' + [char]0xd83d + '' + [char]0xdd11 \
+             + ''''\n"
         );
     }
 
@@ -179,6 +195,26 @@ mod tests {
             let result = write(&[("A", "a\0b")], to);
             assert!(matches!(result, Err(Error::InvalidValue(_))));
         }
+    }
+
+    /// With the shell that comes with Windows, which reads scripts with an old code page.
+    #[cfg(windows)]
+    #[test]
+    fn windows_powershell_reads_the_same_values() {
+        let value = "Ñ; exit 3 # ‘a’ 'b' $HOME `n \"\nñ€\u{1f511}";
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("values.ps1");
+        let mut text = write(&[("KRYV_TEST", value)], Format::PowerShell).unwrap();
+        text.push_str("[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($env:KRYV_TEST))\n");
+        std::fs::write(&script, text).unwrap();
+        let output = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script)
+            .output()
+            .unwrap();
+        let expected: Vec<String> = value.bytes().map(|byte| format!("{byte:02X}")).collect();
+        let printed = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(printed.trim(), expected.join("-"));
     }
 
     proptest! {
