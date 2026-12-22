@@ -1,6 +1,6 @@
 //! Declares the commands, so that each one needs a permission in `capabilities/main.json`.
 
-use tauri_build::{AppManifest, Attributes};
+use tauri_build::{AppManifest, Attributes, WindowsAttributes};
 
 const COMMANDS: &[&str] = &[
     "set_appearance",
@@ -35,11 +35,17 @@ const COMMANDS: &[&str] = &[
 
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc") {
-        // LOAD_LIBRARY_SEARCH_SYSTEM32, for the DLLs that load before `main` can restrict the search.
+        // LOAD_LIBRARY_SEARCH_SYSTEM32, for the DLLs that load before `main` can restrict the
+        // search.
         println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
     }
     let manifest = AppManifest::new().commands(COMMANDS);
-    let attributes = Attributes::new().app_manifest(manifest);
+    // Tauri would link the Universal CRT dynamically; `+crt-static` in `.cargo/config.toml` links
+    // all of the C runtime instead.
+    let windows = WindowsAttributes::new().static_vc_runtime(false);
+    let attributes = Attributes::new()
+        .app_manifest(manifest)
+        .windows_attributes(windows);
     if let Err(error) = tauri_build::try_build(attributes) {
         panic!("{error:#}");
     }

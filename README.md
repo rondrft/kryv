@@ -94,7 +94,9 @@ runs of `kryv project scan` search it again.
 ## Building
 
 Requires git, [rustup](https://rustup.rs) and, on Windows, the Visual Studio Build Tools with the
-C++ workload. The toolchain version is pinned in `rust-toolchain.toml`.
+C++ workload. The toolchain version is pinned in `rust-toolchain.toml`. On Windows both programs link
+the C runtime statically (`.cargo/config.toml`), so users need no Visual C++ redistributable. Setting
+`RUSTFLAGS` replaces that setting, so add `-C target-feature=+crt-static` to it when you set it.
 
 ```sh
 cargo test --workspace

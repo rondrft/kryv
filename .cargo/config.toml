@@ -1,0 +1,4 @@
+# Link the C runtime into the programs, so that they run on a PC without the Visual C++
+# redistributable and never look for its DLLs. Setting RUSTFLAGS replaces this.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
