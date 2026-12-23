@@ -344,9 +344,10 @@ impl Kryv {
         password: &SecretString,
         is_used: bool,
     ) -> Result<Option<SecretString>> {
+        let mut online = self.online(workspace)?;
+        // After reading the account, to notice another program that changes the password.
         self.check_password_of_vault(password)?;
         let secret_key = new_secret_key(password, is_used)?;
-        let mut online = self.online(workspace)?;
         let id = online.account.id;
         let keys = online
             .workspace
@@ -365,13 +366,16 @@ impl Kryv {
             online.account.pending_keys.clone(),
         );
         // Before sending it. If this ends halfway, the vault knows which key it was.
-        online.set_pending(base, Some(pending.clone()))?;
+        let was_pending = before.1.as_ref().map(|it| it.contents.as_slice());
+        if !online.replace_pending(was_pending, base, Some(pending.clone()))? {
+            return Err(Error::ChangedMeanwhile);
+        }
         match online.put_keys(base, &pending) {
             Ok(Put::Done(version)) => online.keys_arrived(version, &pending)?,
             // It is sent again the next time, so the user needs this key and not the previous one.
             Ok(Put::Unknown(_) | Put::Earlier(_)) => {}
             Err(error) => {
-                online.set_pending(before.0, before.1)?;
+                online.replace_pending(Some(&pending.contents), before.0, before.1)?;
                 return Err(error);
             }
         }
@@ -486,12 +490,24 @@ impl Online<'_> {
         }
     }
 
-    fn set_pending(&mut self, version: u64, pending: Option<PendingKeys>) -> Result<()> {
+    /// Returns false, and changes nothing, if the copy that waits is not `current`: another program
+    /// has changed the password in the meantime, and that has to reach the server.
+    fn replace_pending(
+        &mut self,
+        current: Option<&[u8]>,
+        version: u64,
+        pending: Option<PendingKeys>,
+    ) -> Result<bool> {
+        let mut is_same = false;
         self.account = self.workspace.vault.update_sync_account(|account| {
-            account.keys_version = version;
-            account.pending_keys = pending;
+            let now = account.pending_keys.as_ref();
+            is_same = now.map(|it| it.contents.as_slice()) == current;
+            if is_same {
+                account.keys_version = version;
+                account.pending_keys = pending;
+            }
         })?;
-        Ok(())
+        Ok(is_same)
     }
 
     /// The server has the copy that was waiting, so its Secret Key is the one of the account.
@@ -538,7 +554,8 @@ impl Online<'_> {
             // so replacing its copy could leave the user without a way to open it.
             Err(Error::Sync(kryv_sync::Error::Conflict)) => {
                 report.is_password_elsewhere = true;
-                self.set_pending(base, None)
+                self.replace_pending(Some(&keys.contents), base, None)?;
+                Ok(())
             }
             Err(error) => Err(error),
         }

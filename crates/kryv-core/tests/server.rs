@@ -1030,6 +1030,34 @@ fn a_password_that_changes_after_a_lost_answer_reaches_the_account() {
     }
 }
 
+/// The user believes that nobody can use the old password any more.
+#[test]
+#[ignore = "needs a server"]
+fn a_new_secret_key_does_not_bring_back_an_old_password() {
+    let user = new_user();
+    let (one, _) = Pc::with_vault();
+    let first = one.turn_on(&user);
+    one.sync();
+    let new = SecretString::from("another fake tractor umbrella");
+    let other = Kryv::new(one.dir.path().join("home"), Box::new(one.store.clone()));
+    let next = new.clone();
+    let mut is_first = true;
+    one.spy.tamper(move |request, _| {
+        if is_keys(request, "GET") && std::mem::take(&mut is_first) {
+            let _ = other
+                .change_password(Credential::Password(&password()), &next)
+                .unwrap();
+        }
+    });
+    let changed = one
+        .kryv
+        .change_secret_key(&mut one.open(), &password(), true);
+    one.spy.be_honest();
+    one.sync();
+    assert!(changed.is_err());
+    assert!(!opens_the_account(&user, &password(), &first));
+}
+
 #[test]
 #[ignore = "needs a server"]
 fn locking_the_vault_ends_a_synchronization() {
