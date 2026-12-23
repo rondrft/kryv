@@ -1746,6 +1746,12 @@ pub(crate) fn verify(conn: &Connection, keys: &Keys) -> Result<()> {
     load_account(conn, keys)?;
     load_states(conn, keys)?;
     load_sending(conn, keys)?;
+    let mut conflicts = conn.prepare("SELECT variable_id, found_at, payload FROM sync_conflict")?;
+    let mut rows = conflicts.query([])?;
+    while let Some(row) = rows.next()? {
+        let payload: Vec<u8> = row.get(2)?;
+        open_conflict(keys, row.get(0)?, row.get(1)?, &payload)?;
+    }
     Ok(())
 }
 

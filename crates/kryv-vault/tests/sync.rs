@@ -852,5 +852,8 @@ fn what_is_stored_about_synchronization_is_authenticated() {
         let read = read.and_then(|()| two.vault.sync_overview().map(drop));
         let read = read.and_then(|()| two.vault.sync_conflicts().map(drop));
         assert!(matches!(read, Err(Error::Integrity { .. })), "{change}");
+        // The diagnosis says that everything is authentic, so it has to look here too.
+        let verified = two.vault.verify();
+        assert!(matches!(verified, Err(Error::Integrity { .. })), "{change}");
     }
 }
