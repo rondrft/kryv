@@ -313,11 +313,11 @@ mod tests {
 
     #[test]
     fn thousands_of_patterns_cost_nothing_until_they_are_used() {
-        let lines = (0..10_000).map(|at| format!("# @pattern=\\w{{9}}\nKEY_{at}=\n"));
+        let lines = (0..10_000).map(|at| format!("# @pattern=\\w{{5}}\nKEY_{at}=\n"));
         let example = parse(&lines.collect::<String>()).unwrap();
         let start = std::time::Instant::now();
         let rules = rules(&example);
-        assert_eq!(rules["KEY_7"].check("short"), Some(Issue::Pattern));
+        assert_eq!(rules["KEY_7"].check("no"), Some(Issue::Pattern));
         assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
     }
 
