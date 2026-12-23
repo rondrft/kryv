@@ -182,6 +182,40 @@ pub enum Command {
     },
 }
 
+#[derive(Debug, Subcommand)]
+pub enum SignInCommand {
+    /// List the ways to sign in
+    List,
+    /// Add a passkey, which your browser creates
+    AddPasskey {
+        /// Name to tell it apart, such as the place where it is
+        name: String,
+        /// How to prove who you are, if the server asks
+        #[arg(long = "with", value_enum, default_value_t = Method::Github)]
+        method: Method,
+    },
+    /// Remove a passkey
+    RemovePasskey {
+        /// Name of the passkey, or the start of its id
+        passkey: String,
+        /// How to prove who you are, if the server asks
+        #[arg(long = "with", value_enum, default_value_t = Method::Github)]
+        method: Method,
+    },
+    /// Create recovery codes, which replace the previous ones; they do not open the vault
+    RecoveryCodes {
+        /// How to prove who you are, if the server asks
+        #[arg(long = "with", value_enum, default_value_t = Method::Github)]
+        method: Method,
+    },
+    /// Stop signing in with GitHub; it needs two passkeys, or one and a recovery code
+    DisconnectGithub {
+        /// How to prove who you are, if the server asks
+        #[arg(long = "with", value_enum, default_value_t = Method::Passkey)]
+        method: Method,
+    },
+}
+
 #[derive(Debug, ClapArgs)]
 pub struct LoginOptions {
     /// Address of the server; KRYV_SERVER or the one of the last time by default
@@ -248,6 +282,11 @@ pub enum DevicesCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum AccountCommand {
+    /// See and change how you sign in to the account
+    SignIn {
+        #[command(subcommand)]
+        command: Option<SignInCommand>,
+    },
     /// Show the account, its plan and what is synchronized
     Show {
         /// Print the result as JSON

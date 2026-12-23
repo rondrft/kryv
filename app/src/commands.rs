@@ -16,7 +16,7 @@ use crate::input::{JoinProof, Method, Mode, Proof, Secret, Value};
 use crate::output::{
     AccountView, Added, ChangeView, ComparisonView, ConflictView, DetailView, DetectionView,
     DeviceView, JoinedView, LeaksView, Loaded, MatchView, NextView, ProjectView, Revealed,
-    StrengthView, VaultState, VersionView,
+    StrengthView, VaultState, VersionView, WaysInView,
 };
 use crate::window;
 
@@ -74,6 +74,11 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         synchronize,
         devices,
         revoke_device,
+        ways_in,
+        add_passkey,
+        remove_passkey,
+        create_recovery_codes,
+        disconnect_github,
         sign_out,
         delete_account,
         set_synchronized,
@@ -405,6 +410,32 @@ fn devices(app: Shared<'_>) -> Result<Vec<DeviceView>> {
 #[tauri::command(async)]
 fn revoke_device(app: Shared<'_>, device: &str) -> Result<()> {
     app.revoke_device(device)
+}
+
+#[tauri::command(async)]
+fn ways_in(app: Shared<'_>) -> Result<WaysInView> {
+    app.ways_in()
+}
+
+#[tauri::command(async)]
+fn add_passkey(app: Shared<'_>, name: &str) -> Result<()> {
+    app.add_passkey(name)
+}
+
+#[tauri::command(async)]
+fn remove_passkey(app: Shared<'_>, passkey: &str) -> Result<()> {
+    app.remove_passkey(passkey)
+}
+
+#[tauri::command(async)]
+fn create_recovery_codes(app: Shared<'_>) -> Result<Vec<Revealed>> {
+    let codes = app.create_recovery_codes()?;
+    Ok(codes.into_iter().map(Revealed).collect())
+}
+
+#[tauri::command(async)]
+fn disconnect_github(app: Shared<'_>) -> Result<()> {
+    app.disconnect_github()
 }
 
 #[tauri::command(async)]

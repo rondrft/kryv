@@ -8,12 +8,16 @@
   import ThemeToggle from "../components/ThemeToggle.svelte";
   import Value from "../components/Value.svelte";
   import { lastChange, openingError, projectState, syncStatus, usage, used, warnings } from "../lib/account";
-  import { api, type Conflict, type Device, type Method } from "../lib/api";
+  import { api, type Conflict, type Device, type Method, type WaysIn } from "../lib/api";
   import { ago, count } from "../lib/text";
   import { vault } from "../lib/vault.svelte";
 
   type Question =
     | { kind: "remove"; device: Device }
+    | { kind: "addPasskey" }
+    | { kind: "removePasskey"; id: string; name: string }
+    | { kind: "recoveryCodes" }
+    | { kind: "github" }
     | { kind: "delete" }
     | { kind: "signOut" }
     | { kind: "secretKey"; isUsed: boolean };
@@ -25,6 +29,10 @@
   let isBusy = $state(false);
   let conflicts = $state.raw<Conflict[]>([]);
   let devices = $state.raw<Device[] | null>(null);
+  let ways = $state.raw<WaysIn | null>(null);
+  let passkeyName = $state("");
+  /** New recovery codes, while they are on the screen. */
+  let codes = $state.raw<string[] | null>(null);
   let devicesProblem = $state("");
   let question = $state.raw<Question | null>(null);
   /** The server asks who the user is before some things. */
@@ -41,6 +49,7 @@
   onDestroy(() => {
     clearInterval(clock);
     close();
+    codes = null;
   });
 
   $effect(() => {
@@ -60,7 +69,7 @@
   async function loadDevices() {
     devicesProblem = "";
     const found = await vault.attempt(
-      () => api.devices(),
+      () => Promise.all([api.devices(), api.waysIn()]),
       (failure) => {
         if (failure.kind === "locked") return false;
         devicesProblem = failure.message;
@@ -68,7 +77,7 @@
         return true;
       },
     );
-    if (found) devices = found;
+    if (found) [devices, ways] = found;
   }
 
   async function synchronize() {
@@ -97,9 +106,51 @@
     await vault.refresh();
   }
 
+  function title(asked: Question): string {
+    switch (asked.kind) {
+      case "remove":
+        return `Remove ${asked.device.name}?`;
+      case "addPasskey":
+        return "Add a passkey";
+      case "removePasskey":
+        return `Remove the passkey ${asked.name}?`;
+      case "recoveryCodes":
+        return "Create recovery codes?";
+      case "github":
+        return "Disconnect GitHub?";
+      case "delete":
+        return "Delete your account?";
+      case "signOut":
+        return "Sign out on this PC?";
+      case "secretKey":
+        return asked.isUsed ? "Create a Secret Key?" : "Stop using the Secret Key?";
+    }
+  }
+
+  function verb(asked: Question): string {
+    switch (asked.kind) {
+      case "remove":
+      case "removePasskey":
+        return "Remove";
+      case "addPasskey":
+        return "Continue in the browser";
+      case "recoveryCodes":
+        return "Create";
+      case "github":
+        return "Disconnect";
+      case "delete":
+        return "Delete everything";
+      case "signOut":
+        return "Sign out";
+      case "secretKey":
+        return asked.isUsed ? "Create" : "Stop using it";
+    }
+  }
+
   function ask(next: Question) {
     error = "";
     password = "";
+    passkeyName = "";
     isProving = false;
     question = next;
   }
@@ -147,6 +198,26 @@
       if (!(await attempt(() => api.revokeDevice(asked.device.id)))) return;
       close();
       vault.say(`${asked.device.name} was removed`);
+      await loadDevices();
+    } else if (asked.kind === "addPasskey") {
+      if (!(await attempt(() => api.addPasskey(passkeyName)))) return;
+      close();
+      vault.say("Create the passkey in your browser, and come back when it is done");
+    } else if (asked.kind === "removePasskey") {
+      if (!(await attempt(() => api.removePasskey(asked.id)))) return;
+      close();
+      vault.say(`${asked.name} does not sign in any more`);
+      await loadDevices();
+    } else if (asked.kind === "recoveryCodes") {
+      const done = await attempt(() => api.createRecoveryCodes());
+      if (!done) return;
+      close();
+      codes = done.result;
+      await loadDevices();
+    } else if (asked.kind === "github") {
+      if (!(await attempt(() => api.disconnectGithub()))) return;
+      close();
+      vault.say("GitHub does not sign in to this account any more");
       await loadDevices();
     } else if (asked.kind === "delete") {
       if (!(await attempt(() => api.deleteAccount()))) return;
@@ -316,6 +387,44 @@
         {/if}
       </section>
 
+      {#if ways}
+        <section class="card">
+          <h2>Ways to sign in</h2>
+          <p class="muted">
+            They let you into the account. To open the vault you still need your master password.
+          </p>
+          <ul>
+            {#if ways.hasGithub}
+              <li>
+                <strong class="about">GitHub</strong>
+                {#if ways.passkeys.length > 0}
+                  <button class="link" onclick={() => ask({ kind: "github" })}>Disconnect…</button>
+                {/if}
+              </li>
+            {/if}
+            {#each ways.passkeys as { id, name } (id)}
+              <li>
+                <div class="about"><strong>{name}</strong><small class="muted">Passkey</small></div>
+                <button
+                  class="button"
+                  aria-label="Remove the passkey {name}"
+                  onclick={() => ask({ kind: "removePasskey", id, name })}
+                >
+                  Remove
+                </button>
+              </li>
+            {/each}
+            <li>
+              <strong class="about">{count(ways.recoveryCodes, "recovery code")} left</strong>
+              <button class="link" onclick={() => ask({ kind: "recoveryCodes" })}>
+                Create new ones…
+              </button>
+            </li>
+          </ul>
+          <button class="button" onclick={() => ask({ kind: "addPasskey" })}>Add a passkey…</button>
+        </section>
+      {/if}
+
       <section class="card">
         <h2>Secret Key</h2>
         <p class="muted">
@@ -377,18 +486,7 @@
 
 {#if question}
   {const asked = $derived(question)}
-  <Dialog
-    title={asked.kind === "remove"
-      ? `Remove ${asked.device.name}?`
-      : asked.kind === "delete"
-        ? "Delete your account?"
-        : asked.kind === "signOut"
-          ? "Sign out on this PC?"
-          : asked.isUsed
-            ? "Create a Secret Key?"
-            : "Stop using the Secret Key?"}
-    onclose={close}
-  >
+  <Dialog title={title(asked)} onclose={close}>
     {#if isWaiting}
       <p role="status">Continue in your browser. Come back when the page says so.</p>
     {:else if isProving}
@@ -398,6 +496,29 @@
       <p>
         It stops synchronizing at once, but it keeps the copy of the vault that it had. If it was
         stolen, change the values of your variables too.
+      </p>
+    {:else if asked.kind === "addPasskey"}
+      <p>Your browser creates it, in this PC, a phone or a security key.</p>
+      <form id="account-question" onsubmit={answer}>
+        <label class="field">
+          <span>Name</span>
+          <input
+            class="input"
+            maxlength="64"
+            autocomplete="off"
+            placeholder="Where it is, such as Phone"
+            bind:value={passkeyName}
+          />
+        </label>
+      </form>
+    {:else if asked.kind === "removePasskey"}
+      <p>It stops signing in to the account. Delete it also where it is stored.</p>
+    {:else if asked.kind === "recoveryCodes"}
+      <p>Each one signs in once, if you lose the other ways. The previous codes stop working.</p>
+    {:else if asked.kind === "github"}
+      <p>
+        Only your passkeys and your recovery codes will sign in. You need two passkeys, or one and a
+        recovery code.
       </p>
     {:else if asked.kind === "delete"}
       <p>
@@ -425,34 +546,52 @@
       </form>
     {/if}
     <p class="error-text" role="alert">{error}</p>
-    {#if isProving || asked.kind !== "secretKey"}
+    {#if isProving || (asked.kind !== "secretKey" && asked.kind !== "addPasskey")}
       <form id="account-question" onsubmit={answer}></form>
     {/if}
     {#snippet actions()}
       <button
         class="button primary"
         form="account-question"
-        disabled={isBusy || (asked.kind === "secretKey" && !isProving && !password)}
+        disabled={isBusy ||
+          (!isProving &&
+            ((asked.kind === "secretKey" && !password) ||
+              (asked.kind === "addPasskey" && !passkeyName.trim())))}
       >
         {#if isBusy}
           One moment…
         {:else if isProving}
           Continue in the browser
-        {:else if asked.kind === "remove"}
-          Remove
-        {:else if asked.kind === "delete"}
-          Delete everything
-        {:else if asked.kind === "signOut"}
-          Sign out
         {:else}
-          {asked.isUsed ? "Create" : "Stop using it"}
+          {verb(asked)}
         {/if}
       </button>
     {/snippet}
   </Dialog>
 {/if}
 
+{#if codes}
+  <Dialog title="Your recovery codes" onclose={() => (codes = null)}>
+    <p>Write them down or print them. They are not shown again.</p>
+    <ul class="codes mono">
+      {#each codes as code (code)}<li>{code}</li>{/each}
+    </ul>
+  </Dialog>
+{/if}
+
 <style>
+  .codes {
+    user-select: text;
+    cursor: text;
+  }
+
+  .codes li {
+    min-height: 0;
+    padding: 6px 0;
+    border: 0;
+    color: var(--text);
+  }
+
   header {
     display: flex;
     align-items: center;

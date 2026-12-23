@@ -4,7 +4,7 @@
 use kryv_core::{
     AccountStatus, Comparison, Conflict, Delivery, Detail, Device, Edit, EditKind, ExampleReport,
     FileState, Joined, LeakReport, Limit, Plan, ProjectSync, PushPlan, Signal, Status, Strength,
-    Summary, SyncReport, display_text,
+    Summary, SyncReport, WaysIn, display_text,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Serialize, Serializer};
@@ -587,6 +587,29 @@ pub struct DeviceView {
     pub name: String,
     pub seen: i64,
     pub is_current: bool,
+}
+
+/// How the user can sign in to the account.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaysInView {
+    pub has_github: bool,
+    pub recovery_codes: u32,
+    pub passkeys: Vec<Named>,
+}
+
+impl From<WaysIn> for WaysInView {
+    fn from(ways: WaysIn) -> Self {
+        let passkeys = ways.passkeys.into_iter().map(|passkey| Named {
+            id: device_id(&passkey.id),
+            name: display_text(&passkey.name),
+        });
+        Self {
+            has_github: ways.has_github,
+            recovery_codes: ways.recovery_codes,
+            passkeys: passkeys.collect(),
+        }
+    }
 }
 
 /// The vault of the account is here.

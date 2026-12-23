@@ -95,7 +95,10 @@ impl Failure {
             Error::Sync(SyncError::BadServer) => code::USAGE,
             Error::Sync(SyncError::Conflict) => code::CONFLICT,
             Error::Sync(
-                SyncError::TooManyDevices { .. } | SyncError::Full | SyncError::Cancelled,
+                SyncError::TooManyDevices { .. }
+                | SyncError::Full
+                | SyncError::Cancelled
+                | SyncError::LastWayIn,
             ) => code::GENERAL,
             Error::Sync(_) => code::SERVER,
             _ => code::GENERAL,
@@ -201,6 +204,9 @@ fn hint(error: &Error) -> Option<String> {
         Error::NeedsSecretKey => "use a Secret Key, or a longer password",
         Error::Sync(SyncError::Unreachable(_)) => {
             "nothing is lost: the vault works without it, and the next `kryv sync` continues"
+        }
+        Error::Sync(SyncError::LastWayIn) => {
+            "add passkeys or create recovery codes with `kryv account sign-in`, and try again"
         }
         Error::Sync(SyncError::TooManyDevices { .. }) => {
             "remove one with `kryv devices remove` in another computer, or run this in a terminal to \

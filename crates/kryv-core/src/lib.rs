@@ -22,7 +22,7 @@ mod views;
 mod workspace;
 
 pub use account::{
-    AccountDevice, AccountStatus, Conflict, ProjectSync, SyncReport, recovery_kit,
+    AccountDevice, AccountStatus, Conflict, ProjectSync, SyncReport, WaysIn, recovery_kit,
     save_recovery_kit,
 };
 pub use compare::{Comparison, Difference, Environment};
@@ -44,8 +44,8 @@ pub use kryv_inject::{
 pub use kryv_project::Watcher;
 pub use kryv_project::{Match, Signal, Signals, Stack, is_project, scan};
 pub use kryv_sync::{
-    AccountInfo, Cancel, Device, Error as SyncError, HttpTransport, Provider, Request, Response,
-    Result as SyncResult, Transport,
+    AccountInfo, Cancel, Device, Error as SyncError, HttpTransport, Passkey, Provider, Request,
+    Response, Result as SyncResult, Transport,
 };
 pub use kryv_vault::{
     Delivery, Distrust, EnvFileId, Error as VaultError, MalformedId, OldKey, Project, ProjectId,

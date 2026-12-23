@@ -17,7 +17,8 @@ use super::{App, Event, Inner, parse_recovery};
 use crate::error::{Failure, Result};
 use crate::input::{JoinProof, Method};
 use crate::output::{
-    AccountView, ConflictView, DeviceView, JoinedView, NextView, device_id, parse_device_id,
+    AccountView, ConflictView, DeviceView, JoinedView, NextView, WaysInView, device_id,
+    parse_device_id,
 };
 
 /// How often the vault asks the server for changes.
@@ -26,6 +27,8 @@ const SYNC_EVERY: Duration = Duration::from_secs(5 * 60);
 const SYNC_SOON: Duration = Duration::from_secs(5);
 /// Longest address of a server accepted, in bytes.
 const MAX_SERVER: usize = 512;
+/// Longest name of a passkey accepted, in bytes. The server accepts 64 characters.
+const MAX_NAME: usize = 256;
 
 /// What the user is doing with the account.
 #[derive(Default)]
@@ -340,6 +343,41 @@ impl App {
         let device = parse_device_id(device)?;
         let (kryv, mut workspace) = self.connection()?;
         Ok(kryv.revoke_device(&mut workspace, &device)?)
+    }
+
+    /// Asks the server how the user can sign in.
+    pub fn ways_in(&self) -> Result<WaysInView> {
+        let (kryv, mut workspace) = self.connection()?;
+        Ok(kryv.ways_in(&mut workspace)?.into())
+    }
+
+    /// Opens the page where the browser creates a passkey.
+    pub fn add_passkey(&self, name: &str) -> Result<()> {
+        if name.trim().is_empty() || name.len() > MAX_NAME {
+            return Err(Failure::invalid("name"));
+        }
+        let (kryv, mut workspace) = self.connection()?;
+        let page = kryv.add_passkey(&mut workspace, name.trim())?;
+        Ok((self.browse)(&page).map_err(Error::from)?)
+    }
+
+    /// Removes a passkey.
+    pub fn remove_passkey(&self, passkey: &str) -> Result<()> {
+        let passkey = parse_device_id(passkey)?;
+        let (kryv, mut workspace) = self.connection()?;
+        Ok(kryv.remove_passkey(&mut workspace, &passkey)?)
+    }
+
+    /// Creates recovery codes, which cannot be shown again.
+    pub fn create_recovery_codes(&self) -> Result<Vec<SecretString>> {
+        let (kryv, mut workspace) = self.connection()?;
+        Ok(kryv.create_recovery_codes(&mut workspace)?)
+    }
+
+    /// Stops signing in with GitHub.
+    pub fn disconnect_github(&self) -> Result<()> {
+        let (kryv, mut workspace) = self.connection()?;
+        Ok(kryv.disconnect_github(&mut workspace)?)
     }
 
     /// Takes this computer out of the account. Returns whether the server knows.

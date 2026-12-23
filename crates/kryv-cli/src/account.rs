@@ -11,7 +11,7 @@ use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 
 use crate::Result;
-use crate::args::{AccountCommand, DevicesCommand, LoginOptions, Method, Side};
+use crate::args::{AccountCommand, DevicesCommand, LoginOptions, Method, Side, SignInCommand};
 use crate::commands::{Context, count, date, label};
 use crate::failure::Failure;
 
@@ -368,12 +368,12 @@ impl Context<'_> {
     }
 
     /// Does something that the server only accepts right after signing in.
-    fn with_recent_sign_in(
+    fn with_recent_sign_in<T>(
         &mut self,
         workspace: &mut Workspace,
         method: Method,
-        action: impl Fn(&Self, &mut Workspace) -> kryv_core::Result<()>,
-    ) -> Result<()> {
+        action: impl Fn(&Self, &mut Workspace) -> kryv_core::Result<T>,
+    ) -> Result<T> {
         match action(self, workspace) {
             Err(Error::Sync(SyncError::SignInAgain)) => {}
             result => return Ok(result?),
@@ -397,6 +397,9 @@ impl Context<'_> {
                 } else {
                     self.show_account(&status);
                 }
+            }
+            AccountCommand::SignIn { command } => {
+                self.ways_in(&mut workspace, command.unwrap_or(SignInCommand::List))?;
             }
             AccountCommand::SecretKey { off, kit } => {
                 let status = workspace.account_status()?.ok_or(Error::NotSignedIn)?;
@@ -476,6 +479,75 @@ impl Context<'_> {
                 })?;
                 self.terminal
                     .print("Account deleted. Your projects are still in this computer.");
+            }
+        }
+        Ok(())
+    }
+
+    fn ways_in(&mut self, workspace: &mut Workspace, command: SignInCommand) -> Result<()> {
+        match command {
+            SignInCommand::List => {
+                let ways = self.kryv.ways_in(workspace)?;
+                self.terminal.print(match ways.has_github {
+                    true => "GitHub",
+                    false => "GitHub is disconnected",
+                });
+                for passkey in &ways.passkeys {
+                    let (id, added) = (short(&passkey.id), date(passkey.created));
+                    self.say(&format!(
+                        "{} [{id}]  passkey, added on {added}",
+                        passkey.name
+                    ));
+                }
+                let codes = count(ways.recovery_codes as usize, "recovery code");
+                self.say(&format!("{codes} left"));
+            }
+            SignInCommand::AddPasskey { name, method } => {
+                let page = self.with_recent_sign_in(workspace, method, |context, workspace| {
+                    context.kryv.add_passkey(workspace, &name)
+                })?;
+                self.say(&format!(
+                    "Continue in your browser. If it does not open, go to this page, which works \
+                     once:\n\n  {page}\n"
+                ));
+                // The address is already on the screen.
+                let _ = self.terminal.browse(&page);
+            }
+            SignInCommand::RemovePasskey { passkey, method } => {
+                let wanted = passkey.to_lowercase();
+                let passkeys = self.kryv.ways_in(workspace)?.passkeys;
+                let mut found = passkeys
+                    .into_iter()
+                    .filter(|it| it.name == passkey || hex(&it.id).starts_with(&wanted));
+                let (Some(passkey), None) = (found.next(), found.next()) else {
+                    return Err(Failure::Usage(
+                        "use the name or the start of the id of one passkey; see them with `kryv \
+                         account sign-in`",
+                    ));
+                };
+                self.with_recent_sign_in(workspace, method, |context, workspace| {
+                    context.kryv.remove_passkey(workspace, &passkey.id)
+                })?;
+                self.say(&format!("Removed {}.", passkey.name));
+            }
+            SignInCommand::RecoveryCodes { method } => {
+                let codes = self.with_recent_sign_in(workspace, method, |context, workspace| {
+                    context.kryv.create_recovery_codes(workspace)
+                })?;
+                for code in codes {
+                    self.terminal.print(code.expose_secret());
+                }
+                self.say(
+                    "Each one signs in once, and they are not shown again. The previous ones stop \
+                     working. They do not open the vault: for that you still need your password.",
+                );
+            }
+            SignInCommand::DisconnectGithub { method } => {
+                self.with_recent_sign_in(workspace, method, |context, workspace| {
+                    context.kryv.disconnect_github(workspace)
+                })?;
+                self.terminal
+                    .print("GitHub does not sign in to this account any more.");
             }
         }
         Ok(())

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kryv_crypto::{DeviceKey, SecretKey, ServerKeys};
-use kryv_sync::{AccountInfo, Client, Server, Tokens, Transport};
+use kryv_sync::{AccountInfo, Client, Passkey, Server, Tokens, Transport};
 use kryv_vault::{Account, Batch, ProjectId, Session, SyncConflict, VariableData, VariableId};
 use secrecy::{ExposeSecret, SecretString};
 
@@ -17,6 +17,17 @@ use crate::home::{SESSION_FILE, now_ms};
 use crate::{
     Credential, Entitlements, Error, Kryv, Limit, Plan, Result, Workspace, password_strength,
 };
+
+/// How the user can sign in to the account.
+#[derive(Debug, Clone)]
+pub struct WaysIn {
+    /// Whether GitHub does.
+    pub has_github: bool,
+    /// Recovery codes that were not used yet.
+    pub recovery_codes: u32,
+    /// Passkeys.
+    pub passkeys: Vec<Passkey>,
+}
 
 /// Keeps the key of a device from being used for anything else that Windows protects.
 const DEVICE_KEY: &str = "kryv/device-key";
@@ -215,6 +226,40 @@ impl Kryv {
     /// Takes another device out of the account, at once. Needs a recent sign-in.
     pub fn revoke_device(&self, workspace: &mut Workspace, id: &[u8; 16]) -> Result<()> {
         self.online(workspace)?.call(|client| client.revoke(id))
+    }
+
+    /// Asks the server how the user can sign in.
+    pub fn ways_in(&self, workspace: &mut Workspace) -> Result<WaysIn> {
+        let mut online = self.online(workspace)?;
+        let info = online.info()?;
+        Ok(WaysIn {
+            has_github: info.providers.iter().any(|name| name == "github"),
+            recovery_codes: info.recovery_codes,
+            passkeys: online.call(Client::passkeys)?,
+        })
+    }
+
+    /// Returns the page where the browser creates a passkey. Needs a recent sign-in.
+    pub fn add_passkey(&self, workspace: &mut Workspace, name: &str) -> Result<String> {
+        self.online(workspace)?
+            .call(|client| client.add_passkey(name))
+    }
+
+    /// Removes a passkey. Needs a recent sign-in.
+    pub fn remove_passkey(&self, workspace: &mut Workspace, id: &[u8; 16]) -> Result<()> {
+        self.online(workspace)?
+            .call(|client| client.remove_passkey(id))
+    }
+
+    /// Creates recovery codes, which replace the previous ones and are not shown again. They only
+    /// sign in: they do not open the vault. Needs a recent sign-in.
+    pub fn create_recovery_codes(&self, workspace: &mut Workspace) -> Result<Vec<SecretString>> {
+        self.online(workspace)?.call(Client::create_recovery_codes)
+    }
+
+    /// Stops signing in with GitHub. Needs a recent sign-in.
+    pub fn disconnect_github(&self, workspace: &mut Workspace) -> Result<()> {
+        self.online(workspace)?.call(Client::disconnect_github)
     }
 
     /// Takes this computer out of the account. The projects stay here. Returns whether the server

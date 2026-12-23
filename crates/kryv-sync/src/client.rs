@@ -6,10 +6,13 @@ use kryv_crypto::{DeviceKey, sha256};
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
 
-use crate::wire::{self, Devices, Failure, Id, NewKeys, Session, Version, encode};
+use crate::wire::{
+    self, Codes, Devices, Failure, Id, NewKeys, NewName, PageToOpen, Passkeys, Session, Version,
+    encode,
+};
 use crate::{
-    AccountInfo, Device, Error, Head, Page, Push, Request, Response, Result, Server, StoredKeys,
-    Transport,
+    AccountInfo, Device, Error, Head, Page, Passkey, Push, Request, Response, Result, Server,
+    StoredKeys, Transport,
 };
 
 /// Everything but a page of changes is small.
@@ -125,6 +128,44 @@ impl Client {
     pub fn revoke(&self, device: &[u8; 16]) -> Result<()> {
         let path = format!("/v1/devices/{}", Id(*device));
         self.send("DELETE", &path, Vec::new())
+    }
+
+    /// Returns the passkeys of the account.
+    pub fn passkeys(&self) -> Result<Vec<Passkey>> {
+        Ok(self.get::<Passkeys>("/v1/passkeys", SMALL)?.passkeys)
+    }
+
+    /// Returns the page where the browser creates a passkey. Needs a recent sign-in.
+    pub fn add_passkey(&self, name: &str) -> Result<String> {
+        let body = json(&NewName { name })?;
+        let answer = self.call("POST", "/v1/passkeys", body, SMALL, &self.tokens.access)?;
+        let page: PageToOpen = wire::read(&answer)?;
+        // The browser opens it, so it can only be the page of this server that does this.
+        let start = format!("{}/v1/passkeys/add#", self.server);
+        let is_token = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+        let ticket = page.url.strip_prefix(&start);
+        match ticket.is_some_and(|it| it.len() <= 100 && it.bytes().all(is_token)) {
+            true => Ok(page.url),
+            false => Err(Error::BadAnswer),
+        }
+    }
+
+    /// Removes a passkey. Needs a recent sign-in.
+    pub fn remove_passkey(&self, passkey: &[u8; 16]) -> Result<()> {
+        let path = format!("/v1/passkeys/{}", Id(*passkey));
+        self.send("DELETE", &path, Vec::new())
+    }
+
+    /// Creates recovery codes, which replace the previous ones. Needs a recent sign-in.
+    pub fn create_recovery_codes(&self) -> Result<Vec<SecretString>> {
+        let path = "/v1/recovery-codes";
+        let answer = self.call("POST", path, Vec::new(), SMALL, &self.tokens.access)?;
+        Ok(wire::read::<Codes>(&answer)?.codes)
+    }
+
+    /// Stops signing in with GitHub. Needs a recent sign-in.
+    pub fn disconnect_github(&self) -> Result<()> {
+        self.send("DELETE", "/v1/providers/github", Vec::new())
     }
 
     /// Returns the wrapped keys, if there are any.
@@ -252,4 +293,63 @@ fn hex(bytes: &[u8]) -> String {
 fn now_ms() -> i64 {
     let elapsed = SystemTime::now().duration_since(UNIX_EPOCH);
     i64::try_from(elapsed.unwrap_or_default().as_millis()).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    struct Fixed(&'static str);
+
+    impl Transport for Fixed {
+        fn send(&self, _: &Request) -> Result<Response> {
+            Ok(Response {
+                status: 200,
+                body: self.0.into(),
+            })
+        }
+    }
+
+    fn client(answer: &'static str) -> Client {
+        let tokens = Tokens {
+            access: "fake".into(),
+            access_until: 0,
+            refresh: "fake".into(),
+        };
+        let server = "https://sync.example".parse().unwrap();
+        let key = DeviceKey::generate().unwrap();
+        Client::new(server, Arc::new(Fixed(answer)), key, tokens)
+    }
+
+    #[test]
+    fn the_browser_only_opens_the_page_for_passkeys_of_this_server() {
+        let good = client(r#"{"url":"https://sync.example/v1/passkeys/add#aA0-_"}"#);
+        assert!(good.add_passkey("Fake key").is_ok());
+        for bad in [
+            r#"{"url":"https://other.example/v1/passkeys/add#aA0"}"#,
+            r#"{"url":"https://sync.example.other.example/v1/passkeys/add#aA0"}"#,
+            r#"{"url":"https://sync.example/v1/other#aA0"}"#,
+            r#"{"url":"https://sync.example/v1/passkeys/add#a&calc"}"#,
+            r#"{"url":"file:///c:/windows/system32/calc.exe"}"#,
+        ] {
+            let result = client(bad).add_passkey("Fake key");
+            assert!(matches!(result, Err(Error::BadAnswer)), "{bad}");
+        }
+    }
+
+    #[test]
+    fn recovery_codes_cannot_disguise_other_text() {
+        let good = client(r#"{"codes":["FAKE-CODE-0000"]}"#);
+        assert_eq!(good.create_recovery_codes().unwrap().len(), 1);
+        for bad in [
+            r#"{"codes":[]}"#,
+            r#"{"codes":["short"]}"#,
+            r#"{"codes":["FAKE-CODE-0000\u001b[2J"]}"#,
+            r#"{"codes":["go to other.example now"]}"#,
+        ] {
+            let result = client(bad).create_recovery_codes();
+            assert!(matches!(result, Err(Error::BadAnswer)), "{bad}");
+        }
+    }
 }

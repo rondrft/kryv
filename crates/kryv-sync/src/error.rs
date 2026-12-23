@@ -51,6 +51,9 @@ pub enum Error {
     /// The plan has no room for more data.
     #[error("the account has no space left on the server")]
     Full,
+    /// It would leave the user without a safe way to sign in.
+    #[error("the account would be left without enough ways to sign in")]
+    LastWayIn,
     /// Another device was faster.
     #[error("another device changed the same thing at the same time")]
     Conflict,

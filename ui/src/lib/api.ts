@@ -197,6 +197,12 @@ export interface Device {
   isCurrent: boolean;
 }
 
+export interface WaysIn {
+  hasGithub: boolean;
+  recoveryCodes: number;
+  passkeys: { id: string; name: string }[];
+}
+
 /** What to do after signing in. */
 export type Next =
   | { kind: "connected" }
@@ -329,6 +335,13 @@ export const api = {
   synchronize: () => invoke<void>("synchronize"),
   devices: () => invoke<Device[]>("devices"),
   revokeDevice: (device: string) => invoke<void>("revoke_device", { device }),
+  waysIn: () => invoke<WaysIn>("ways_in"),
+  /** Continues in the browser. */
+  addPasskey: (name: string) => invoke<void>("add_passkey", { name }),
+  removePasskey: (passkey: string) => invoke<void>("remove_passkey", { passkey }),
+  /** They are not shown again. */
+  createRecoveryCodes: () => invoke<string[]>("create_recovery_codes"),
+  disconnectGithub: () => invoke<void>("disconnect_github"),
   /** Whether the server knows. */
   signOut: () => invoke<boolean>("sign_out"),
   deleteAccount: () => invoke<void>("delete_account"),

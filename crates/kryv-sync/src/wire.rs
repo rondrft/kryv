@@ -139,6 +139,12 @@ pub struct AccountInfo {
     /// Name of the plan.
     #[serde(deserialize_with = "name")]
     pub plan: String,
+    /// Services that sign in to the account, by the name that the server gives them.
+    #[serde(default)]
+    pub providers: Vec<String>,
+    /// Recovery codes that were not used yet.
+    #[serde(default, rename = "recoveryCodes")]
+    pub recovery_codes: u32,
     /// What the plan includes.
     pub limits: Limits,
     /// What the account uses.
@@ -183,6 +189,56 @@ pub struct Device {
     pub created: i64,
     /// When it was last active, in Unix milliseconds.
     pub seen: i64,
+}
+
+/// A passkey that signs in to the account.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Passkey {
+    /// Its id.
+    #[serde(deserialize_with = "id")]
+    pub id: [u8; 16],
+    /// The name that the user gave it.
+    #[serde(deserialize_with = "name")]
+    pub name: String,
+    /// When it was added, in Unix milliseconds.
+    pub created: i64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Passkeys {
+    pub(crate) passkeys: Vec<Passkey>,
+}
+
+/// A page of the server that finishes something in the browser.
+#[derive(Deserialize)]
+pub(crate) struct PageToOpen {
+    pub(crate) url: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Codes {
+    #[serde(deserialize_with = "codes")]
+    pub(crate) codes: Vec<SecretString>,
+}
+
+/// Codes are shown to the user, so they cannot be any text.
+fn codes<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<SecretString>, D::Error> {
+    let codes = Vec::<String>::deserialize(deserializer)?;
+    let is_code = |code: &String| {
+        let is_known = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+        (8..=64).contains(&code.len()) && code.bytes().all(is_known)
+    };
+    if codes.is_empty() || codes.len() > 32 || !codes.iter().all(is_code) {
+        return Err(D::Error::custom("not recovery codes"));
+    }
+    Ok(codes.into_iter().map(SecretString::from).collect())
+}
+
+#[derive(Serialize)]
+pub(crate) struct NewName<'a> {
+    pub(crate) name: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -329,6 +385,7 @@ impl Failure {
             (402, ..) => Error::Full,
             (403, "sign_in_again", _) => Error::SignInAgain,
             (404, ..) => Error::NotFound,
+            (409, "last_way_in", _) => Error::LastWayIn,
             (409, "conflict" | "chain", _) => Error::Conflict,
             (400, "code", _) | (409, "device_key", _) => Error::NotSignedIn,
             (429, ..) => Error::SlowDown(self.seconds.clamp(1, 3600)),
@@ -350,6 +407,8 @@ pub fn fuzz_answer(bytes: &[u8]) {
     let _ = read::<Session>(bytes);
     let _ = read::<StoredKeys>(bytes);
     let _ = read::<Head>(bytes);
+    let _ = read::<Passkeys>(bytes);
+    let _ = read::<Codes>(bytes);
     if let Ok(account) = read::<AccountInfo>(bytes) {
         assert!(!account.login.chars().any(is_deceptive));
     }

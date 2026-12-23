@@ -817,3 +817,26 @@ fn collect(value: &Value, strings: &mut Vec<String>) {
         _ => {}
     }
 }
+
+#[test]
+#[ignore = "needs a server"]
+fn the_ways_to_sign_in_are_managed_and_never_run_out() {
+    let user = new_user();
+    let (one, _) = Pc::with_vault();
+    one.turn_on(&user);
+    let mut workspace = one.open();
+    let ways = one.kryv.ways_in(&mut workspace).unwrap();
+    assert!(ways.has_github && ways.passkeys.is_empty());
+    assert_eq!(ways.recovery_codes, 0);
+    let codes = one.kryv.create_recovery_codes(&mut workspace).unwrap();
+    assert_eq!(codes.len(), 8);
+    let ways = one.kryv.ways_in(&mut workspace).unwrap();
+    assert_eq!(ways.recovery_codes, 8);
+    let page = one.kryv.add_passkey(&mut workspace, "Fake key").unwrap();
+    let server = std::env::var("KRYV_TEST_SERVER").unwrap();
+    assert!(page.starts_with(&format!("{server}/v1/passkeys/add#")));
+    let result = one.kryv.disconnect_github(&mut workspace);
+    assert!(matches!(result, Err(Error::Sync(SyncError::LastWayIn))));
+    let result = one.kryv.remove_passkey(&mut workspace, &[7; 16]);
+    assert!(matches!(result, Err(Error::Sync(SyncError::NotFound))));
+}

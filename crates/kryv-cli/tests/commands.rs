@@ -867,6 +867,23 @@ fn an_account_is_used_from_two_computers() {
     assert!(errors.contains("removed from the account"), "{errors}");
     two.ok(&["login"]);
 
+    let output = one.ok(&["account", "sign-in", "recovery-codes"]);
+    let codes = output.lines().filter(|line| line.contains('-'));
+    assert_eq!(codes.take_while(|line| !line.contains(' ')).count(), 8);
+    let output = one.ok(&["account", "sign-in"]);
+    assert!(output.contains("GitHub\n") && output.contains("8 recovery codes left"));
+    let errors = one.fails(
+        &[
+            "account",
+            "sign-in",
+            "disconnect-github",
+            "--with",
+            "github",
+        ],
+        1,
+    );
+    assert!(errors.contains("add passkeys"), "{errors}");
+
     one.ok(&["account", "exclude", "shop"]);
     one.ok(&["sync"]);
     two.ok(&["sync"]);
