@@ -500,11 +500,12 @@ impl Kryv {
         proof: &AccountProof,
         version: u64,
     ) -> Result<Option<SecretString>> {
-        let (secret_key, version, is_new) = match proof {
+        let (secret_key, version, is_new, pending) = match proof {
             AccountProof::Password { secret_key, .. } => (
                 secret_key.as_ref().map(SecretKey::to_display),
                 version,
                 false,
+                None,
             ),
             AccountProof::Recovery { new_password, .. } => {
                 let secret_key = SecretKey::generate()?;
@@ -522,10 +523,12 @@ impl Kryv {
                         Put::after(error.into(), client.keys().map_err(Error::from), &pending)
                     }
                 };
-                let version = match put {
-                    Ok(Put::Done(version)) => version,
+                let (version, pending) = match put {
+                    Ok(Put::Done(version)) => (version, None),
+                    // The account may already need the new key. The next synchronization sends it.
+                    Ok(Put::Unknown(_)) => (version, Some(pending)),
                     Ok(Put::Earlier(_)) => return Err(kryv_sync::Error::Conflict.into()),
-                    Ok(Put::Unknown(error)) | Err(error) => {
+                    Err(error) => {
                         // To try again on top of what there is now.
                         if let Ok(Some(stored)) = client.keys() {
                             access.keys = Some((stored.version, read_keys(&stored)?));
@@ -534,10 +537,11 @@ impl Kryv {
                     }
                 };
                 access.keys = Some((version, keys));
-                (Some(secret_key.to_display()), version, true)
+                (Some(secret_key.to_display()), version, true, pending)
             }
         };
-        let account = access.account(self, secret_key.clone(), version)?;
+        let mut account = access.account(self, secret_key.clone(), version)?;
+        account.pending_keys = pending;
         vault.set_sync_account(&account)?;
         Ok(secret_key.filter(|_| is_new))
     }

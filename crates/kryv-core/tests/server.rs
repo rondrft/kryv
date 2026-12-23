@@ -1116,6 +1116,27 @@ fn a_new_secret_key_does_not_bring_back_an_old_password() {
 
 #[test]
 #[ignore = "needs a server"]
+fn a_recovery_whose_answer_is_lost_still_gives_the_new_key() {
+    let user = new_user();
+    let (one, recovery) = Pc::with_vault();
+    one.turn_on(&user);
+    one.sync();
+    let two = Pc::new();
+    let mut access = two.sign_in(&user);
+    lose_the_answer_about_keys(&two.spy);
+    let new = SecretString::from("another fake tractor umbrella");
+    let by_recovery = AccountProof::Recovery {
+        recovery,
+        new_password: new.clone(),
+    };
+    let joined = two.kryv.join(&mut access, &by_recovery, false).unwrap();
+    two.spy.be_honest();
+    two.sync();
+    assert!(opens_the_account(&user, &new, &joined.secret_key.unwrap()));
+}
+
+#[test]
+#[ignore = "needs a server"]
 fn locking_the_vault_ends_a_synchronization() {
     let (one, ..) = two();
     one.set("carrito", "KEY", "new");
