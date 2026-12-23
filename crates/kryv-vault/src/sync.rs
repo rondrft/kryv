@@ -92,6 +92,9 @@ pub struct PendingKeys {
     pub contents: Vec<u8>,
     /// The Secret Key that it needs, if any. It is the one of the account once the server has it.
     pub secret_key: Option<SecretString>,
+    /// Hashes of the copies with the same Secret Key that this one replaced before knowing whether
+    /// they had arrived. If the server has one of them, nobody else changed anything.
+    pub replaced: Vec<[u8; 32]>,
 }
 
 impl Account {
@@ -427,9 +430,15 @@ pub(crate) fn change_password(
         .transpose()?;
     let params = params.with_new_salt()?;
     let wrapped = wrap_for_server(tx, keys, password, secret_key.as_ref(), params, &account.id)?;
+    let mut replaced = Vec::new();
+    if let Some(pending) = account.pending_keys.take() {
+        replaced = pending.replaced;
+        replaced.push(sha256(&[&pending.contents]));
+    }
     account.pending_keys = Some(PendingKeys {
         contents: wrapped.to_bytes(),
         secret_key: text,
+        replaced,
     });
     save_account(tx, keys, &account)
 }
@@ -475,6 +484,7 @@ fn save_account(tx: &Connection, keys: &Keys, account: &Account) -> Result<()> {
     });
     let pending = account.pending_keys.as_ref();
     let pending_secret_key = pending.and_then(|it| it.secret_key.as_ref());
+    let replaced = pending.map(|it| it.replaced.concat());
     let payload = keys.seal(
         &account_aad(),
         [
@@ -499,6 +509,7 @@ fn save_account(tx: &Connection, keys: &Keys, account: &Account) -> Result<()> {
             Some(&excluded),
             limits.as_deref(),
             pending_secret_key.map(|key| key.expose_secret().as_bytes()),
+            replaced.as_deref(),
         ],
     )?;
     tx.execute(
@@ -509,7 +520,7 @@ fn save_account(tx: &Connection, keys: &Keys, account: &Account) -> Result<()> {
     Ok(())
 }
 
-fn read_account(fields: [Option<&[u8]>; 18]) -> Result<Account, Malformed> {
+fn read_account(fields: [Option<&[u8]>; 19]) -> Result<Account, Malformed> {
     let [
         server,
         id,
@@ -529,6 +540,7 @@ fn read_account(fields: [Option<&[u8]>; 18]) -> Result<Account, Malformed> {
         excluded,
         limits,
         pending_secret_key,
+        replaced,
     ] = fields;
     let secret = |key: Option<&[u8]>| {
         let key = key.map(|key| codec::text(Some(key)).map(SecretString::from));
@@ -577,6 +589,10 @@ fn read_account(fields: [Option<&[u8]>; 18]) -> Result<Account, Malformed> {
             Some(contents) => Some(PendingKeys {
                 contents: contents.to_vec(),
                 secret_key: secret(pending_secret_key)?,
+                replaced: match replaced.ok_or(Malformed)?.as_chunks::<32>() {
+                    (replaced, []) => replaced.to_vec(),
+                    _ => return Err(Malformed),
+                },
             }),
             None => None,
         },

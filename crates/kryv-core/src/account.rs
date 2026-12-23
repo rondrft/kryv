@@ -131,6 +131,8 @@ pub struct Conflict {
 pub(crate) enum Put {
     /// The server has it, as this version.
     Done(u64),
+    /// The server has one that this one replaced, as this version, so it can be sent again.
+    Earlier(u64),
     /// The server does not answer, so it can have it or not.
     Unknown(Error),
 }
@@ -141,7 +143,7 @@ impl Put {
     pub(crate) fn after(
         error: Error,
         stored: Result<Option<StoredKeys>>,
-        contents: &[u8],
+        keys: &PendingKeys,
     ) -> Result<Self> {
         let is_unsure = matches!(
             error,
@@ -151,9 +153,19 @@ impl Put {
                     | kryv_sync::Error::BadAnswer
             )
         );
+        // After a lost answer, the server refuses the same copy because it already has it.
+        let is_conflict = matches!(error, Error::Sync(kryv_sync::Error::Conflict));
         match stored {
-            Ok(Some(stored)) if stored.contents == contents => Ok(Self::Done(stored.version)),
+            Ok(Some(stored)) if stored.contents == keys.contents => Ok(Self::Done(stored.version)),
+            Ok(Some(stored))
+                if keys
+                    .replaced
+                    .contains(&kryv_crypto::sha256(&[&stored.contents])) =>
+            {
+                Ok(Self::Earlier(stored.version))
+            }
             Err(_) if is_unsure => Ok(Self::Unknown(error)),
+            Err(question) if is_conflict => Ok(Self::Unknown(question)),
             _ => Err(error),
         }
     }
@@ -346,6 +358,7 @@ impl Kryv {
         let pending = PendingKeys {
             contents: keys.to_bytes(),
             secret_key: text.clone(),
+            replaced: Vec::new(),
         };
         let before = (
             online.account.keys_version,
@@ -353,10 +366,10 @@ impl Kryv {
         );
         // Before sending it. If this ends halfway, the vault knows which key it was.
         online.set_pending(base, Some(pending.clone()))?;
-        match online.put_keys(base, &pending.contents) {
+        match online.put_keys(base, &pending) {
             Ok(Put::Done(version)) => online.keys_arrived(version, &pending)?,
             // It is sent again the next time, so the user needs this key and not the previous one.
-            Ok(Put::Unknown(_)) => {}
+            Ok(Put::Unknown(_) | Put::Earlier(_)) => {}
             Err(error) => {
                 online.set_pending(before.0, before.1)?;
                 return Err(error);
@@ -466,10 +479,10 @@ impl Online<'_> {
         Err(kryv_sync::Error::Conflict.into())
     }
 
-    fn put_keys(&mut self, base: u64, contents: &[u8]) -> Result<Put> {
-        match self.call(|client| client.put_keys(base, contents)) {
+    fn put_keys(&mut self, base: u64, keys: &PendingKeys) -> Result<Put> {
+        match self.call(|client| client.put_keys(base, &keys.contents)) {
             Ok(version) => Ok(Put::Done(version)),
-            Err(error) => Put::after(error, self.call(Client::keys), contents),
+            Err(error) => Put::after(error, self.call(Client::keys), keys),
         }
     }
 
@@ -500,10 +513,21 @@ impl Online<'_> {
         let Some(keys) = self.account.pending_keys.clone() else {
             return Ok(());
         };
-        let base = self.account.keys_version;
-        match self.put_keys(base, &keys.contents) {
+        let mut base = self.account.keys_version;
+        let mut put = self.put_keys(base, &keys);
+        if let Ok(Put::Earlier(version)) = put {
+            base = version;
+            self.account = self.workspace.vault.update_sync_account(|account| {
+                account.keys_version = version;
+                account.secret_key = keys.secret_key.clone();
+            })?;
+            put = self.put_keys(base, &keys);
+        }
+        match put {
             Ok(Put::Done(version)) => self.keys_arrived(version, &keys),
             Ok(Put::Unknown(error)) => Err(error),
+            // The server says one thing and then another.
+            Ok(Put::Earlier(_)) => Err(kryv_sync::Error::Conflict.into()),
             // Another computer turned it on with its own vault while this one waited.
             // The version comes from the server, so by itself it does not show that nothing was sent.
             Err(Error::Sync(kryv_sync::Error::Conflict)) if base == 0 && self.account.seq == 0 => {

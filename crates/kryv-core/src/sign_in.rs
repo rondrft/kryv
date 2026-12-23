@@ -328,18 +328,19 @@ impl Kryv {
             .vault
             .server_keys(password, secret_key.as_ref(), &access.info.id)?;
         let text = secret_key.map(|key| key.to_display());
-        let contents = keys.to_bytes();
         // Before sending it. If this ends halfway, the vault still knows the key.
         let mut account = access.account(self, text.clone(), 0)?;
-        account.pending_keys = Some(PendingKeys {
-            contents: contents.clone(),
+        let pending = PendingKeys {
+            contents: keys.to_bytes(),
             secret_key: text.clone(),
-        });
+            replaced: Vec::new(),
+        };
+        account.pending_keys = Some(pending.clone());
         workspace.vault.set_sync_account(&account)?;
         let client = &access.signed_in()?.client;
-        let put = match client.put_keys(0, &contents) {
+        let put = match client.put_keys(0, &pending.contents) {
             Ok(version) => Ok(Put::Done(version)),
-            Err(error) => Put::after(error.into(), client.keys().map_err(Error::from), &contents),
+            Err(error) => Put::after(error.into(), client.keys().map_err(Error::from), &pending),
         };
         match put {
             Ok(Put::Done(version)) => {
@@ -349,7 +350,7 @@ impl Kryv {
                 })?;
             }
             // The next synchronization sends it.
-            Ok(Put::Unknown(_)) => {}
+            Ok(Put::Unknown(_) | Put::Earlier(_)) => {}
             Err(error) => {
                 workspace.vault.forget_sync()?;
                 return Err(error);
@@ -504,15 +505,20 @@ impl Kryv {
                 let id = access.info.id;
                 let keys = vault.server_keys(new_password, Some(&secret_key), &id)?;
                 let client = &access.signed_in()?.client;
-                let contents = keys.to_bytes();
-                let put = match client.put_keys(version, &contents) {
+                let pending = PendingKeys {
+                    contents: keys.to_bytes(),
+                    secret_key: Some(secret_key.to_display()),
+                    replaced: Vec::new(),
+                };
+                let put = match client.put_keys(version, &pending.contents) {
                     Ok(version) => Ok(Put::Done(version)),
                     Err(error) => {
-                        Put::after(error.into(), client.keys().map_err(Error::from), &contents)
+                        Put::after(error.into(), client.keys().map_err(Error::from), &pending)
                     }
                 };
                 let version = match put {
                     Ok(Put::Done(version)) => version,
+                    Ok(Put::Earlier(_)) => return Err(kryv_sync::Error::Conflict.into()),
                     Ok(Put::Unknown(error)) | Err(error) => {
                         // To try again on top of what there is now.
                         if let Ok(Some(stored)) = client.keys() {

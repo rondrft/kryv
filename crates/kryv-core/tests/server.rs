@@ -949,6 +949,87 @@ fn opens_the_account(user: &str, password: &SecretString, secret_key: &SecretStr
     }
 }
 
+/// Only what the server has can say that the keys of here are not the ones of the account.
+#[test]
+#[ignore = "needs a server"]
+fn a_conflict_that_nobody_explains_changes_nothing() {
+    let user = new_user();
+    let (one, _) = Pc::with_vault();
+    one.project("carrito", "KEY=value\n");
+    let mut access = one.sign_in(&user);
+    lose_the_answer_about_keys(&one.spy);
+    let turned_on = one
+        .kryv
+        .turn_on(&mut one.open(), &mut access, &password(), true);
+    turned_on.unwrap().unwrap();
+    fail_the_question_about_keys(&one.spy);
+    assert!(one.kryv.sync(&mut one.open()).is_err());
+    one.spy.be_honest();
+    assert!(!one.sync().is_password_elsewhere);
+
+    lose_the_answer_about_keys(&one.spy);
+    let changed = one
+        .kryv
+        .change_secret_key(&mut one.open(), &password(), true);
+    let second = changed.unwrap().unwrap();
+    fail_the_question_about_keys(&one.spy);
+    assert!(one.kryv.sync(&mut one.open()).is_err());
+    one.spy.be_honest();
+    assert!(!one.sync().is_password_elsewhere);
+    // The vault has the right one, because it wraps the keys again with it.
+    let new = SecretString::from("another fake tractor umbrella");
+    let _ = one
+        .kryv
+        .change_password(Credential::Password(&password()), &new)
+        .unwrap();
+    one.sync();
+    assert!(opens_the_account(&user, &new, &second));
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn a_password_that_changes_after_a_lost_answer_reaches_the_account() {
+    let user = new_user();
+    let (one, _) = Pc::with_vault();
+    let mut access = one.sign_in(&user);
+    lose_the_answer_about_keys(&one.spy);
+    let turned_on = one
+        .kryv
+        .turn_on(&mut one.open(), &mut access, &password(), true);
+    turned_on.unwrap().unwrap();
+    let mut last = password();
+    for text in ["another fake tractor umbrella", "a third fake plum lantern"] {
+        one.spy.be_honest();
+        let new = SecretString::from(text);
+        let _ = one
+            .kryv
+            .change_password(Credential::Password(&last), &new)
+            .unwrap();
+        last = new;
+        let report = one.sync();
+        assert!(!report.is_password_elsewhere);
+        lose_the_answer_about_keys(&one.spy);
+        let key = one
+            .kryv
+            .change_secret_key(&mut one.open(), &last, true)
+            .unwrap()
+            .unwrap();
+        one.spy.be_honest();
+        let newer = SecretString::from(format!("{text} again"));
+        let _ = one
+            .kryv
+            .change_password(Credential::Password(&last), &newer)
+            .unwrap();
+        assert!(!one.sync().is_password_elsewhere);
+        assert!(!opens_the_account(&user, &last, &key));
+        // That took the place of this computer.
+        one.kryv
+            .reconnect(&mut one.open(), one.try_sign_in(&user, Some(0)).unwrap())
+            .unwrap();
+        last = newer;
+    }
+}
+
 #[test]
 #[ignore = "needs a server"]
 fn locking_the_vault_ends_a_synchronization() {
