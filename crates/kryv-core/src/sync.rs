@@ -6,7 +6,7 @@ use kryv_inject::{
     Digest, Document, Duplicate, Format, Guard, descriptions, digest, discover, format, guard,
     parse, read_example, read_file, write_new, write_private,
 };
-use kryv_project::{exists, git};
+use kryv_project::{git, is_in_repository};
 use kryv_vault::{EnvFile, EnvFileData, ProjectId, Variable, VariableData, VariableId, Vault};
 use secrecy::{ExposeSecret, SecretString};
 
@@ -373,9 +373,7 @@ impl Workspace {
         let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput).into());
         };
-        if folder
-            .ancestors()
-            .any(|folder| exists(&folder.join(".git")))
+        if is_in_repository(folder)
             && (git::is_tracked(folder, Path::new(name))?
                 || !git::is_ignored(folder, Path::new(name))?)
         {

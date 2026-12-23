@@ -5,7 +5,7 @@ mod common;
 use std::fs;
 
 use common::{add, git, push, unlocked};
-use kryv_core::{Delivery, Error, Signal, Status};
+use kryv_core::{Delivery, Error, Format, Signal, Status};
 use secrecy::ExposeSecret;
 
 const REMOTE: &str = "https://github.com/acme/shop.git";
@@ -126,4 +126,28 @@ fn a_review_changes_with_the_files_and_the_vault() {
     assert_eq!(review(), first);
     fs::write(folder.join(".env"), "A=2\n").unwrap();
     assert_ne!(review(), first);
+}
+
+#[cfg(windows)]
+#[test]
+fn values_are_not_exported_into_a_repository_through_a_link() {
+    let machine = unlocked();
+    let shop = machine.repository("shop");
+    fs::write(shop.join(".env"), "KEY=fake-value\n").unwrap();
+    let mut workspace = machine.open();
+    let project = add(&mut workspace, &shop);
+    push(&mut workspace, &shop, &project);
+    fs::create_dir(shop.join("out")).unwrap();
+    let link = machine.dir.path().join("link");
+    // A junction, because creating a symbolic link needs a privilege.
+    let made = std::process::Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .args([&link, &shop.join("out")])
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+    let result =
+        workspace.export_variables(project.id, &[], Format::Json, &link.join("secrets.json"));
+    assert!(matches!(result, Err(Error::NotIgnored(_))), "{result:?}");
+    assert_eq!(fs::read_dir(shop.join("out")).unwrap().count(), 0);
 }

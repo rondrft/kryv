@@ -2,7 +2,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 
-use kryv_project::{exists, git};
+use kryv_project::{exists, git, is_in_repository};
 
 use crate::files::resolve;
 use crate::{Error, Result};
@@ -33,10 +33,7 @@ pub fn guard(project: &Path, file: &str) -> Result<Guard> {
     if is_nested {
         return Err(Error::OtherRepository(file.to_owned()));
     }
-    if !project
-        .ancestors()
-        .any(|folder| exists(&folder.join(".git")))
-    {
+    if !is_in_repository(project) {
         return Ok(Guard::NoRepository);
     }
     let path = Path::new(file);

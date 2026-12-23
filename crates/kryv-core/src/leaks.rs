@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use kryv_inject::{Scanner, read_example};
-use kryv_project::{exists, git};
+use kryv_project::{git, is_in_repository};
 use kryv_vault::ProjectId;
 use secrecy::{ExposeSecret, SecretString};
 
@@ -52,7 +52,7 @@ pub struct LeakSearch {
 impl Workspace {
     /// Prepares the search of the values of a project in the repository of its folder.
     pub fn leak_search(&mut self, folder: &Path, project: ProjectId) -> Result<LeakSearch> {
-        if !folder.ancestors().any(|it| exists(&it.join(".git"))) {
+        if !is_in_repository(folder) {
             return Err(Error::NoRepository(folder.to_owned()));
         }
         let mut search = LeakSearch {
