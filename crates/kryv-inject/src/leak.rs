@@ -245,7 +245,7 @@ mod tests {
     #[test]
     fn a_file_that_repeats_the_start_of_a_value_is_not_slow() {
         let mut scanner = Scanner::new().unwrap();
-        let value = format!("-----BEGIN FAKE KEY-----\n{}", "Qx7z".repeat(8_000));
+        let value = format!("-----BEGIN FAKE KEY-----\n{}", "Qx7z".repeat(40_000));
         scanner.add(&SecretString::from(value.as_str())).unwrap();
         let mut content = b"-----BEG".repeat(1 << 17);
         let start = std::time::Instant::now();
