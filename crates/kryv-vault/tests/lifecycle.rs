@@ -603,19 +603,58 @@ fn a_partly_upgraded_vault_is_finished_and_a_forged_one_is_refused() {
     }
 }
 
+fn has_partial(folder: &TempDir) -> bool {
+    let mut files = fs::read_dir(folder.path()).unwrap();
+    files.any(|file| {
+        let name = file.unwrap().file_name();
+        name.to_string_lossy().contains(".partial")
+    })
+}
+
+#[test]
+fn an_upgrade_that_fails_leaves_no_copy() {
+    let (folder, path) = old_vault("phase-3");
+    let copy = folder.path().join("before.db");
+    // Another program that is writing.
+    let other = Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(LockedVault::open_keeping_copy(&path, |_| copy.clone()).is_err());
+    assert!(!copy.exists() && !has_partial(&folder));
+    drop(other);
+    drop(LockedVault::open_keeping_copy(&path, |_| copy.clone()).unwrap());
+    assert!(copy.exists());
+}
+
+#[test]
+fn programs_that_upgrade_at_the_same_time_do_not_collide() {
+    for _ in 0..5 {
+        let (folder, path) = old_vault("phase-3");
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let (start, path) = (&start, &path);
+                let copy = folder.path().join(format!("before-{i}.db"));
+                scope.spawn(move || {
+                    start.wait();
+                    drop(LockedVault::open_keeping_copy(path, |_| copy).unwrap());
+                });
+            }
+        });
+        assert!(!has_partial(&folder));
+    }
+}
+
 #[test]
 fn an_upgrade_keeps_a_copy_of_the_vault_as_it_was() {
     for name in OLD_VAULTS {
         let (folder, path) = old_vault(name);
         let copy = folder.path().join("before.db");
-        // What an interrupted attempt leaves.
-        fs::write(folder.path().join("before.db.partial"), b"half").unwrap();
         let name_copy = |version| {
             assert_eq!(version, 4);
             copy.clone()
         };
         drop(LockedVault::open_keeping_copy(&path, name_copy).unwrap());
-        assert!(!folder.path().join("before.db.partial").exists());
+        assert!(!has_partial(&folder));
         let version = |path: &Path| -> i64 {
             let raw = Connection::open(path).unwrap();
             raw.pragma_query_value(None, "user_version", |row| row.get(0))

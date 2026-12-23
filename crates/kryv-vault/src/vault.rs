@@ -100,7 +100,7 @@ impl LockedVault {
 
     /// Opens an existing vault and upgrades its schema if needed.
     pub fn open(path: &Path) -> Result<Self> {
-        Self::open_with(path, |_| Ok(()))
+        Self::open_with(path, |_| Ok(None))
     }
 
     /// Like [`open`](Self::open), but if the schema has to be upgraded, first saves the vault as it
@@ -108,13 +108,18 @@ impl LockedVault {
     pub fn open_keeping_copy(path: &Path, copy: impl FnOnce(u32) -> PathBuf) -> Result<Self> {
         Self::open_with(path, |conn| {
             if schema::is_outdated(conn)? {
-                crate::backup::save_before_upgrade(conn, &copy(schema::LATEST))?;
+                let copy = copy(schema::LATEST);
+                crate::backup::save_before_upgrade(conn, &copy)?;
+                return Ok(Some(copy));
             }
-            Ok(())
+            Ok(None)
         })
     }
 
-    fn open_with(path: &Path, before: impl FnOnce(&Connection) -> Result<()>) -> Result<Self> {
+    fn open_with(
+        path: &Path,
+        before: impl FnOnce(&Connection) -> Result<Option<PathBuf>>,
+    ) -> Result<Self> {
         let log = with_suffix(path, "-wal");
         let has_log = std::fs::metadata(&log).is_ok_and(|log| log.len() > 0);
         let kind = schema::check_file(path, has_log.then_some(log.as_path()))?;
@@ -146,8 +151,14 @@ impl LockedVault {
         // it was only there.
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         schema::configure(&conn)?;
-        before(&conn)?;
-        schema::migrate(&mut conn)?;
+        let copy = before(&conn)?;
+        if let Err(error) = schema::migrate(&mut conn) {
+            // The vault is as it was, and each attempt would leave another copy.
+            if let Some(copy) = copy {
+                remove_files(&copy);
+            }
+            return Err(error);
+        }
         Ok(Self { conn })
     }
 
@@ -447,7 +458,7 @@ fn read_header(conn: &Connection) -> Result<Header> {
 
 /// Best effort: the original error matters more than a leftover file.
 pub(crate) fn remove_files(path: &Path) {
-    for suffix in ["", "-wal", "-shm"] {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
         let _ = std::fs::remove_file(with_suffix(path, suffix));
     }
 }

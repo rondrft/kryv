@@ -73,13 +73,14 @@ impl Vault {
 /// the copy is complete and on the disk, so an interruption never leaves half of one.
 pub(crate) fn save_before_upgrade(conn: &Connection, path: &Path) -> Result<()> {
     let mut partial = path.as_os_str().to_owned();
-    partial.push(".partial");
+    partial.push(format!(
+        ".{:08x}.partial",
+        u32::from_le_bytes(kryv_crypto::random_bytes()?)
+    ));
     let partial = PathBuf::from(partial);
     let target = partial
         .to_str()
         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    // Left by an interruption, or by another program that is doing the same.
-    remove_files(&partial);
     kryv_platform::create_private(&partial)?;
     let copied = conn
         .execute("VACUUM INTO ?1", [target])
@@ -93,7 +94,8 @@ pub(crate) fn save_before_upgrade(conn: &Connection, path: &Path) -> Result<()> 
                 .write(true)
                 .open(&partial)?
                 .sync_all()?;
-            if is_old {
+            // If it has done it since then, that one has the copy.
+            if is_old && schema::is_outdated(conn)? {
                 std::fs::rename(&partial, path)?;
             }
             Ok(())

@@ -18,7 +18,7 @@ tables emptied. This document describes format version 1, schema version 4.
   that opens it (`crates/kryv-vault/tests/fixtures`).
 - Opening a vault applies the pending migrations, before it is unlocked, in one transaction: a failure or a
   crash leaves either the old format or the new one, with every record. Before that, Kryv
-  writes a complete copy of the vault next to it, `before-format-VERSION-TIME.db`, and changes nothing if
+  writes a complete copy of the vault next to it, `before-format-VERSION-TIME-RANDOM.db`, and changes nothing if
   it cannot. An older build refuses the new format but opens that copy. It opens with the password of
   that day, so delete it when you no longer need it; `kryv doctor` mentions it.
 

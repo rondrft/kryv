@@ -301,9 +301,11 @@ impl Kryv {
         if !self.exists()? {
             return Err(Error::NoVault);
         }
-        // An upgrade has no way back, so the vault is also kept as it was.
+        // An upgrade has no way back, so the vault is also kept as it was. The time can be the same for
+        // another program, which must not lose its copy if this one fails.
+        let random = u32::from_le_bytes(kryv_crypto::random_bytes()?);
         let copy = |version| {
-            let name = format!("before-format-{version}-{}.db", now_ms());
+            let name = format!("before-format-{version}-{}-{random:08x}.db", now_ms());
             self.home.join(name)
         };
         Ok(LockedVault::open_keeping_copy(&self.vault_path(), copy)?)
