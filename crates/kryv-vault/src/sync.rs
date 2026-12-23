@@ -657,17 +657,26 @@ fn sending_aad() -> Aad {
     Aad::new(SENDING_TABLE, &[1], 1)
 }
 
-fn save_sending(tx: &Connection, keys: &Keys, batch: &Batch) -> Result<()> {
-    let mut states = Vec::with_capacity(batch.sent.len() * STATE);
-    for state in &batch.sent {
-        states.push(state.kind as u8);
-        states.extend_from_slice(&state.id);
-        states.extend_from_slice(state.project.as_bytes());
-        states.extend_from_slice(&state.server_rev.to_le_bytes());
-        states.extend_from_slice(&state.synced_rev.to_le_bytes());
+/// A group that was sent: the hash of its link, and what the server has if it accepted it.
+type Sent = ([u8; 32], Vec<State>);
+
+/// Groups without an answer that are remembered. Normally there is one at most.
+const MOST_SENT: usize = 16;
+
+fn save_sending(tx: &Connection, keys: &Keys, groups: &[Sent]) -> Result<()> {
+    let mut bytes = Vec::new();
+    for (head, states) in groups {
+        bytes.extend_from_slice(head);
+        bytes.extend_from_slice(&(states.len() as u32).to_le_bytes());
+        for state in states {
+            bytes.push(state.kind as u8);
+            bytes.extend_from_slice(&state.id);
+            bytes.extend_from_slice(state.project.as_bytes());
+            bytes.extend_from_slice(&state.server_rev.to_le_bytes());
+            bytes.extend_from_slice(&state.synced_rev.to_le_bytes());
+        }
     }
-    let head = batch.head();
-    let payload = keys.seal(&sending_aad(), [Some(head.as_slice()), Some(&states)])?;
+    let payload = keys.seal(&sending_aad(), [Some(bytes.as_slice())])?;
     tx.execute(
         "INSERT INTO sync_sending (id, payload) VALUES (1, ?1)
          ON CONFLICT (id) DO UPDATE SET payload = excluded.payload",
@@ -676,33 +685,39 @@ fn save_sending(tx: &Connection, keys: &Keys, batch: &Batch) -> Result<()> {
     Ok(())
 }
 
-/// The hash of the link that was being sent, and what the server has if it accepted it.
-fn load_sending(conn: &Connection, keys: &Keys) -> Result<Option<([u8; 32], Vec<State>)>> {
+fn load_sending(conn: &Connection, keys: &Keys) -> Result<Vec<Sent>> {
     let payload: Option<Vec<u8>> = conn
         .query_row("SELECT payload FROM sync_sending WHERE id = 1", [], |row| {
             row.get(0)
         })
         .optional()?;
-    payload
-        .map(|payload| {
-            keys.open(SENDING_TABLE, &sending_aad(), &payload, |[head, states]| {
-                let (states, rest) = states.ok_or(Malformed)?.as_chunks::<STATE>();
-                if !rest.is_empty() {
-                    return Err(Malformed);
-                }
-                let states = states.iter().map(|bytes| {
-                    Ok(State {
-                        kind: Kind::from_byte(bytes[0]).ok_or(Malformed)?,
-                        id: array(bytes.get(1..17))?,
-                        project: ProjectId::from_bytes(array(bytes.get(17..33))?),
-                        server_rev: u64::from_le_bytes(array(bytes.get(33..41))?),
-                        synced_rev: u32::from_le_bytes(array(bytes.get(41..45))?),
-                    })
-                });
-                Ok((array(head)?, states.collect::<Result<_, _>>()?))
-            })
-        })
-        .transpose()
+    let Some(payload) = payload else {
+        return Ok(Vec::new());
+    };
+    keys.open(SENDING_TABLE, &sending_aad(), &payload, |[groups]| {
+        let mut rest = groups.ok_or(Malformed)?;
+        let mut groups = Vec::new();
+        while !rest.is_empty() {
+            let (start, after) = rest.split_at_checked(36).ok_or(Malformed)?;
+            let count = u32::from_le_bytes(array(start.get(32..))?) as usize;
+            let length = count.checked_mul(STATE).ok_or(Malformed)?;
+            let (states, after) = after.split_at_checked(length).ok_or(Malformed)?;
+            let states = states.as_chunks::<STATE>().0.iter().map(read_state);
+            groups.push((array(start.get(..32))?, states.collect::<Result<_, _>>()?));
+            rest = after;
+        }
+        Ok(groups)
+    })
+}
+
+fn read_state(bytes: &[u8; STATE]) -> Result<State, Malformed> {
+    Ok(State {
+        kind: Kind::from_byte(bytes[0]).ok_or(Malformed)?,
+        id: array(bytes.get(1..17))?,
+        project: ProjectId::from_bytes(array(bytes.get(17..33))?),
+        server_rev: u64::from_le_bytes(array(bytes.get(33..41))?),
+        synced_rev: u32::from_le_bytes(array(bytes.get(41..45))?),
+    })
 }
 
 // Sending.
@@ -778,10 +793,16 @@ impl Vault {
         }))
     }
 
-    /// Remembers a group before sending it, to recognize it if the answer gets lost.
+    /// Remembers a group before sending it, to recognize it if the answer gets lost. The previous ones
+    /// stay until the server shows a new link, because it can have accepted any of them.
     pub fn begin_sending(&mut self, batch: &Batch) -> Result<()> {
         let (tx, keys) = self.write()?;
-        save_sending(&tx, keys, batch)?;
+        let mut groups = load_sending(&tx, keys)?;
+        if groups.len() >= MOST_SENT {
+            groups.remove(0);
+        }
+        groups.push((batch.head(), batch.sent.clone()));
+        save_sending(&tx, keys, &groups)?;
         tx.commit()
     }
 
@@ -1212,12 +1233,16 @@ impl Vault {
             replaced: Vec::new(),
             received: Received::default(),
         };
-        if let Some((head, sent)) = load_sending(&tx, keys)?
-            && incoming.heads.contains(&head)
-        {
-            for state in sent {
-                merge.set_state(state)?;
+        for (head, sent) in load_sending(&tx, keys)? {
+            if incoming.heads.contains(&head) {
+                for state in sent {
+                    merge.set_state(state)?;
+                }
             }
+        }
+        if !incoming.heads.is_empty() {
+            // The others were on top of the previous link, so they cannot arrive any more.
+            tx.execute("DELETE FROM sync_sending", [])?;
         }
         merge.recognize(&sync, &incoming)?;
         if !purged.is_empty() {

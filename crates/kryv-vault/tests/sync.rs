@@ -813,6 +813,31 @@ fn a_last_value_that_the_server_hides_is_noticed() {
     }
 }
 
+#[test]
+fn a_group_that_the_server_hid_does_not_undo_what_came_later() {
+    let [mut one] = devices();
+    let mut server = Server::default();
+    let (_, file) = one.project("Carrito");
+    let id = one.add(file, "KEY", "v1");
+    let gone = one.add(file, "GONE", "x");
+    let hidden = server.clone();
+    let send = |one: &mut Device, server: &mut Server| {
+        let batch = one.vault.next_batch(&HashSet::new()).unwrap().unwrap();
+        one.vault.begin_sending(&batch).unwrap();
+        server.push(&batch)
+    };
+    assert!(send(&mut one, &mut server));
+    // The answer was an error, and then the server shows what it had before.
+    for value in ["v2", "v3"] {
+        one.set(id, "KEY", value);
+        one.pull(|after| hidden.page(after)).unwrap();
+        assert!(!send(&mut one, &mut server));
+    }
+    one.vault.variables().delete(gone, 1).unwrap();
+    assert_eq!(one.sync(&mut server).conflicts, 0);
+    assert_eq!(one.content(), ["Carrito .env KEY=v3"]);
+}
+
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         4 => (0..3u8, 0..4u8, any::<u8>()).prop_map(|(who, key, value)| Step::Set(who, key, value)),
