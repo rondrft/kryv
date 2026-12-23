@@ -16,6 +16,10 @@ tables emptied. This document describes format version 1, schema version 3.
 - Schema changes are migrations in `crates/kryv-vault/src/migrations`, applied in order. Released
   migrations never change. Every format change comes with a fixture of the previous format and a test
   that opens it (`crates/kryv-vault/tests/fixtures`).
+- Opening a vault applies the pending migrations, before it is unlocked, in one transaction: a failure or a
+  crash leaves either the old format or the new one, with every record. There is no way back and no copy
+  of the old format is made, so an older build refuses the vault from then on. To keep that option, copy
+  `vault.db` with Kryv closed before updating.
 
 ## Keys
 

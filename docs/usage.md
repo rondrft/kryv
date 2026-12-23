@@ -17,7 +17,8 @@ password. Passwords are read from the console, so they cannot be piped in or giv
 ## Checking the installation
 
 `kryv doctor` looks at the command and `PATH`, git, the permissions of the vault, every record in it if it
-is unlocked, the session, and the folders of the projects. It changes nothing, says what to do about each
+is unlocked, the session, and the folders of the projects. Like every command, it first updates the format
+of a vault of an earlier version. It changes nothing else, says what to do about each
 thing, and returns 8 if something needs attention. Notes, such as a locked vault, do not count.
 
 ## Projects
