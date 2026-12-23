@@ -1062,6 +1062,30 @@ fn an_account_that_cannot_be_turned_on_does_not_erase_the_previous_one() {
     assert_eq!(one.kryv.next_step(&access).unwrap(), NextStep::Reconnect);
 }
 
+#[test]
+#[ignore = "needs a server"]
+fn an_account_that_never_got_the_vault_can_continue_after_signing_out() {
+    let user = new_user();
+    let (one, _) = Pc::with_vault();
+    let mut access = one.sign_in(&user);
+    let mut is_down = false;
+    one.spy.cut(move |request| {
+        is_down |= is_keys(request, "PUT");
+        is_down
+    });
+    let turned_on = one
+        .kryv
+        .turn_on(&mut one.open(), &mut access, &password(), true);
+    let secret_key = turned_on.unwrap().unwrap();
+    one.spy.be_honest();
+    one.kryv.sign_out(&mut one.open()).unwrap();
+    let access = one.sign_in(&user);
+    assert_eq!(one.kryv.next_step(&access).unwrap(), NextStep::Reconnect);
+    one.kryv.reconnect(&mut one.open(), access).unwrap();
+    one.sync();
+    assert!(opens_the_account(&user, &password(), &secret_key));
+}
+
 /// The user believes that nobody can use the old password any more.
 #[test]
 #[ignore = "needs a server"]

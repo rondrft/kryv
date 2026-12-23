@@ -267,11 +267,17 @@ impl Kryv {
             false => None,
         };
         let account = vault.as_ref().map(Vault::sync_account).transpose()?;
-        let is_known = account.flatten().is_some_and(|account| {
+        let known = account.flatten().filter(|account| {
             account.id == access.info.id && account.server == access.server.as_str()
+        });
+        let is_known = known.is_some();
+        // This computer turned it on and its keys have not arrived yet.
+        let is_waiting = known.is_some_and(|account| {
+            account.seq == 0 && account.keys_version == 0 && account.pending_keys.is_some()
         });
         let Some((_, keys)) = &access.keys else {
             return match vault {
+                Some(_) if is_waiting => Ok(NextStep::Reconnect),
                 // It had the vault. Starting again would forget what this computer has seen, which is
                 // what notices a server that goes back.
                 Some(_) if is_known => Err(kryv_vault::Error::from(Distrust::Rollback).into()),
