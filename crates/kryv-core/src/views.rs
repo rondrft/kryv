@@ -264,7 +264,7 @@ impl Workspace {
         Ok(folders)
     }
 
-    fn project(&mut self, id: ProjectId) -> Result<Project> {
+    pub(crate) fn project(&mut self, id: ProjectId) -> Result<Project> {
         Ok(self.vault.projects().get(id)?)
     }
 

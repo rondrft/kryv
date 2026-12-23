@@ -76,6 +76,11 @@ impl Client {
         self.tokens = tokens;
     }
 
+    /// Returns the key of this device, to protect it before storing it.
+    pub fn key(&self) -> &DeviceKey {
+        &self.key
+    }
+
     /// Returns the current tokens.
     pub fn tokens(&self) -> &Tokens {
         &self.tokens

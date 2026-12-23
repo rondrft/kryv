@@ -35,6 +35,19 @@ impl SecretStore for MemoryStore {
         self.0.lock().unwrap().remove(name);
         Ok(())
     }
+
+    fn protect(&self, purpose: &str, secret: &[u8]) -> io::Result<Vec<u8>> {
+        let name = format!("{purpose} {}", self.0.lock().unwrap().len());
+        self.store(&name, secret)?;
+        Ok(name.into_bytes())
+    }
+
+    fn unprotect(&self, purpose: &str, protected: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
+        let name = String::from_utf8(protected.to_vec()).unwrap();
+        assert!(name.starts_with(purpose));
+        self.load(&name)?
+            .ok_or(io::ErrorKind::PermissionDenied.into())
+    }
 }
 
 /// A user who answers from a script.

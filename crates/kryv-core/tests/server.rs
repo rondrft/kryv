@@ -1,0 +1,818 @@
+//! Two real sides: this client against a local server with a simulated provider.
+//!
+//! They need the server of the kryv-server repository, so they only run when they are asked for:
+//! start `kryv.server.LocalServer` there, set `KRYV_TEST_SERVER` to its address, and use
+//! `cargo test -p kryv-core --test server -- --ignored`.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use common::{MemoryStore, add, browser, git, password, push};
+use kryv_core::{
+    Access, AccountProof, Cancel, Credential, Distrust, Error, HttpTransport, Kryv, NextStep,
+    Project, ProjectSync, Provider, RecoveryKey, Request, Response, SecretKey, SyncError,
+    SyncReport, SyncResult, Transport, VaultError, Workspace,
+};
+use secrecy::{ExposeSecret, SecretString};
+use serde_json::Value;
+use tempfile::TempDir;
+
+type Tamper = Box<dyn FnMut(&Request, &mut Response) + Send>;
+
+/// The real network, which keeps what leaves and can change what arrives.
+#[derive(Default)]
+struct Spy {
+    real: HttpTransport,
+    sent: Mutex<Vec<Request>>,
+    tamper: Mutex<Option<Tamper>>,
+}
+
+impl Transport for Spy {
+    fn send(&self, request: &Request) -> SyncResult<Response> {
+        self.sent.lock().unwrap().push(request.clone());
+        let mut response = self.real.send(request)?;
+        if let Some(tamper) = &mut *self.tamper.lock().unwrap() {
+            tamper(request, &mut response);
+        }
+        Ok(response)
+    }
+}
+
+impl Spy {
+    fn tamper(&self, change: impl FnMut(&Request, &mut Response) + Send + 'static) {
+        *self.tamper.lock().unwrap() = Some(Box::new(change));
+    }
+
+    fn be_honest(&self) {
+        *self.tamper.lock().unwrap() = None;
+    }
+}
+
+fn server() -> String {
+    std::env::var("KRYV_TEST_SERVER").expect("KRYV_TEST_SERVER is not set")
+}
+
+/// Somebody who does not have an account yet.
+fn new_user() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let id = now.as_micros() as u64 * 100 + NEXT.fetch_add(1, Ordering::Relaxed) % 100;
+    format!("{id}:fake-user")
+}
+
+struct Pc {
+    dir: TempDir,
+    kryv: Kryv,
+    store: MemoryStore,
+    spy: Arc<Spy>,
+}
+
+impl Pc {
+    /// A computer without a vault.
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryStore::default();
+        let spy = Arc::new(Spy::default());
+        let kryv = Kryv::new(dir.path().join("home"), Box::new(store.clone()));
+        let kryv = kryv.with_transport(spy.clone());
+        Self {
+            dir,
+            kryv,
+            store,
+            spy,
+        }
+    }
+
+    fn with_vault() -> (Self, RecoveryKey) {
+        let pc = Self::new();
+        let recovery = pc.kryv.init(&password()).unwrap();
+        pc.kryv.unlock(Credential::Password(&password())).unwrap();
+        (pc, recovery)
+    }
+
+    fn sign_in(&self, user: &str) -> Access {
+        self.try_sign_in(user, None).unwrap()
+    }
+
+    fn try_sign_in(&self, user: &str, replace: Option<usize>) -> kryv_core::Result<Access> {
+        let mut sign_in = self.kryv.sign_in(&server(), Provider::GitHub, "Test PC")?;
+        let (url, user) = (sign_in.url().to_owned(), user.to_owned());
+        let browser = std::thread::spawn(move || browser::sign_in(&url, &user));
+        sign_in.wait(&Cancel::default())?;
+        browser.join().unwrap();
+        match (sign_in.finish(None), replace) {
+            (Err(Error::Sync(SyncError::TooManyDevices { devices, .. })), Some(at)) => {
+                sign_in.finish(Some(&devices[at].id))
+            }
+            (result, _) => result,
+        }
+    }
+
+    fn turn_on(&self, user: &str) -> SecretString {
+        let access = self.sign_in(user);
+        assert_eq!(self.kryv.next_step(&access).unwrap(), NextStep::TurnOn);
+        let mut workspace = self.open();
+        let turned = self.kryv.turn_on(&mut workspace, access, &password(), true);
+        turned.unwrap().unwrap()
+    }
+
+    fn join(&self, user: &str, secret_key: &SecretString) {
+        let proof = proof(password(), Some(secret_key));
+        self.kryv.join(self.sign_in(user), &proof, false).unwrap();
+    }
+
+    fn open(&self) -> Workspace {
+        self.kryv.open().unwrap()
+    }
+
+    fn sync(&self) -> SyncReport {
+        self.kryv.sync(&mut self.open()).unwrap()
+    }
+
+    /// A project with one file, and its folder.
+    fn project(&self, name: &str, env: &str) -> Project {
+        let folder = self.dir.path().join(name);
+        fs::create_dir_all(&folder).unwrap();
+        git(&folder, &["init", "-q"]);
+        let remote = format!("https://git.example/acme/{name}.git");
+        git(&folder, &["remote", "add", "origin", &remote]);
+        fs::write(folder.join(".gitignore"), ".env\n").unwrap();
+        fs::write(folder.join(".env"), env).unwrap();
+        let mut workspace = self.open();
+        let project = add(&mut workspace, &folder);
+        push(&mut workspace, &folder, &project);
+        project
+    }
+
+    fn set(&self, project: &str, key: &str, value: &str) {
+        let mut workspace = self.open();
+        let project = workspace.find_project(project).unwrap();
+        let detail = workspace.detail(project.id).unwrap();
+        let variables = &detail.files[0].variables;
+        let variable = variables.iter().find(|it| it.key == key).unwrap();
+        let value = SecretString::from(value);
+        workspace
+            .edit_variable(variable.id, variable.rev, Some(&value), None)
+            .unwrap();
+    }
+
+    fn values(&self) -> Vec<String> {
+        let mut workspace = self.open();
+        let mut values = Vec::new();
+        for (project, _) in workspace.list_projects().unwrap() {
+            for file in workspace.detail(project.id).unwrap().files {
+                for variable in file.variables {
+                    let value = workspace.reveal(variable.id).unwrap();
+                    let value = value.expose_secret();
+                    values.push(format!("{} {}={value}", project.data.name, variable.key));
+                }
+            }
+        }
+        values.sort();
+        values
+    }
+}
+
+fn proof(password: SecretString, secret_key: Option<&SecretString>) -> AccountProof {
+    let parse = |key: &SecretString| SecretKey::parse(key.expose_secret()).unwrap();
+    AccountProof::Password {
+        password,
+        secret_key: secret_key.map(parse),
+    }
+}
+
+/// Two computers of the same user, with one project.
+fn two() -> (Pc, Pc, String, SecretString) {
+    let user = new_user();
+    let (one, _) = Pc::with_vault();
+    one.project("carrito", "KEY=old\nOTHER=same\n");
+    let secret_key = one.turn_on(&user);
+    one.sync();
+    let two = Pc::new();
+    two.join(&user, &secret_key);
+    two.sync();
+    (one, two, user, secret_key)
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn two_computers_share_everything_and_keep_both_sides_of_a_conflict() {
+    let (one, two, ..) = two();
+    assert_eq!(two.values(), ["carrito KEY=old", "carrito OTHER=same"]);
+    assert_eq!(two.values(), one.values());
+    let status = two.open().account_status().unwrap().unwrap();
+    assert!(status.is_signed_in && status.has_secret_key);
+    assert_eq!(status.login, "fake-user");
+    assert_eq!(status.projects[0].2, ProjectSync::Synced);
+    assert!(!status.last_change.unwrap().1);
+
+    one.set("carrito", "KEY", "from one");
+    two.set("carrito", "KEY", "from two");
+    two.set("carrito", "OTHER", "changed");
+    one.sync();
+    assert_eq!(two.sync().conflicts, 1);
+    assert_eq!(
+        two.values(),
+        ["carrito KEY=from one", "carrito OTHER=changed"]
+    );
+    let mut workspace = two.open();
+    let conflict = workspace.conflicts().unwrap().remove(0);
+    assert_eq!(
+        (conflict.project.as_str(), conflict.file.as_str()),
+        ("carrito", ".env")
+    );
+    assert_eq!(conflict.mine.value.expose_secret(), "from two");
+    let history = workspace.history(conflict.id).unwrap();
+    assert!(history.len() >= 2);
+    workspace.resolve_conflict(conflict.id, true).unwrap();
+    drop(workspace);
+    two.sync();
+    one.sync();
+    assert_eq!(
+        one.values(),
+        ["carrito KEY=from two", "carrito OTHER=changed"]
+    );
+    assert_eq!(one.sync(), SyncReport::default());
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn a_revoked_computer_loses_access_at_once_and_keeps_its_vault() {
+    let (one, two, user, secret_key) = two();
+    let mut workspace = one.open();
+    let devices = one.kryv.devices(&mut workspace).unwrap();
+    assert_eq!(devices.len(), 2);
+    let other = devices.iter().find(|it| !it.is_current).unwrap();
+    one.kryv.revoke_device(&mut workspace, &other.id).unwrap();
+    drop(workspace);
+    one.set("carrito", "KEY", "after");
+    one.sync();
+
+    let result = two.kryv.sync(&mut two.open());
+    assert!(matches!(result, Err(Error::Sync(SyncError::Revoked))));
+    let result = two.kryv.sync(&mut two.open());
+    assert!(matches!(result, Err(Error::NotSignedIn)));
+    assert_eq!(two.values(), ["carrito KEY=old", "carrito OTHER=same"]);
+
+    // Signing in again continues from where it was.
+    let access = two.sign_in(&user);
+    assert_eq!(two.kryv.next_step(&access).unwrap(), NextStep::Reconnect);
+    two.kryv.reconnect(&mut two.open(), access).unwrap();
+    two.sync();
+    assert_eq!(two.values(), one.values());
+    let _ = secret_key;
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn a_formatted_computer_gets_everything_back() {
+    let user = new_user();
+    let (old, _) = Pc::with_vault();
+    old.project("carrito", "KEY=value\n");
+    let secret_key = old.turn_on(&user);
+    old.sync();
+    drop(old);
+
+    let new = Pc::new();
+    let access = new.sign_in(&user);
+    let step = NextStep::Join {
+        needs_secret_key: true,
+        replaces: false,
+    };
+    assert_eq!(new.kryv.next_step(&access).unwrap(), step);
+    drop(access);
+    let other = SecretKey::generate().unwrap().to_display();
+    let wrong = SecretString::from("fake plum tractor umbrell4");
+    for bad in [
+        proof(wrong, Some(&secret_key)),
+        proof(password(), Some(&other)),
+        proof(password(), None),
+    ] {
+        let result = new.kryv.join(new.sign_in(&user), &bad, false);
+        assert!(matches!(result, Err(Error::WrongAccountSecret)));
+        assert!(!new.kryv.exists().unwrap());
+    }
+    // None of those attempts took the place of a device.
+    new.join(&user, &secret_key);
+    assert_eq!(new.kryv.devices(&mut new.open()).unwrap().len(), 2);
+    assert!(new.sync().received > 0);
+    assert_eq!(new.values(), ["carrito KEY=value"]);
+
+    // The folder is recognized by its remote.
+    let folder = new.dir.path().join("work").join("shop");
+    fs::create_dir_all(&folder).unwrap();
+    git(&folder, &["init", "-q"]);
+    let remote = "git@git.example:acme/carrito.git";
+    git(&folder, &["remote", "add", "origin", remote]);
+    fs::write(folder.join(".gitignore"), ".env\n").unwrap();
+    let mut workspace = new.open();
+    workspace.add_root(&new.dir.path().join("work"), 2).unwrap();
+    let suggestion = workspace.suggestions().unwrap().remove(0);
+    assert_eq!(suggestion.project.data.name, "carrito");
+    let (_, found) = &suggestion.folders[0];
+    workspace.accept(found, suggestion.project.id).unwrap();
+    let written = fs::read_to_string(folder.join(".env")).unwrap();
+    assert_eq!(written, "KEY=value\n");
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn the_recovery_key_opens_the_account_and_replaces_what_was_lost() {
+    let user = new_user();
+    let (old, recovery) = Pc::with_vault();
+    old.project("carrito", "KEY=value\n");
+    let lost = old.turn_on(&user);
+    old.sync();
+
+    let new = Pc::new();
+    let new_password = SecretString::from("another fake tractor umbrella");
+    let by_recovery = AccountProof::Recovery {
+        recovery,
+        new_password: new_password.clone(),
+    };
+    let joined = new.kryv.join(new.sign_in(&user), &by_recovery, false);
+    let secret_key = joined.unwrap().secret_key.unwrap();
+    new.sync();
+    assert_eq!(new.values(), ["carrito KEY=value"]);
+
+    let third = Pc::new();
+    let old_proof = proof(password(), Some(&lost));
+    let access = third.try_sign_in(&user, Some(0)).unwrap();
+    let result = third.kryv.join(access, &old_proof, false);
+    assert!(matches!(result, Err(Error::WrongAccountSecret)));
+    let access = third.sign_in(&user);
+    let proof = proof(new_password, Some(&secret_key));
+    third.kryv.join(access, &proof, false).unwrap();
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn another_vault_is_only_replaced_when_the_user_says_so() {
+    let (one, _, user, secret_key) = two();
+    let (other, _) = Pc::with_vault();
+    other.project("separate", "MINE=1\n");
+    let access = other.try_sign_in(&user, Some(1)).unwrap();
+    let step = other.kryv.next_step(&access).unwrap();
+    assert!(matches!(step, NextStep::Join { replaces: true, .. }));
+    let proof = proof(password(), Some(&secret_key));
+    let result = other.kryv.join(access, &proof, false);
+    assert!(matches!(result, Err(Error::VaultExists)));
+    assert_eq!(other.values(), ["separate MINE=1"]);
+
+    let access = other.sign_in(&user);
+    let previous = other.kryv.join(access, &proof, true).unwrap().previous;
+    assert!(previous.unwrap().is_file());
+    other.sync();
+    assert_eq!(other.values(), one.values());
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn a_new_password_reaches_the_account() {
+    let (one, _, user, secret_key) = two();
+    let new = SecretString::from("another fake tractor umbrella");
+    let _ = one
+        .kryv
+        .change_password(Credential::Password(&password()), &new)
+        .unwrap();
+    let status = one.open().account_status().unwrap().unwrap();
+    assert!(status.is_password_pending);
+    one.sync();
+    let status = one.open().account_status().unwrap().unwrap();
+    assert!(!status.is_password_pending);
+
+    let third = Pc::new();
+    let access = third.try_sign_in(&user, Some(1)).unwrap();
+    let old = proof(password(), Some(&secret_key));
+    let result = third.kryv.join(access, &old, false);
+    assert!(matches!(result, Err(Error::WrongAccountSecret)));
+    let access = third.sign_in(&user);
+    let right = proof(new.clone(), Some(&secret_key));
+    third.kryv.join(access, &right, false).unwrap();
+
+    // A new Secret Key in one computer, and then a new password in the other: the second one does
+    // not know the new Secret Key, so it must not replace the copy.
+    let latest = third
+        .kryv
+        .change_secret_key(&mut third.open(), &new, true)
+        .unwrap()
+        .unwrap();
+    let last = SecretString::from("one more fake tractor umbrella");
+    let _ = one
+        .kryv
+        .change_password(Credential::Password(&new), &last)
+        .unwrap();
+    assert!(one.sync().is_password_elsewhere);
+    let fourth = Pc::new();
+    let access = fourth.try_sign_in(&user, Some(0)).unwrap();
+    let right = proof(new.clone(), Some(&latest));
+    fourth.kryv.join(access, &right, false).unwrap();
+
+    let weak = fourth
+        .kryv
+        .change_secret_key(&mut fourth.open(), &last, true);
+    assert!(matches!(
+        weak,
+        Err(Error::Vault(VaultError::InvalidCredentials))
+    ));
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn the_plan_limits_projects_and_devices_but_never_the_vault() {
+    let user = new_user();
+    let (one, _) = Pc::with_vault();
+    for name in ["a", "b", "c", "d", "e", "f"] {
+        one.project(name, "KEY=1\n");
+    }
+    let secret_key = one.turn_on(&user);
+    assert_eq!(one.sync().left_out, ["f"]);
+    assert_eq!(one.values().len(), 6);
+    let mut workspace = one.open();
+    let status = workspace.account_status().unwrap().unwrap();
+    let states: Vec<_> = status.projects.iter().map(|it| it.2).collect();
+    assert_eq!(states[..5], [ProjectSync::Synced; 5]);
+    assert_eq!(states[5], ProjectSync::New);
+    assert!(!status.entitlements.projects.has_room(5));
+
+    // Leaving one out makes room for another.
+    let first = status.projects[0].0;
+    workspace.set_project_synced(first, false).unwrap();
+    drop(workspace);
+    assert!(one.sync().left_out.is_empty());
+
+    let two = Pc::new();
+    two.join(&user, &secret_key);
+    two.sync();
+    assert_eq!(two.values().len(), 5);
+    let third = Pc::new();
+    let result = third.try_sign_in(&user, None);
+    let Err(Error::Sync(SyncError::TooManyDevices { most, devices })) = result else {
+        panic!("a third device was accepted");
+    };
+    assert_eq!((most, devices.len()), (2, 2));
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn tokens_are_renewed_and_useless_for_anybody_else() {
+    let (one, two, ..) = two();
+    // The server stops accepting the token before the client expects it.
+    let mut is_first = true;
+    one.spy.tamper(move |request, response| {
+        if request.url.ends_with("/v1/account") && std::mem::take(&mut is_first) {
+            response.status = 401;
+            response.body = br#"{"error":"session"}"#.to_vec();
+        }
+    });
+    one.sync();
+    one.spy.be_honest();
+    let sent = one.spy.sent.lock().unwrap().clone();
+    let mut renewals = sent.iter().filter(|it| it.url.ends_with("/renew"));
+    let renewal = renewals.next_back().unwrap().clone();
+    let read = sent.iter().rfind(|it| it.url.contains("/pull")).unwrap();
+
+    // Exactly the same requests again, as whoever could see them would send them.
+    let thief = HttpTransport::new();
+    assert_eq!(thief.send(read).unwrap().status, 401);
+    // A stolen token without the key of the device.
+    let mut stolen = read.clone();
+    let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    stolen.headers[1].1 = format!("{:013}", time.as_millis());
+    stolen.headers[2].1 = URL_SAFE_NO_PAD.encode([7; 16]);
+    assert_eq!(thief.send(&stolen).unwrap().status, 401);
+    let token_of = |request: &Request| request.headers[0].1.clone();
+    let mut mixed = two.spy.sent.lock().unwrap().last().unwrap().clone();
+    mixed.headers[0].1 = token_of(read);
+    assert_eq!(thief.send(&mixed).unwrap().status, 401);
+    assert_eq!(thief.send(&renewal).unwrap().status, 401);
+    // None of that expels the owner.
+    one.sync();
+}
+
+/// Restoring an old copy of the data folder brings back tokens that were already replaced.
+#[test]
+#[ignore = "needs a server"]
+fn a_repeated_refresh_token_ends_the_session() {
+    let (one, ..) = two();
+    let home = one.dir.path().join("home");
+    let copy = one.dir.path().join("copy");
+    copy_folder(&home, &copy);
+    let end_soon = || {
+        let mut is_first = true;
+        move |request: &Request, response: &mut Response| {
+            if request.url.ends_with("/v1/account") && std::mem::take(&mut is_first) {
+                response.status = 401;
+                response.body = br#"{"error":"session"}"#.to_vec();
+            }
+        }
+    };
+    one.spy.tamper(end_soon());
+    one.sync();
+    let store = Box::new(one.store.clone());
+    let stolen = Kryv::new(copy.clone(), store).with_transport(one.spy.clone());
+    one.spy.tamper(end_soon());
+    let result = stolen.sync(&mut stolen.open().unwrap());
+    assert!(matches!(result, Err(Error::Sync(SyncError::SessionEnded))));
+    one.spy.be_honest();
+    let result = one.kryv.sync(&mut one.open());
+    assert!(matches!(result, Err(Error::Sync(SyncError::SessionEnded))));
+
+    // Without the protection of this computer, the copy cannot even sign.
+    let other = Kryv::new(copy, Box::new(MemoryStore::default()));
+    other.unlock(Credential::Password(&password())).unwrap();
+    let mut workspace = other.open().unwrap();
+    assert!(workspace.account_status().unwrap().is_some());
+    let result = other.sync(&mut workspace);
+    assert!(matches!(
+        result,
+        Err(Error::OtherComputer | Error::NotSignedIn)
+    ));
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        fs::copy(&path, to.join(path.file_name().unwrap())).unwrap();
+    }
+}
+
+/// Everything that a server could do with what it returns, on the real protocol.
+#[test]
+#[ignore = "needs a server"]
+fn tampered_answers_change_nothing() {
+    type Change = fn(&mut Value);
+    let changes: [(&str, Change); 9] = [
+        ("swapped records", |page| {
+            let records = page["records"].as_array_mut().unwrap();
+            let first = records[0]["payload"].take();
+            records[0]["payload"] = records[1]["payload"].take();
+            records[1]["payload"] = first;
+        }),
+        ("a dropped record", |page| {
+            page["records"].as_array_mut().unwrap().clear();
+        }),
+        ("reordered links", |page| {
+            page["links"].as_array_mut().unwrap().reverse();
+        }),
+        ("a repeated link", |page| {
+            let first = page["links"][0].clone();
+            page["links"].as_array_mut().unwrap().push(first);
+        }),
+        ("a dropped link", |page| {
+            page["links"].as_array_mut().unwrap().remove(0);
+        }),
+        ("no news", |page| {
+            page["links"].as_array_mut().unwrap().clear();
+            page["records"].as_array_mut().unwrap().clear();
+        }),
+        ("an older end", |page| page["seq"] = 0.into()),
+        ("a changed record", |page| {
+            let payload = page["records"][0]["payload"].as_str().unwrap();
+            let changed = format!("AAAA{}", &payload[4..]);
+            page["records"][0]["payload"] = changed.into();
+        }),
+        ("another revision", |page| {
+            page["records"][0]["rev"] = 99.into()
+        }),
+    ];
+    let (one, two, ..) = two();
+    one.set("carrito", "KEY", "new");
+    one.sync();
+    one.set("carrito", "OTHER", "new");
+    one.sync();
+    let before = two.values();
+    for (name, change) in changes {
+        two.spy.tamper(move |request, response| {
+            if request.url.contains("/pull") {
+                let mut page = serde_json::from_slice(&response.body).unwrap();
+                change(&mut page);
+                response.body = serde_json::to_vec(&page).unwrap();
+            }
+        });
+        let result = two.kryv.sync(&mut two.open());
+        let is_noticed = matches!(result, Err(Error::Vault(VaultError::Untrusted(_))));
+        assert!(is_noticed, "{name}: {result:?}");
+        assert_eq!(two.values(), before, "{name}");
+    }
+    two.spy.be_honest();
+    two.sync();
+    // As if the account had never had anything.
+    two.spy.tamper(|request, response| {
+        if request.url.contains("/pull") {
+            let zeros = URL_SAFE_NO_PAD.encode([0; 32]);
+            let empty = serde_json::json!({
+                "links": [], "records": [], "seq": 0, "head": zeros, "more": false
+            });
+            response.body = serde_json::to_vec(&empty).unwrap();
+        }
+    });
+    let result = two.kryv.sync(&mut two.open());
+    assert!(matches!(
+        result,
+        Err(Error::Vault(VaultError::Untrusted(Distrust::Rollback)))
+    ));
+    two.spy.be_honest();
+    two.sync();
+    assert_eq!(two.values(), one.values());
+}
+
+/// A server that says that it accepted something else.
+#[test]
+#[ignore = "needs a server"]
+fn a_false_confirmation_is_noticed() {
+    let (one, ..) = two();
+    one.set("carrito", "KEY", "new");
+    one.spy.tamper(|request, response| {
+        if request.url.ends_with("/push") && response.status == 200 {
+            let zeros = URL_SAFE_NO_PAD.encode([0; 32]);
+            response.body = format!(r#"{{"seq":2,"head":"{zeros}"}}"#).into_bytes();
+        }
+    });
+    let result = one.kryv.sync(&mut one.open());
+    assert!(matches!(
+        result,
+        Err(Error::Vault(VaultError::Untrusted(_)))
+    ));
+    one.spy.be_honest();
+    assert_eq!(one.sync().conflicts, 0);
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn only_a_recent_sign_in_of_the_same_account_is_enough() {
+    let (one, _, user, _) = two();
+    let sign_in = |user: &str| {
+        let again = one.kryv.sign_in_again(&one.open(), Provider::GitHub, "PC");
+        let mut again = again.unwrap();
+        let (url, user) = (again.url().to_owned(), user.to_owned());
+        let browser = std::thread::spawn(move || browser::sign_in(&url, &user));
+        again.wait(&Cancel::default()).unwrap();
+        browser.join().unwrap();
+        again.finish(None)
+    };
+    assert!(sign_in(&new_user()).is_err());
+    one.sync();
+    let access = sign_in(&user).unwrap();
+    one.kryv.reconnect(&mut one.open(), access).unwrap();
+    one.sync();
+    assert_eq!(one.kryv.devices(&mut one.open()).unwrap().len(), 2);
+
+    one.kryv.delete_account(&mut one.open()).unwrap();
+    assert!(one.open().account_status().unwrap().is_none());
+    assert_eq!(one.values().len(), 2);
+    let access = one.sign_in(&user);
+    assert_eq!(one.kryv.next_step(&access).unwrap(), NextStep::TurnOn);
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn signing_out_and_refusing_leave_the_vault_alone() {
+    let (one, two, user, _) = two();
+    assert!(two.kryv.sign_out(&mut two.open()).unwrap());
+    assert_eq!(one.kryv.devices(&mut one.open()).unwrap().len(), 1);
+    assert_eq!(two.values(), one.values());
+
+    let mut sign_in = two.kryv.sign_in(&server(), Provider::GitHub, "PC").unwrap();
+    let url = sign_in.url().to_owned();
+    let browser = std::thread::spawn(move || browser::finish(&url, &user, "no"));
+    let result = sign_in.wait(&Cancel::default());
+    assert!(matches!(result, Err(Error::Sync(SyncError::NotSignedIn))));
+    assert!(browser.join().unwrap().contains("Not signed in"));
+}
+
+/// Looks for anything readable in every byte that left, however it was encoded.
+#[test]
+#[ignore = "needs a server"]
+fn the_server_never_receives_anything_that_it_can_read() {
+    let user = new_user();
+    let (one, recovery) = Pc::with_vault();
+    let project = one.project("zanahoria", "PEREJIL=berenjena-secreta\n");
+    let mut workspace = one.open();
+    let detail = workspace.detail(project.id).unwrap();
+    let variable = &detail.files[0].variables[0];
+    let note = Some("describe-calabaza");
+    let value = SecretString::from("remolacha-secreta");
+    workspace
+        .edit_variable(variable.id, variable.rev, Some(&value), note)
+        .unwrap();
+    drop(workspace);
+    let secret_key = one.turn_on(&user);
+    one.sync();
+    one.set("zanahoria", "PEREJIL", "tercera-secreta");
+    let new = SecretString::from("another fake tractor umbrella");
+    let _ = one
+        .kryv
+        .change_password(Credential::Password(&password()), &new)
+        .unwrap();
+    one.sync();
+    let mut workspace = one.open();
+    let found = workspace.find_project("zanahoria").unwrap();
+    workspace.remove_project(&found).unwrap();
+    drop(workspace);
+    one.sync();
+
+    let id = project.id.to_string();
+    let id_bytes: Vec<u8> = {
+        let digits: String = id.chars().filter(char::is_ascii_hexdigit).collect();
+        let byte = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).unwrap();
+        (0..digits.len()).step_by(2).map(byte).collect()
+    };
+    let texts = [
+        "zanahoria",
+        "git.example",
+        "acme",
+        "PEREJIL",
+        "secreta",
+        "calabaza",
+        ".env",
+        password().expose_secret(),
+        new.expose_secret(),
+        secret_key.expose_secret(),
+        recovery.to_display().expose_secret(),
+        &id,
+    ]
+    .map(str::to_owned);
+    let mut needles: Vec<Vec<u8>> = vec![id_bytes];
+    for text in &texts {
+        needles.push(text.clone().into_bytes());
+        needles.push(text.to_lowercase().replace('-', "").into_bytes());
+        needles.push(text.encode_utf16().flat_map(u16::to_le_bytes).collect());
+        needles.push(kryv_crypto::sha256(&[text.as_bytes()]).to_vec());
+    }
+    let sent = one.spy.sent.lock().unwrap();
+    let mut paths = BTreeSet::new();
+    let mut payloads = 0;
+    for request in sent.iter() {
+        let path = request.url.strip_prefix(&server()).unwrap();
+        paths.insert(path.split('?').next().unwrap().to_owned());
+        let mut views = vec![request.url.clone().into_bytes(), request.body.clone()];
+        views.extend(
+            request
+                .headers
+                .iter()
+                .map(|(_, it)| it.clone().into_bytes()),
+        );
+        if !request.body.is_empty() {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let mut strings = Vec::new();
+            collect(&body, &mut strings);
+            for text in strings {
+                let decoded = URL_SAFE_NO_PAD.decode(&text);
+                payloads += usize::from(decoded.is_ok());
+                views.extend(decoded.ok());
+                views.push(text.into_bytes());
+            }
+        }
+        for view in views {
+            let lower = view.to_ascii_lowercase();
+            for needle in &needles {
+                let has = |view: &[u8]| view.windows(needle.len()).any(|part| part == needle);
+                assert!(!has(&view) && !has(&lower), "{path} has something readable");
+            }
+        }
+    }
+    assert!(payloads > 20);
+    // Nothing else was asked, so there is nothing that this test did not look at.
+    let expected = [
+        "/v1/account",
+        "/v1/auth/session",
+        "/v1/keys",
+        "/v1/sync/pull",
+        "/v1/sync/push",
+    ];
+    assert_eq!(paths.into_iter().collect::<Vec<_>>(), expected);
+    // Neither does what the push says besides the ciphertext: no names of fields to spare.
+    let push = sent.iter().find(|it| it.url.ends_with("/push")).unwrap();
+    let push: Value = serde_json::from_slice(&push.body).unwrap();
+    let keys = |value: &Value| {
+        value
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&push), ["code", "link", "previous", "records"]);
+    let expected = ["base", "deleted", "history", "id", "payload", "project"];
+    assert_eq!(keys(&push["records"][0]), expected);
+}
+
+fn collect(value: &Value, strings: &mut Vec<String>) {
+    match value {
+        Value::String(text) => strings.push(text.clone()),
+        Value::Array(values) => values.iter().for_each(|it| collect(it, strings)),
+        Value::Object(values) => values.values().for_each(|it| collect(it, strings)),
+        _ => {}
+    }
+}

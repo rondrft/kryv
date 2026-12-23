@@ -346,6 +346,13 @@ impl Vault {
         wrap_for_server(conn, keys, password, secret_key, params, account)
     }
 
+    /// Whether the copy of a server seems to be of this vault, without opening it. The server could
+    /// lie, so this only decides what to ask.
+    pub fn is_probably_in(&self, keys: &ServerKeys) -> Result<bool> {
+        let by_recovery = by_recovery(self.read().0)?;
+        Ok(keys.by_recovery().to_bytes() == by_recovery)
+    }
+
     /// Whether the copy of a server is of the key of this vault.
     pub fn has_key(&self, key: &kryv_crypto::VaultKey) -> bool {
         self.read().1.vault.is_same(key)
@@ -360,11 +367,7 @@ fn wrap_for_server(
     params: KdfParams,
     account: &[u8; 16],
 ) -> Result<ServerKeys> {
-    let by_recovery: Vec<u8> = conn.query_row(
-        "SELECT recovery_wrapped_vk FROM vault_header WHERE id = 1",
-        [],
-        |row| row.get(0),
-    )?;
+    let by_recovery = by_recovery(conn)?;
     Ok(ServerKeys::wrap(
         &keys.vault,
         password,
@@ -373,6 +376,11 @@ fn wrap_for_server(
         WrappedKey::from_bytes(&by_recovery)?,
         account,
     )?)
+}
+
+fn by_recovery(conn: &Connection) -> Result<Vec<u8>> {
+    let sql = "SELECT recovery_wrapped_vk FROM vault_header WHERE id = 1";
+    Ok(conn.query_row(sql, [], |row| row.get(0))?)
 }
 
 /// Prepares the copy of the server for a new password, in the transaction that changes it.

@@ -2082,13 +2082,16 @@ dependencies = [
 name = "kryv-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "kryv-crypto",
  "kryv-inject",
  "kryv-platform",
  "kryv-project",
+ "kryv-sync",
  "kryv-vault",
  "proptest",
  "secrecy",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "zeroize",

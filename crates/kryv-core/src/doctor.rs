@@ -142,6 +142,15 @@ impl Kryv {
                  do not need them",
             ));
         }
+        let before = find("before-format-");
+        if !before.is_empty() {
+            checks.push(Check::note(
+                "Older format",
+                before,
+                "copies of the vault from before an update of Kryv, which open with the password \
+                 they had; delete them from the data folder when everything works",
+            ));
+        }
         let incoming = find("incoming-");
         if !incoming.is_empty() {
             checks.push(Check::note(
