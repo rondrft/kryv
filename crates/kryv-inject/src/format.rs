@@ -18,11 +18,16 @@ pub enum Format {
     PowerShell,
 }
 
+/// A carriage return inside single quotes. The shell of Git for Windows drops the ones that are written
+/// as they are, even there.
+const SHELL_RETURN: &str = r#"'"$(printf '\r')"'"#;
+
 /// Writes the variables in a format. Fails if it cannot hold one of them exactly.
 pub fn format(variables: &[(String, SecretString)], format: Format) -> Result<SecretString> {
-    // Every byte of a value takes at most ten characters, in PowerShell, so the buffer never grows and leaves no copies.
+    // No byte of a value takes more characters than a carriage return in a shell, so the buffer never
+    // grows and leaves no copies.
     let size = |(key, value): &(String, SecretString)| {
-        key.len() * 6 + value.expose_secret().len() * 10 + 32
+        key.len() * 6 + value.expose_secret().len() * SHELL_RETURN.len() + 32
     };
     let size = variables.iter().map(size).sum::<usize>() + 8;
     let mut text = Zeroizing::new(String::with_capacity(size));
@@ -36,7 +41,10 @@ pub fn format(variables: &[(String, SecretString)], format: Format) -> Result<Se
         }
         match format {
             Format::Docker => {
-                if key.contains(char::is_whitespace) || key.starts_with('#') {
+                if key.is_empty()
+                    || key.contains(|c: char| c.is_whitespace() || c == '=')
+                    || key.starts_with('#')
+                {
                     return Err(Error::InvalidKey(key.clone()));
                 }
                 if value.contains(['\n', '\r']) {
@@ -55,7 +63,13 @@ pub fn format(variables: &[(String, SecretString)], format: Format) -> Result<Se
                     return Err(Error::InvalidKey(key.clone()));
                 }
                 text.extend(["export ", key, "='"]);
-                push_replacing(&mut text, value, |c| c == '\'', "'\\''");
+                for c in value.chars() {
+                    match c {
+                        '\'' => text.push_str("'\\''"),
+                        '\r' => text.push_str(SHELL_RETURN),
+                        c => text.push(c),
+                    }
+                }
                 text.push_str("'\n");
             }
             Format::PowerShell => {
@@ -93,16 +107,6 @@ pub fn format(variables: &[(String, SecretString)], format: Format) -> Result<Se
 fn is_identifier(key: &str) -> bool {
     key.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-fn push_replacing(text: &mut String, value: &str, is: impl Fn(char) -> bool, with: &str) {
-    for c in value.chars() {
-        if is(c) {
-            text.push_str(with);
-        } else {
-            text.push(c);
-        }
-    }
 }
 
 /// Writes the last four bits of a number.
@@ -180,6 +184,10 @@ mod tests {
             let result = write(&[("A", value)], Format::Docker);
             assert!(matches!(result, Err(Error::SeveralLines(_))));
         }
+        for key in ["A=B", "", "#A", "A B"] {
+            let result = write(&[(key, "x")], Format::Docker);
+            assert!(matches!(result, Err(Error::InvalidKey(_))), "{key}");
+        }
         for to in [Format::Shell, Format::PowerShell] {
             for key in ["A;rm", "A.B", "1A", "", "A B"] {
                 let result = write(&[(key, "x")], to);
@@ -195,6 +203,18 @@ mod tests {
             let result = write(&[("A", "a\0b")], to);
             assert!(matches!(result, Err(Error::InvalidValue(_))));
         }
+    }
+
+    #[test]
+    fn carriage_returns_are_not_written_as_they_are_for_a_shell() {
+        let text = write(&[("A", "a\r\nb'\r")], Format::Shell).unwrap();
+        let expected = concat!(
+            r#"export A='a'"$(printf '\r')"'"#,
+            "\n",
+            r#"b'\'''"$(printf '\r')"''"#,
+            "\n"
+        );
+        assert_eq!(text, expected);
     }
 
     /// With the shell that comes with Windows, which reads scripts with an old code page.

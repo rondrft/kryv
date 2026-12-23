@@ -25,7 +25,9 @@ fuzz_target!(|input: (&str, &[u8])| {
         let shell = write(Format::Shell).expect("a shell can hold it");
         let text = shell.strip_prefix("export KEY=").expect("the name");
         let text = text.strip_suffix('\n').expect("the line break");
-        assert_eq!(unquote(text, "'\\''"), value);
+        assert!(!text.contains('\r'), "a shell may drop it");
+        let text = text.replace("'\"$(printf '\\r')\"'", "\r");
+        assert_eq!(unquote(&text, "'\\''"), value);
         let json = write(Format::Json).expect("JSON can hold it");
         let body = json.strip_prefix("{\n  \"KEY\": \"").expect("the name");
         let body = body.strip_suffix("\"\n}\n").expect("the end");
