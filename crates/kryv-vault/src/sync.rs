@@ -28,6 +28,10 @@ const CONFLICT_TABLE: &str = "sync_conflict";
 const SENDING_TABLE: &str = "sync_sending";
 const RECORD: &str = "sync_record";
 
+// They share a byte of the stored account.
+const IS_KEY_UNSAVED: u8 = 1;
+const IS_PASSWORD_ELSEWHERE: u8 = 2;
+
 /// Contents are padded to a multiple of this, so that the size says little about a value.
 const BLOCK: usize = 256;
 /// The largest encrypted record that a server accepts.
@@ -71,6 +75,9 @@ pub struct Account {
     /// Whether the user has a new Secret Key without having said that it is saved. If this program
     /// ends before showing it, nobody has it.
     pub is_key_unsaved: bool,
+    /// Whether another device changed the copy of the server first, so the password of this vault, and a
+    /// Secret Key that was new here, may not open it.
+    pub is_password_elsewhere: bool,
     /// A new copy that has not reached the server yet, or that this device does not know whether it
     /// did.
     pub pending_keys: Option<PendingKeys>,
@@ -519,6 +526,12 @@ fn save_account(tx: &Connection, keys: &Keys, account: &Account) -> Result<()> {
     let pending = account.pending_keys.as_ref();
     let pending_secret_key = pending.and_then(|it| it.secret_key.as_ref());
     let replaced = pending.map(|it| it.replaced.concat());
+    let flags = [
+        (account.is_key_unsaved, IS_KEY_UNSAVED),
+        (account.is_password_elsewhere, IS_PASSWORD_ELSEWHERE),
+    ];
+    let flags = flags.iter().filter(|(is_set, _)| *is_set);
+    let flags = flags.fold(0, |all, (_, flag)| all | flag);
     let payload = keys.seal(
         &account_aad(),
         [
@@ -544,7 +557,7 @@ fn save_account(tx: &Connection, keys: &Keys, account: &Account) -> Result<()> {
             limits.as_deref(),
             pending_secret_key.map(|key| key.expose_secret().as_bytes()),
             replaced.as_deref(),
-            Some(&[u8::from(account.is_key_unsaved)]),
+            Some(&[flags]),
         ],
     )?;
     tx.execute(
@@ -576,7 +589,7 @@ fn read_account(fields: [Option<&[u8]>; 20]) -> Result<Account, Malformed> {
         limits,
         pending_secret_key,
         replaced,
-        is_key_unsaved,
+        flags,
     ] = fields;
     let secret = |key: Option<&[u8]>| {
         let key = key.map(|key| codec::text(Some(key)).map(SecretString::from));
@@ -621,7 +634,8 @@ fn read_account(fields: [Option<&[u8]>; 20]) -> Result<Account, Malformed> {
         session,
         secret_key: secret(secret_key)?,
         keys_version: u64::from_le_bytes(array(keys_version)?),
-        is_key_unsaved: codec::byte(is_key_unsaved)? != 0,
+        is_key_unsaved: codec::byte(flags)? & IS_KEY_UNSAVED != 0,
+        is_password_elsewhere: codec::byte(flags)? & IS_PASSWORD_ELSEWHERE != 0,
         pending_keys: match pending_keys {
             Some(contents) => Some(PendingKeys {
                 contents: contents.to_vec(),

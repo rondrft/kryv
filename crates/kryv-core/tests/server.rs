@@ -1286,6 +1286,33 @@ fn undoing_a_deletion_brings_back_the_value_that_was_deleted() {
     assert_eq!(one.values(), ["carrito KEY=from one", "carrito OTHER=same"]);
 }
 
+/// The server says it once, and at that moment the user can be away, or close the program.
+#[test]
+#[ignore = "needs a server"]
+fn a_password_that_is_not_the_one_of_the_account_is_not_forgotten() {
+    let (one, two, ..) = two();
+    let is_elsewhere = |pc: &Pc| {
+        let status = pc.open().account_status().unwrap();
+        status.unwrap().is_password_elsewhere
+    };
+    let new = SecretString::from("another fake tractor umbrella");
+    let _ = one
+        .kryv
+        .change_password(Credential::Password(&password()), &new)
+        .unwrap();
+    two.kryv
+        .change_secret_key(&mut two.open(), &password(), true)
+        .unwrap();
+    assert!(one.sync().is_password_elsewhere);
+    assert!(!one.sync().is_password_elsewhere);
+    assert!(is_elsewhere(&one));
+    assert!(!is_elsewhere(&two));
+    one.kryv
+        .change_secret_key(&mut one.open(), &new, true)
+        .unwrap();
+    assert!(!is_elsewhere(&one));
+}
+
 /// The computer can lose power, or lock itself, between storing a new key and showing it.
 #[test]
 #[ignore = "needs a server"]

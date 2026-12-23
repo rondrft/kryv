@@ -62,6 +62,9 @@ pub struct AccountStatus {
     pub is_key_unsaved: bool,
     /// Whether a new password has not reached the server yet.
     pub is_password_pending: bool,
+    /// Whether another computer changed the password of the account first, so the one of here may not
+    /// be the one of the account.
+    pub is_password_elsewhere: bool,
     /// When the last synchronization ended, in Unix milliseconds.
     pub last_sync: Option<i64>,
     /// When something last changed in any device, and whether it was this one.
@@ -534,6 +537,7 @@ impl Online<'_> {
         self.account = self.workspace.vault.update_sync_account(|account| {
             account.keys_version = version;
             account.secret_key = sent.secret_key.clone();
+            account.is_password_elsewhere = false;
             // Unless the password changed again while this was being sent.
             let pending = account.pending_keys.as_ref();
             if pending.is_some_and(|pending| pending.contents == sent.contents) {
@@ -573,7 +577,16 @@ impl Online<'_> {
             // so replacing its copy could leave the user without a way to open it.
             Err(Error::Sync(kryv_sync::Error::Conflict)) => {
                 report.is_password_elsewhere = true;
-                self.replace_pending(Some(&keys.contents), base, None, false)?;
+                self.account = self.workspace.vault.update_sync_account(|account| {
+                    // Another program may have changed the password in the meantime.
+                    let now = account.pending_keys.as_ref();
+                    if now.is_some_and(|now| now.contents == keys.contents) {
+                        account.pending_keys = None;
+                        account.is_key_unsaved = false;
+                        // The user can miss the report, and has to do something about it.
+                        account.is_password_elsewhere = true;
+                    }
+                })?;
                 Ok(())
             }
             Err(error) => Err(error),
@@ -689,6 +702,7 @@ impl Workspace {
             has_secret_key: account.next_secret_key().is_some(),
             is_key_unsaved: account.is_key_unsaved,
             is_password_pending: account.pending_keys.is_some(),
+            is_password_elsewhere: account.is_password_elsewhere,
             last_sync: account.last_sync,
             last_change: account.last_change.map(|(at, by)| (at, Some(by) == device)),
             entitlements: account.limits.map(entitlements).unwrap_or_default(),

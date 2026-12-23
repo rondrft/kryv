@@ -308,13 +308,17 @@ impl Context<'_> {
             self.note("The account has no space left, so some changes stay only in this computer.");
         }
         if report.is_password_elsewhere {
-            self.note(
-                "Another computer changed the password or the Secret Key of the account first. The \
-                 new password of this computer only opens the vault here, and a Secret Key that you \
-                 have just created here does not work. To use the password for the account too, run \
-                 `kryv account secret-key`, which gives you another key.",
-            );
+            self.note_password_elsewhere();
         }
+    }
+
+    fn note_password_elsewhere(&mut self) {
+        self.note(
+            "Another computer changed the password or the Secret Key of the account first. The new \
+             password of this computer only opens the vault here, and a Secret Key that you had just \
+             created here does not work. To use the password for the account too, run `kryv account \
+             secret-key`, which gives you another key.",
+        );
     }
 
     fn warn_about(&mut self, status: &AccountStatus) {
@@ -604,6 +608,9 @@ impl Context<'_> {
                  it, create another with `kryv account secret-key`.",
             );
         }
+        if status.is_password_elsewhere {
+            self.note_password_elsewhere();
+        }
         self.say(&match status.last_sync {
             Some(at) => format!("  Last synchronization: {}", date(at)),
             None => "  Not synchronized yet".to_owned(),
@@ -706,6 +713,7 @@ fn status_json(status: &AccountStatus) -> Value {
         "signedIn": status.is_signed_in,
         "secretKey": status.has_secret_key,
         "secretKeyUnsaved": status.is_key_unsaved,
+        "passwordChangedElsewhere": status.is_password_elsewhere,
         "plan": plan_name(status.entitlements.plan),
         "limits": {
             "projects": limit(status.entitlements.projects),

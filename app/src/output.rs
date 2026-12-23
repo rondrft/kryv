@@ -527,7 +527,7 @@ impl AccountView {
             has_secret_key: status.has_secret_key,
             is_key_unsaved: status.is_key_unsaved,
             is_password_pending: status.is_password_pending,
-            is_password_elsewhere: report.is_some_and(|it| it.is_password_elsewhere),
+            is_password_elsewhere: status.is_password_elsewhere,
             last_sync: status.last_sync,
             last_change: status
                 .last_change

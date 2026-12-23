@@ -201,6 +201,7 @@ impl Access {
             secret_key,
             keys_version,
             is_key_unsaved: false,
+            is_password_elsewhere: false,
             pending_keys: None,
             seq: 0,
             head: [0; 32],

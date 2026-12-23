@@ -331,9 +331,6 @@ impl App {
         });
         // The user has to see the new key in any case.
         let _ = self.keep(turn, |account| {
-            if let Some(report) = &mut account.report {
-                report.is_password_elsewhere = false;
-            }
             account.new_key = new_key;
         });
         Ok(key)
@@ -376,9 +373,6 @@ impl App {
             Ok(report) => {
                 let mut report = report.clone();
                 let previous = inner.account.report.as_ref();
-                // The server only says it once, and the user has to do something about it.
-                report.is_password_elsewhere |=
-                    previous.is_some_and(|previous| previous.is_password_elsewhere);
                 report.replaced += previous.map_or(0, |previous| previous.replaced);
                 inner.account.report = Some(report);
                 inner.account.problem = None;
