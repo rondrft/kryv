@@ -1030,6 +1030,38 @@ fn a_password_that_changes_after_a_lost_answer_reaches_the_account() {
     }
 }
 
+#[test]
+#[ignore = "needs a server"]
+fn an_account_that_cannot_be_turned_on_does_not_erase_the_previous_one() {
+    let user = new_user();
+    let (one, _) = Pc::with_vault();
+    one.project("carrito", "KEY=value\n");
+    one.turn_on(&user);
+    one.sync();
+    one.kryv.sign_out(&mut one.open()).unwrap();
+    let before = one.open().account_status().unwrap().unwrap();
+
+    let mut access = one.sign_in(&new_user());
+    one.spy.tamper(|request, response| {
+        if is_keys(request, "PUT") {
+            response.status = 429;
+            response.body = br#"{"error":"slow","seconds":5}"#.to_vec();
+        } else if is_keys(request, "GET") {
+            response.status = 404;
+        }
+    });
+    let turned_on = one
+        .kryv
+        .turn_on(&mut one.open(), &mut access, &password(), true);
+    assert!(turned_on.is_err());
+    one.spy.be_honest();
+    let after = one.open().account_status().unwrap().unwrap();
+    assert_eq!(after.last_change, before.last_change);
+    assert_eq!(after.projects, before.projects);
+    let access = one.sign_in(&user);
+    assert_eq!(one.kryv.next_step(&access).unwrap(), NextStep::Reconnect);
+}
+
 /// The user believes that nobody can use the old password any more.
 #[test]
 #[ignore = "needs a server"]

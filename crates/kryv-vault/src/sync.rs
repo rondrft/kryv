@@ -200,6 +200,14 @@ impl Incoming {
     }
 }
 
+/// What a vault had about its account.
+#[derive(Debug)]
+pub struct PreviousSync {
+    account: Option<Account>,
+    states: Vec<State>,
+    sending: Vec<Sent>,
+}
+
 /// What a synchronization changed here.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Received {
@@ -336,12 +344,35 @@ impl Vault {
         load_account(conn, keys)
     }
 
-    /// Links this vault to an account, from the beginning.
-    pub fn set_sync_account(&mut self, account: &Account) -> Result<()> {
+    /// Links this vault to an account, from the beginning. Returns what there was about the previous
+    /// one, for [`restore_sync`](Self::restore_sync).
+    pub fn set_sync_account(&mut self, account: &Account) -> Result<PreviousSync> {
         let (tx, keys) = self.write()?;
+        let previous = PreviousSync {
+            account: load_account(&tx, keys)?,
+            states: load_states(&tx, keys)?.into_values().collect(),
+            sending: load_sending(&tx, keys)?,
+        };
         tx.execute("DELETE FROM sync_state", [])?;
         tx.execute("DELETE FROM sync_sending", [])?;
         save_account(&tx, keys, account)?;
+        tx.commit()?;
+        Ok(previous)
+    }
+
+    /// Goes back to what there was before linking this vault to an account.
+    pub fn restore_sync(&mut self, previous: PreviousSync) -> Result<()> {
+        let (tx, keys) = self.write()?;
+        for table in [STATE_TABLE, SENDING_TABLE, ACCOUNT_TABLE] {
+            tx.execute(&format!("DELETE FROM {table}"), [])?;
+        }
+        if let Some(account) = &previous.account {
+            save_account(&tx, keys, account)?;
+            for state in &previous.states {
+                save_state(&tx, keys, state)?;
+            }
+            save_sending(&tx, keys, &previous.sending)?;
+        }
         tx.commit()
     }
 

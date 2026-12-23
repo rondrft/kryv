@@ -336,7 +336,7 @@ impl Kryv {
             replaced: Vec::new(),
         };
         account.pending_keys = Some(pending.clone());
-        workspace.vault.set_sync_account(&account)?;
+        let previous = workspace.vault.set_sync_account(&account)?;
         let client = &access.signed_in()?.client;
         let put = match client.put_keys(0, &pending.contents) {
             Ok(version) => Ok(Put::Done(version)),
@@ -352,7 +352,7 @@ impl Kryv {
             // The next synchronization sends it.
             Ok(Put::Unknown(_) | Put::Earlier(_)) => {}
             Err(error) => {
-                workspace.vault.forget_sync()?;
+                workspace.vault.restore_sync(previous)?;
                 return Err(error);
             }
         }

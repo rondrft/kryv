@@ -32,7 +32,7 @@ pub use repo::variable::{DeletedVariable, Variable, VariableData, VariableVersio
 pub use sync::fuzz_link;
 pub use sync::{
     Account, Batch, Distrust, Incoming, Limits, OutRecord, Overview, Page, PendingKeys,
-    ProjectSync, RawLink, RawRecord, Received, Session, SyncConflict,
+    PreviousSync, ProjectSync, RawLink, RawRecord, Received, Session, SyncConflict,
 };
 #[cfg(fuzzing)]
 pub use vault::fuzz_backup;
