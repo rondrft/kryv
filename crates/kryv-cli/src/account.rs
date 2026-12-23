@@ -1,0 +1,643 @@
+//! Commands that use an account of a server.
+
+use std::env;
+use std::path::Path;
+
+use kryv_core::{
+    Access, AccountProof, AccountStatus, Cancel, Device, Error, Limit, NextStep, Plan, ProjectSync,
+    Provider, RecoveryKey, SecretKey, SignIn, SyncError, SyncReport, Workspace, save_recovery_kit,
+};
+use secrecy::{ExposeSecret, SecretString};
+use serde_json::{Value, json};
+
+use crate::Result;
+use crate::args::{AccountCommand, DevicesCommand, LoginOptions, Method, Side};
+use crate::commands::{Context, count, date, label};
+use crate::failure::Failure;
+
+/// Characters of an id that are shown, enough to tell a few apart.
+const SHORT_ID: usize = 8;
+
+const NOT_YOURS: &str = "The server never receives your password, your Secret Key or anything \
+    readable.";
+
+impl From<Method> for Provider {
+    fn from(method: Method) -> Self {
+        match method {
+            Method::Github => Self::GitHub,
+            Method::Passkey => Self::Passkey,
+            Method::RecoveryCode => Self::Recovery,
+        }
+    }
+}
+
+impl Context<'_> {
+    pub(crate) fn login(&mut self, options: &LoginOptions) -> Result<()> {
+        // Fails before opening the browser if the vault is locked.
+        let mut workspace = match self.kryv.exists()? {
+            true => Some(self.kryv.open()?),
+            false => None,
+        };
+        let known = match &mut workspace {
+            Some(workspace) => workspace.account_status()?.map(|status| status.server),
+            None => None,
+        };
+        let server = options
+            .server
+            .clone()
+            .or_else(|| env::var("KRYV_SERVER").ok().filter(|it| !it.is_empty()))
+            .or(known)
+            .ok_or(Failure::Usage(
+                "say which server to use with `--server https://...` or with KRYV_SERVER",
+            ))?;
+        let name = options.name.clone().unwrap_or_else(computer_name);
+        let sign_in = self.kryv.sign_in(&server, options.method.into(), &name)?;
+        let access = self.finish_in_browser(sign_in)?;
+        self.say(&format!(
+            "Signed in as {} on {}.",
+            access.login(),
+            access.server()
+        ));
+        match (self.kryv.next_step(&access)?, &mut workspace) {
+            (NextStep::Reconnect, Some(workspace)) => self.kryv.reconnect(workspace, access)?,
+            (NextStep::TurnOn, Some(workspace)) => self.turn_on(workspace, access, options)?,
+            (
+                NextStep::Join {
+                    needs_secret_key,
+                    replaces,
+                },
+                _,
+            ) => {
+                // The new vault cannot take the place of one that is open.
+                workspace = None;
+                self.join(access, needs_secret_key, replaces, options)?;
+            }
+            (_, None) => return Err(Error::NoVault.into()),
+        }
+        drop(workspace);
+        self.synchronize(false)
+    }
+
+    /// Waits for the user in the browser, and makes room for this computer if there is none.
+    fn finish_in_browser(&mut self, mut sign_in: SignIn) -> Result<Access> {
+        let url = sign_in.url().to_owned();
+        self.say(
+            "Continue in your browser. If it does not open, go to this page in this computer:",
+        );
+        self.say(&format!("\n  {url}\n"));
+        // The address is already on the screen.
+        let _ = self.terminal.browse(&url);
+        sign_in.wait(&Cancel::default())?;
+        match sign_in.finish(None) {
+            Err(Error::Sync(SyncError::TooManyDevices { most, devices })) => {
+                let device = self.choose_device(most, devices)?;
+                Ok(sign_in.finish(Some(&device))?)
+            }
+            result => Ok(result?),
+        }
+    }
+
+    fn choose_device(&mut self, most: u32, mut devices: Vec<Device>) -> Result<[u8; 16]> {
+        let text = count(most as usize, "computer");
+        self.say(&format!(
+            "Your plan includes {text}, and they are all in use."
+        ));
+        devices.sort_by_key(|device| device.seen);
+        for device in &devices {
+            let question = format!(
+                "Remove {}, last used on {}, to make room for this one?",
+                device.name,
+                date(device.seen)
+            );
+            let answer = self.terminal.confirm(&question);
+            if answer.map_err(Failure::Console)? == Some(true) {
+                return Ok(device.id);
+            }
+        }
+        Err(Error::Sync(SyncError::TooManyDevices { most, devices }).into())
+    }
+
+    /// Sends this vault for the first time.
+    fn turn_on(
+        &mut self,
+        workspace: &mut Workspace,
+        access: Access,
+        options: &LoginOptions,
+    ) -> Result<()> {
+        self.say(&format!(
+            "The account has no vault yet, so it will keep this one. {NOT_YOURS}"
+        ));
+        let password = self.ask("Master password: ")?;
+        let (server, login) = (access.server().to_owned(), access.login().to_owned());
+        let uses_key = !options.no_secret_key;
+        let secret_key = self.kryv.turn_on(workspace, access, &password, uses_key)?;
+        match secret_key {
+            Some(key) => self.show_secret_key(&server, &login, &key, options.kit.as_deref()),
+            None => Ok(()),
+        }
+    }
+
+    fn show_secret_key(
+        &mut self,
+        server: &str,
+        login: &str,
+        key: &SecretString,
+        kit: Option<&Path>,
+    ) -> Result<()> {
+        self.terminal.print("\nYour Secret Key is:\n");
+        self.terminal.print(key.expose_secret());
+        self.terminal.print(
+            "\nYou need it, together with your password, to open the vault in another computer. \
+             Without it,\nnobody who gets the copy of the server can even try passwords. It is not \
+             shown again.",
+        );
+        if let Some(kit) = kit {
+            let path = self.folder.join(kit);
+            save_recovery_kit(&path, server, login, key)?;
+            self.say(&format!(
+                "Recovery kit saved to {}. Print it or keep it somewhere else, and delete it from \
+                 this computer.",
+                path.display()
+            ));
+        }
+        let question = "Have you saved the Secret Key outside this computer?";
+        if self.terminal.confirm(question).map_err(Failure::Console)? != Some(true) {
+            self.note(
+                "Save it now, before closing this window. If you lose it, create another with \
+                 `kryv account secret-key` while you still have this computer.",
+            );
+        }
+        Ok(())
+    }
+
+    /// Brings the vault of the account here.
+    fn join(
+        &mut self,
+        access: Access,
+        needs_secret_key: bool,
+        replaces: bool,
+        options: &LoginOptions,
+    ) -> Result<()> {
+        if replaces && !options.replace_vault {
+            return Err(Failure::Usage(
+                "the account has another vault, and this computer has its own; to put this one \
+                 aside and use the one of the account, add `--replace-vault`",
+            ));
+        }
+        let proof = if options.recovery_key {
+            let text = self.ask("Recovery key: ")?;
+            AccountProof::Recovery {
+                recovery: RecoveryKey::parse(text.expose_secret())
+                    .map_err(|_| Error::WrongAccountSecret)?,
+                new_password: self.ask_new_password()?,
+            }
+        } else {
+            let password = self.ask("Master password of the account: ")?;
+            let secret_key = match needs_secret_key {
+                true => {
+                    let text = self.ask("Secret Key: ")?;
+                    let key = SecretKey::parse(text.expose_secret());
+                    // A typo is a wrong key like any other.
+                    Some(key.map_err(|_| Error::WrongAccountSecret)?)
+                }
+                false => None,
+            };
+            AccountProof::Password {
+                password,
+                secret_key,
+            }
+        };
+        let (server, login) = (access.server().to_owned(), access.login().to_owned());
+        let joined = self.kryv.join(access, &proof, replaces)?;
+        if let Some(previous) = joined.previous {
+            self.say(&format!(
+                "The vault that was here is now {}.",
+                previous.display()
+            ));
+        }
+        if let Some(key) = joined.secret_key {
+            self.show_secret_key(&server, &login, &key, options.kit.as_deref())?;
+        }
+        self.terminal.print(
+            "This computer now has the vault of your account. To find the folders of its projects, \
+             use\n`kryv project scan FOLDER`, and then `kryv project link NAME` and `kryv pull` in \
+             each one.",
+        );
+        Ok(())
+    }
+
+    pub(crate) fn logout(&mut self) -> Result<()> {
+        let mut workspace = self.kryv.open()?;
+        let is_known = self.kryv.sign_out(&mut workspace)?;
+        self.terminal
+            .print("Signed out. Your projects are still in this computer.");
+        if !is_known {
+            self.terminal.warn(
+                "The server could not be told, so this computer keeps its place in the account \
+                 until you remove it from another one with `kryv devices remove`.",
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn synchronize(&mut self, json: bool) -> Result<()> {
+        let mut workspace = self.kryv.open()?;
+        let report = self.kryv.sync(&mut workspace)?;
+        if json {
+            self.print_json(&json!({
+                "received": report.received,
+                "sent": report.sent,
+                "conflicts": report.conflicts,
+                "leftOut": report.left_out,
+                "full": report.is_full,
+                "passwordChangedElsewhere": report.is_password_elsewhere,
+            }));
+            return Ok(());
+        }
+        self.describe_sync(&report);
+        let status = workspace.account_status()?.ok_or(Error::NotSignedIn)?;
+        self.warn_about(&status);
+        Ok(())
+    }
+
+    fn describe_sync(&mut self, report: &SyncReport) {
+        let text = match (report.received, report.sent) {
+            (0, 0) => "Everything is up to date.".to_owned(),
+            (received, 0) => format!("Received {}.", count(received, "change")),
+            (0, sent) => format!("Sent {}.", count(sent, "change")),
+            (received, sent) => {
+                let received = count(received, "change");
+                format!("Received {received} and sent {sent}.")
+            }
+        };
+        self.say(&text);
+        if !report.left_out.is_empty() {
+            self.note(&format!(
+                "Your plan has no room for {}, so it stays only in this computer. To choose which \
+                 ones are synchronized, use `kryv account exclude` and `kryv account include`.",
+                report.left_out.join(", ")
+            ));
+        }
+        if report.is_full {
+            self.note("The account has no space left, so some changes stay only in this computer.");
+        }
+        if report.is_password_elsewhere {
+            self.note(
+                "Another computer changed the password or the Secret Key of the account first. The \
+                 new password of this computer only opens the vault here. To use it for the account \
+                 too, run `kryv account secret-key`.",
+            );
+        }
+    }
+
+    fn warn_about(&mut self, status: &AccountStatus) {
+        for (project, what) in &status.too_large {
+            self.note(&format!(
+                "{what} in {project} is too large to synchronize, so it stays only in this computer."
+            ));
+        }
+        if status.conflicts > 0 {
+            let conflicts = count(status.conflicts, "variable");
+            self.note(&format!(
+                "{conflicts} changed here and in another computer. See them with `kryv account \
+                 conflicts`."
+            ));
+        }
+    }
+
+    pub(crate) fn devices(&mut self, command: Option<DevicesCommand>) -> Result<()> {
+        let mut workspace = self.kryv.open()?;
+        let devices = self.kryv.devices(&mut workspace)?;
+        match command.unwrap_or(DevicesCommand::List { json: false }) {
+            DevicesCommand::List { json: true } => {
+                let devices = devices.iter().map(|it| {
+                    json!({
+                        "id": hex(&it.id),
+                        "name": it.name,
+                        "created": it.created,
+                        "seen": it.seen,
+                        "current": it.is_current,
+                    })
+                });
+                self.print_json(&Value::from(devices.collect::<Vec<_>>()));
+            }
+            DevicesCommand::List { json: false } => {
+                for device in devices {
+                    let state = match device.is_current {
+                        true => "this computer".to_owned(),
+                        false => format!("last used on {}", date(device.seen)),
+                    };
+                    let id = short(&device.id);
+                    self.say(&format!("{} [{id}]  {state}", device.name));
+                }
+            }
+            DevicesCommand::Remove {
+                device,
+                yes,
+                method,
+            } => {
+                let wanted = device.to_lowercase();
+                let found: Vec<_> = devices
+                    .into_iter()
+                    .filter(|it| it.name == device || hex(&it.id).starts_with(&wanted))
+                    .collect();
+                let [device] = found.as_slice() else {
+                    return Err(Failure::Usage(match found.is_empty() {
+                        true => "no computer has that name or id; see them with `kryv devices`",
+                        false => "several computers match; use the start of the id",
+                    }));
+                };
+                if device.is_current {
+                    return Err(Failure::Usage("to remove this computer, use `kryv logout`"));
+                }
+                let question = format!("Remove {} from the account?", device.name);
+                self.confirm(&question, yes)?;
+                self.with_recent_sign_in(&mut workspace, method, |context, workspace| {
+                    context.kryv.revoke_device(workspace, &device.id)
+                })?;
+                self.say(&format!(
+                    "Removed {}. It cannot synchronize any more, but it keeps the copy of the vault \
+                     that it had. If it was stolen, change the values of your variables.",
+                    device.name
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Does something that the server only accepts right after signing in.
+    fn with_recent_sign_in(
+        &mut self,
+        workspace: &mut Workspace,
+        method: Method,
+        action: impl Fn(&Self, &mut Workspace) -> kryv_core::Result<()>,
+    ) -> Result<()> {
+        match action(self, workspace) {
+            Err(Error::Sync(SyncError::SignInAgain)) => {}
+            result => return Ok(result?),
+        }
+        self.terminal
+            .print("The server needs to know that it is really you.");
+        let name = computer_name();
+        let sign_in = self.kryv.sign_in_again(workspace, method.into(), &name)?;
+        let access = self.finish_in_browser(sign_in)?;
+        self.kryv.reconnect(workspace, access)?;
+        Ok(action(self, workspace)?)
+    }
+
+    pub(crate) fn account(&mut self, command: Option<AccountCommand>) -> Result<()> {
+        let mut workspace = self.kryv.open()?;
+        match command.unwrap_or(AccountCommand::Show { json: false }) {
+            AccountCommand::Show { json } => {
+                let status = workspace.account_status()?.ok_or(Error::NotSignedIn)?;
+                if json {
+                    self.print_json(&status_json(&status));
+                } else {
+                    self.show_account(&status);
+                }
+            }
+            AccountCommand::SecretKey { off, kit } => {
+                let status = workspace.account_status()?.ok_or(Error::NotSignedIn)?;
+                let password = self.ask("Master password: ")?;
+                let changed = self
+                    .kryv
+                    .change_secret_key(&mut workspace, &password, !off)?;
+                match changed {
+                    Some(key) => {
+                        self.terminal.print(
+                            "The account now uses the password of this computer and a new Secret \
+                             Key. The previous ones do not open it any more.",
+                        );
+                        let (server, login) = (&status.server, &status.login);
+                        self.show_secret_key(server, login, &key, kit.as_deref())?;
+                    }
+                    None => self.terminal.print(
+                        "The account now opens with the password of this computer alone. Whoever \
+                         gets the copy of the server can try passwords, so keep it long.",
+                    ),
+                }
+            }
+            AccountCommand::Include { project } => {
+                let project = workspace.find_project(&project)?;
+                workspace.set_project_synced(project.id, true)?;
+                let text = format!(
+                    "{} will be synchronized. Next: `kryv sync`.",
+                    label(&project)
+                );
+                self.say(&text);
+            }
+            AccountCommand::Exclude { project } => {
+                let project = workspace.find_project(&project)?;
+                workspace.set_project_synced(project.id, false)?;
+                self.say(&format!(
+                    "{} stays in each computer that has it, and `kryv sync` will remove it from the \
+                     server.",
+                    label(&project)
+                ));
+            }
+            AccountCommand::Conflicts { values, json } => {
+                self.conflicts(&mut workspace, values, json)?;
+            }
+            AccountCommand::Resolve { variable, keep } => {
+                let wanted = variable.to_lowercase();
+                let conflicts = workspace.conflicts()?;
+                let mut found = conflicts
+                    .into_iter()
+                    .filter(|it| it.id.to_string().starts_with(&wanted));
+                let (Some(conflict), None) = (found.next(), found.next()) else {
+                    return Err(Failure::Usage(
+                        "no conflict has that id; see them with `kryv account conflicts`",
+                    ));
+                };
+                workspace.resolve_conflict(conflict.id, keep == Side::Mine)?;
+                self.say(&format!(
+                    "{} in {} has the value of {}. The other one is in `kryv history {}`.",
+                    conflict.theirs.key,
+                    conflict.project,
+                    match keep {
+                        Side::Mine => "this computer",
+                        Side::Theirs => "the other computer",
+                    },
+                    conflict.theirs.key
+                ));
+            }
+            AccountCommand::Delete { yes, method } => {
+                let status = workspace.account_status()?.ok_or(Error::NotSignedIn)?;
+                let question = format!(
+                    "Delete the account of {} on {}, with everything that the server has? Your \
+                     projects stay in the computers that have them.",
+                    status.login, status.server
+                );
+                self.confirm(&question, yes)?;
+                self.with_recent_sign_in(&mut workspace, method, |context, workspace| {
+                    context.kryv.delete_account(workspace)
+                })?;
+                self.terminal
+                    .print("Account deleted. Your projects are still in this computer.");
+            }
+        }
+        Ok(())
+    }
+
+    fn show_account(&mut self, status: &AccountStatus) {
+        self.say(&format!("{} on {}", status.login, status.server));
+        if !status.is_signed_in {
+            self.say("  This computer is signed out. Use `kryv login` to continue.");
+        }
+        let plan = &status.entitlements;
+        self.say(&format!(
+            "  Plan: {}, with {} and {}, and previous values for {}",
+            plan_name(plan.plan),
+            amount(plan.projects, "project"),
+            amount(plan.devices, "computer"),
+            amount(plan.history_days, "day"),
+        ));
+        self.say(match status.has_secret_key {
+            true => "  Secret Key: on",
+            false => "  Secret Key: off",
+        });
+        self.say(&match status.last_sync {
+            Some(at) => format!("  Last synchronization: {}", date(at)),
+            None => "  Not synchronized yet".to_owned(),
+        });
+        if let Some((at, is_here)) = status.last_change {
+            let place = match is_here {
+                true => "this computer",
+                false => "another computer",
+            };
+            self.say(&format!("  Last change: {}, in {place}", date(at)));
+        }
+        if status.is_password_pending {
+            self.say("  The new password has not reached the server yet");
+        }
+        self.say("Projects:");
+        for (_, name, state) in &status.projects {
+            let state = match state {
+                ProjectSync::Synced => "synchronized",
+                ProjectSync::Pending => "has changes to send",
+                ProjectSync::New => "only in this computer, not sent yet",
+                ProjectSync::Excluded => "only in this computer, because you chose it",
+            };
+            self.say(&format!("  {name}: {state}"));
+        }
+        self.warn_about(status);
+    }
+
+    fn conflicts(&mut self, workspace: &mut Workspace, values: bool, json: bool) -> Result<()> {
+        let conflicts = workspace.conflicts()?;
+        if json {
+            let conflicts = conflicts.iter().map(|it| {
+                let mut value = json!({
+                    "id": it.id.to_string(),
+                    "project": it.project,
+                    "file": it.file,
+                    "key": it.theirs.key,
+                    "found": it.found_at,
+                });
+                if values {
+                    value["mine"] = it.mine.value.expose_secret().into();
+                    value["theirs"] = it.theirs.value.expose_secret().into();
+                }
+                value
+            });
+            self.print_json(&Value::from(conflicts.collect::<Vec<_>>()));
+            return Ok(());
+        }
+        if conflicts.is_empty() {
+            self.terminal.print("No conflicts.");
+            return Ok(());
+        }
+        for conflict in &conflicts {
+            let id: String = conflict.id.to_string().chars().take(SHORT_ID).collect();
+            self.say(&format!(
+                "[{id}] {} in {} of {}, found on {}",
+                conflict.theirs.key,
+                conflict.file,
+                conflict.project,
+                date(conflict.found_at)
+            ));
+            if conflict.mine.key != conflict.theirs.key {
+                self.say(&format!("  here it was called {}", conflict.mine.key));
+            }
+            if values {
+                self.say(&format!(
+                    "  this computer:  {}",
+                    conflict.mine.value.expose_secret()
+                ));
+                self.say(&format!(
+                    "  other computer: {}",
+                    conflict.theirs.value.expose_secret()
+                ));
+            }
+        }
+        self.terminal.print(
+            "The value of the other computer is in use. Choose with `kryv account resolve ID --keep \
+             mine` or `--keep theirs`.",
+        );
+        Ok(())
+    }
+}
+
+fn status_json(status: &AccountStatus) -> Value {
+    let limit = |limit: Limit| match limit {
+        Limit::Unlimited => Value::Null,
+        Limit::AtMost(most) => most.into(),
+    };
+    let projects = status.projects.iter().map(|(id, name, state)| {
+        let state = match state {
+            ProjectSync::Synced => "synced",
+            ProjectSync::Pending => "pending",
+            ProjectSync::New => "new",
+            ProjectSync::Excluded => "excluded",
+        };
+        json!({ "id": id.to_string(), "name": name, "state": state })
+    });
+    json!({
+        "server": status.server,
+        "login": status.login,
+        "signedIn": status.is_signed_in,
+        "secretKey": status.has_secret_key,
+        "plan": plan_name(status.entitlements.plan),
+        "limits": {
+            "projects": limit(status.entitlements.projects),
+            "devices": limit(status.entitlements.devices),
+            "historyDays": limit(status.entitlements.history_days),
+        },
+        "lastSync": status.last_sync,
+        "pending": status.pending,
+        "conflicts": status.conflicts,
+        "projects": projects.collect::<Vec<_>>(),
+    })
+}
+
+fn plan_name(plan: Plan) -> &'static str {
+    match plan {
+        Plan::Local => "local",
+        Plan::Free => "free",
+        Plan::Paid => "pro",
+    }
+}
+
+fn amount(limit: Limit, noun: &str) -> String {
+    match limit {
+        Limit::Unlimited => format!("any number of {noun}s"),
+        Limit::AtMost(most) => count(most as usize, noun),
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn short(id: &[u8]) -> String {
+    hex(&id[..SHORT_ID / 2])
+}
+
+fn computer_name() -> String {
+    let variable = if cfg!(windows) {
+        "COMPUTERNAME"
+    } else {
+        "HOSTNAME"
+    };
+    env::var(variable).unwrap_or_default()
+}

@@ -1,7 +1,7 @@
 use std::error::Error as _;
 use std::io;
 
-use kryv_core::{Candidates, Drift, Error, Signal, VaultError, display_text};
+use kryv_core::{Candidates, Drift, Error, Signal, SyncError, VaultError, display_text};
 
 use crate::Terminal;
 
@@ -17,6 +17,8 @@ pub mod code {
     pub const TRACKED: i32 = 7;
     /// A check worked and found a problem.
     pub const FOUND: i32 = 8;
+    /// The network or the server failed.
+    pub const SERVER: i32 = 9;
     pub const RUN: i32 = 125;
 }
 
@@ -55,8 +57,20 @@ impl Failure {
             Error::Locked
             | Error::SessionExpired
             | Error::WeakPassword(_)
+            | Error::NotSignedIn
+            | Error::OtherAccount
+            | Error::OtherComputer
+            | Error::WrongAccountSecret
+            | Error::NeedsSecretKey
+            | Error::Sync(
+                SyncError::SessionEnded
+                | SyncError::Revoked
+                | SyncError::SignInAgain
+                | SyncError::NotSignedIn,
+            )
             | Error::Vault(VaultError::InvalidCredentials) => code::CREDENTIALS,
             Error::NoVault
+            | Error::EmptyAccount
             | Error::ProjectNotFound(_)
             | Error::NotAProject(_)
             | Error::NoFolder(_)
@@ -77,6 +91,13 @@ impl Failure {
             | Error::DuplicateKeys(..)
             | Error::Vault(VaultError::Conflict { .. }) => code::CONFLICT,
             Error::TrackedByGit(_) | Error::NotIgnored(_) => code::TRACKED,
+            Error::Vault(VaultError::Untrusted(_)) => code::FOUND,
+            Error::Sync(SyncError::BadServer) => code::USAGE,
+            Error::Sync(SyncError::Conflict) => code::CONFLICT,
+            Error::Sync(
+                SyncError::TooManyDevices { .. } | SyncError::Full | SyncError::Cancelled,
+            ) => code::GENERAL,
+            Error::Sync(_) => code::SERVER,
             _ => code::GENERAL,
         }
     }
@@ -164,6 +185,31 @@ fn hint(error: &Error) -> Option<String> {
         }
         Error::NotIgnored(_) => "choose a folder outside the repository, or add it to .gitignore",
         Error::ChangedMeanwhile => "nothing was stored; try again",
+        Error::NotSignedIn => "sign in with `kryv login`",
+        Error::Sync(SyncError::SessionEnded | SyncError::Revoked) => {
+            "your projects are still here; sign in again with `kryv login`"
+        }
+        Error::OtherComputer => "sign in again with `kryv login`",
+        Error::OtherAccount => "use the account that `kryv account` shows",
+        Error::EmptyAccount => {
+            "create a vault with `kryv init`, or restore a backup with `kryv import`, and sign in \
+             again"
+        }
+        Error::WrongAccountSecret => {
+            "check both; if you lost one of them, use `kryv login --recovery-key`"
+        }
+        Error::NeedsSecretKey => "use a Secret Key, or a longer password",
+        Error::Sync(SyncError::Unreachable(_)) => {
+            "nothing is lost: the vault works without it, and the next `kryv sync` continues"
+        }
+        Error::Sync(SyncError::TooManyDevices { .. }) => {
+            "remove one with `kryv devices remove` in another computer, or run this in a terminal to \
+             choose it"
+        }
+        Error::Vault(VaultError::Untrusted(_)) => {
+            "nothing was stored. Do not trust this server until whoever runs it explains it: it may \
+             have been restored from an old backup, or attacked"
+        }
         Error::TrackedByGit(file) => {
             return Some(format!(
                 "stop tracking it with `git rm --cached \"{file}\"` and change the values that \

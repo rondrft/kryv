@@ -1,5 +1,8 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
+#[path = "../../kryv-core/tests/common/browser.rs"]
+mod browser;
+
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
@@ -55,6 +58,8 @@ impl SecretStore for MemoryStore {
 struct User {
     secrets: VecDeque<String>,
     answer: Option<bool>,
+    /// Numeric id and name in the simulated provider.
+    account: String,
     is_screen: bool,
     output: String,
     errors: String,
@@ -85,6 +90,12 @@ impl Terminal for User {
         secret
             .map(SecretString::from)
             .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "an unexpected question"))
+    }
+
+    fn browse(&mut self, url: &str) -> io::Result<()> {
+        let (url, user) = (url.to_owned(), self.account.clone());
+        std::thread::spawn(move || browser::sign_in(&url, &user));
+        Ok(())
     }
 
     fn confirm(&mut self, _question: &str) -> io::Result<Option<bool>> {
@@ -756,4 +767,112 @@ fn completions_are_written_for_each_shell() {
         );
     }
     setup.fails(&["completions", "nonsense"], 2);
+}
+
+#[test]
+fn account_commands_explain_what_is_missing() {
+    let mut setup = Setup::new();
+    setup.fails(&["sync"], 4);
+    setup.vault();
+    for command in [
+        &["sync"][..],
+        &["devices"],
+        &["account"],
+        &["logout"],
+        &["account", "delete", "--yes"],
+    ] {
+        let errors = setup.fails(command, 3);
+        assert!(errors.contains("kryv login"), "{errors}");
+    }
+    let errors = setup.fails(&["login", "--server", "http://sync.example"], 2);
+    assert!(errors.contains("https://"), "{errors}");
+    assert_eq!(setup.ok(&["account", "conflicts"]), "No conflicts.\n");
+    setup.ok(&["lock"]);
+    setup.fails(&["login", "--server", "https://sync.example"], 3);
+}
+
+/// The whole life of an account, with two computers. See `server.rs` in kryv-core.
+#[test]
+#[ignore = "needs a server"]
+fn an_account_is_used_from_two_computers() {
+    let server = std::env::var("KRYV_TEST_SERVER").expect("KRYV_TEST_SERVER is not set");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let account = format!("{}:fake-ana", now.unwrap().as_micros());
+
+    let mut one = Setup::new();
+    one.user.account = account.clone();
+    one.project();
+    one.write(".env", "KEY=fake-one\n");
+    one.ok(&["push", "--yes"]);
+    one.types(&[PASSWORD]);
+    one.user.answer = Some(true);
+    let output = one.ok(&["login", "--server", &server, "--kit", "../kit.txt"]);
+    assert!(output.contains("Signed in as fake-ana") && output.contains("Sent 3 changes."));
+    let kit = fs::read_to_string(one.path("kit.txt")).unwrap();
+    let secret_key = kit
+        .lines()
+        .find_map(|line| line.strip_prefix("Secret Key:  "))
+        .unwrap()
+        .to_owned();
+    assert!(output.contains(&secret_key));
+    assert_eq!(one.ok(&["sync"]), "Everything is up to date.\n");
+
+    let mut two = Setup::new();
+    two.user.account = account;
+    two.types(&[PASSWORD, "FAKE"]);
+    let errors = two.fails(&["login", "--server", &server], 3);
+    assert!(errors.contains("--recovery-key"), "{errors}");
+    two.types(&[PASSWORD, &secret_key]);
+    let output = two.ok(&["login", "--server", &server]);
+    assert!(!output.contains(&secret_key) && output.contains("Received 3 changes."));
+    git(&two.path("shop"), &["init", "-q"]);
+    two.ok(&["project", "link", "shop"]);
+    two.ok(&["pull"]);
+    assert_eq!(two.read(".env"), "KEY=fake-one\n");
+
+    // The same variable in both.
+    for (setup, value) in [(&mut one, "KEY=fake-1\n"), (&mut two, "KEY=fake-2\n")] {
+        setup.write(".env", value);
+        setup.ok(&["push", "--yes"]);
+        setup.ok(&["sync"]);
+    }
+    assert!(two.user.errors.contains("kryv account conflicts"));
+    let output = two.ok(&["account", "conflicts"]);
+    assert!(output.contains("KEY in .env of shop") && !output.contains("fake-2"));
+    let output = two.ok(&["account", "conflicts", "--values"]);
+    assert!(output.contains("fake-1") && output.contains("fake-2"));
+    let id = output[1..9].to_owned();
+    two.ok(&["account", "resolve", &id, "--keep", "mine"]);
+    two.ok(&["sync"]);
+    one.ok(&["sync"]);
+    one.ok(&["pull", "--force"]);
+    assert_eq!(one.read(".env"), "KEY=fake-2\n");
+
+    let output = one.ok(&["account"]);
+    assert!(output.contains("Plan: free, with 5 projects and 2 computers"));
+    assert!(output.contains("shop: synchronized"), "{output}");
+    let json: serde_json::Value =
+        serde_json::from_str(&one.ok(&["account", "show", "--json"])).unwrap();
+    assert_eq!(json["projects"][0]["state"], "synced");
+    let devices = one.ok(&["devices", "list", "--json"]);
+    let devices: serde_json::Value = serde_json::from_str(&devices).unwrap();
+    let other = devices
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|it| it["current"] == false);
+    let other = other.unwrap()["id"].as_str().unwrap();
+    one.ok(&["devices", "remove", &other[..8], "--yes"]);
+    let errors = two.fails(&["sync"], 3);
+    assert!(errors.contains("removed from the account"), "{errors}");
+    two.ok(&["login"]);
+
+    one.ok(&["account", "exclude", "shop"]);
+    one.ok(&["sync"]);
+    two.ok(&["sync"]);
+    assert!(two.ok(&["account"]).contains("only in this computer"));
+    two.ok(&["logout"]);
+    one.ok(&["account", "delete", "--yes"]);
+    one.fails(&["account"], 3);
+    assert!(one.ok(&["project", "list"]).contains("shop"));
 }
