@@ -78,10 +78,13 @@ fn two_computers_share_an_account() {
     let secret_key = secret_key.unwrap();
     let kit = one.dir.path().join("kit.txt");
     one.app.save_kit(&kit).unwrap();
+    let is_unsaved = || view(one.app.account().unwrap())["isKeyUnsaved"].clone();
+    assert_eq!(is_unsaved(), true);
     let kit = fs::read_to_string(kit).unwrap();
     assert!(kit.contains(secret_key.expose_secret()));
     assert!(!kit.contains(PASSWORD));
     one.app.forget_new_key();
+    assert_eq!(is_unsaved(), false);
     let again = one.app.save_kit(&one.dir.path().join("other.txt"));
     assert_eq!(again.unwrap_err().kind, Kind::Stale);
 

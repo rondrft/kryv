@@ -51,6 +51,7 @@ fn account(device: u8) -> Account {
         }),
         secret_key: None,
         keys_version: 1,
+        is_key_unsaved: false,
         pending_keys: None,
         seq: 0,
         head: [0; 32],

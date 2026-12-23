@@ -58,6 +58,8 @@ pub struct AccountStatus {
     pub is_signed_in: bool,
     /// Whether the copy of the server needs a Secret Key.
     pub has_secret_key: bool,
+    /// Whether the user has not said yet that the Secret Key is saved.
+    pub is_key_unsaved: bool,
     /// Whether a new password has not reached the server yet.
     pub is_password_pending: bool,
     /// When the last synchronization ended, in Unix milliseconds.
@@ -361,13 +363,14 @@ impl Kryv {
             secret_key: text.clone(),
             replaced: Vec::new(),
         };
-        let before = (
-            online.account.keys_version,
-            online.account.pending_keys.clone(),
-        );
+        let before = online.account.clone();
+        let is_new = pending.secret_key.is_some();
         // Before sending it. If this ends halfway, the vault knows which key it was.
-        let was_pending = before.1.as_ref().map(|it| it.contents.as_slice());
-        if !online.replace_pending(was_pending, base, Some(pending.clone()))? {
+        let was_pending = before
+            .pending_keys
+            .as_ref()
+            .map(|it| it.contents.as_slice());
+        if !online.replace_pending(was_pending, base, Some(pending.clone()), is_new)? {
             return Err(Error::ChangedMeanwhile);
         }
         match online.put_keys(base, &pending) {
@@ -375,7 +378,12 @@ impl Kryv {
             // It is sent again the next time, so the user needs this key and not the previous one.
             Ok(Put::Unknown(_) | Put::Earlier(_)) => {}
             Err(error) => {
-                online.replace_pending(Some(&pending.contents), before.0, before.1)?;
+                online.replace_pending(
+                    Some(&pending.contents),
+                    before.keys_version,
+                    before.pending_keys,
+                    before.is_key_unsaved,
+                )?;
                 return Err(error);
             }
         }
@@ -497,6 +505,7 @@ impl Online<'_> {
         current: Option<&[u8]>,
         version: u64,
         pending: Option<PendingKeys>,
+        is_key_unsaved: bool,
     ) -> Result<bool> {
         let mut is_same = false;
         self.account = self.workspace.vault.update_sync_account(|account| {
@@ -505,6 +514,7 @@ impl Online<'_> {
             if is_same {
                 account.keys_version = version;
                 account.pending_keys = pending;
+                account.is_key_unsaved = is_key_unsaved;
             }
         })?;
         Ok(is_same)
@@ -554,7 +564,7 @@ impl Online<'_> {
             // so replacing its copy could leave the user without a way to open it.
             Err(Error::Sync(kryv_sync::Error::Conflict)) => {
                 report.is_password_elsewhere = true;
-                self.replace_pending(Some(&keys.contents), base, None)?;
+                self.replace_pending(Some(&keys.contents), base, None, false)?;
                 Ok(())
             }
             Err(error) => Err(error),
@@ -668,6 +678,7 @@ impl Workspace {
             conflicts: self.vault.sync_conflicts()?.len(),
             is_signed_in: device.is_some(),
             has_secret_key: account.next_secret_key().is_some(),
+            is_key_unsaved: account.is_key_unsaved,
             is_password_pending: account.pending_keys.is_some(),
             last_sync: account.last_sync,
             last_change: account.last_change.map(|(at, by)| (at, Some(by) == device)),
@@ -675,6 +686,18 @@ impl Workspace {
             server: account.server,
             login: account.login,
         }))
+    }
+
+    /// The user says that this Secret Key is written down. Until then the status of the account warns,
+    /// because the program can end before showing it.
+    pub fn secret_key_saved(&mut self, key: &SecretString) -> Result<()> {
+        self.vault.update_sync_account(|account| {
+            let next = account.next_secret_key();
+            if next.is_some_and(|next| next.expose_secret() == key.expose_secret()) {
+                account.is_key_unsaved = false;
+            }
+        })?;
+        Ok(())
     }
 
     /// Chooses whether a project is synchronized. The change reaches the server the next time.

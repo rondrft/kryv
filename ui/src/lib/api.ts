@@ -164,6 +164,8 @@ export interface Account {
   login: string;
   isSignedIn: boolean;
   hasSecretKey: boolean;
+  /** The user has not said yet that the Secret Key is saved. */
+  isKeyUnsaved: boolean;
   /** A new password has not reached the server yet. */
   isPasswordPending: boolean;
   /** Another computer changed the password first. */

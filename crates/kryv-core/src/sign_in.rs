@@ -200,6 +200,7 @@ impl Access {
             session: Some(self.session(kryv)?),
             secret_key,
             keys_version,
+            is_key_unsaved: false,
             pending_keys: None,
             seq: 0,
             head: [0; 32],
@@ -341,6 +342,7 @@ impl Kryv {
             secret_key: text.clone(),
             replaced: Vec::new(),
         };
+        account.is_key_unsaved = text.is_some();
         account.pending_keys = Some(pending.clone());
         let previous = workspace.vault.set_sync_account(&account)?;
         let client = &access.signed_in()?.client;
@@ -542,6 +544,7 @@ impl Kryv {
         };
         let mut account = access.account(self, secret_key.clone(), version)?;
         account.pending_keys = pending;
+        account.is_key_unsaved = is_new;
         vault.set_sync_account(&account)?;
         Ok(secret_key.filter(|_| is_new))
     }

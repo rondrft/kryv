@@ -93,8 +93,10 @@ the key that wraps it also needs 128 random bits, created on the first device:
 KEK for the server = HKDF-SHA256(Argon2id(password), salt = Secret Key, info = "kryv/v1/sync-kek")
 ```
 
-**It is optional and on by default.** It is shown once, with a kit to save or print, and the user has to say
-that it is kept. A new computer asks for it. Losing it is not losing the vault: the recovery key opens it
+**It is optional and on by default.** It is stored before it is sent, so an interruption never leaves the
+account with a key that the vault does not know. Until the user says that it is saved, the account warns about
+it, because another one can always be created. It is shown once, with a kit to save or print, and the user has to
+say that it is kept. A new computer asks for it. Losing it is not losing the vault: the recovery key opens it
 alone. Turning it off needs a password that passes a stricter test, because it is then the only barrier, and
 so does any later password.
 

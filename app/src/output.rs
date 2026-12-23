@@ -442,6 +442,8 @@ pub struct AccountView {
     pub login: String,
     pub is_signed_in: bool,
     pub has_secret_key: bool,
+    /// Whether the user has not said yet that the Secret Key is saved.
+    pub is_key_unsaved: bool,
     pub is_password_pending: bool,
     /// Whether another computer changed the password first, so the one of here is not the one of the
     /// account.
@@ -523,6 +525,7 @@ impl AccountView {
             login: display_text(&status.login),
             is_signed_in: status.is_signed_in,
             has_secret_key: status.has_secret_key,
+            is_key_unsaved: status.is_key_unsaved,
             is_password_pending: status.is_password_pending,
             is_password_elsewhere: report.is_some_and(|it| it.is_password_elsewhere),
             last_sync: status.last_sync,

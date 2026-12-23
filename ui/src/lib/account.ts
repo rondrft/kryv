@@ -62,6 +62,11 @@ export function warnings(account: Account): string[] {
   for (const { project, what } of account.tooLarge) {
     texts.push(`${what} in ${project} is too large to synchronize, so it stays only on this PC.`);
   }
+  if (account.isKeyUnsaved) {
+    texts.push(
+      "You have not confirmed that you saved the Secret Key of this account. If you do not have it, create a new one.",
+    );
+  }
   if (account.isPasswordElsewhere) {
     texts.push(
       "Another computer changed the password or the Secret Key of the account first, so your new password only opens the vault here, and a Secret Key that you have just created here does not work. To use the password for the account too, create a new Secret Key.",

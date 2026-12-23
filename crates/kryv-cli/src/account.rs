@@ -173,7 +173,9 @@ impl Context<'_> {
             ));
         }
         let question = "Have you saved the Secret Key outside this computer?";
-        if self.terminal.confirm(question).map_err(Failure::Console)? != Some(true) {
+        if self.terminal.confirm(question).map_err(Failure::Console)? == Some(true) {
+            self.kryv.open()?.secret_key_saved(key)?;
+        } else {
             self.note(
                 "Save it now, before closing this window. If you lose it, create another with \
                  `kryv account secret-key` while you still have this computer.",
@@ -596,6 +598,12 @@ impl Context<'_> {
             true => "  Secret Key: on",
             false => "  Secret Key: off",
         });
+        if status.is_key_unsaved {
+            self.note(
+                "You have not said that you saved the Secret Key of this account. If you do not have \
+                 it, create another with `kryv account secret-key`.",
+            );
+        }
         self.say(&match status.last_sync {
             Some(at) => format!("  Last synchronization: {}", date(at)),
             None => "  Not synchronized yet".to_owned(),
@@ -697,6 +705,7 @@ fn status_json(status: &AccountStatus) -> Value {
         "login": status.login,
         "signedIn": status.is_signed_in,
         "secretKey": status.has_secret_key,
+        "secretKeyUnsaved": status.is_key_unsaved,
         "plan": plan_name(status.entitlements.plan),
         "limits": {
             "projects": limit(status.entitlements.projects),

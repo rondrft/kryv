@@ -305,7 +305,13 @@ impl App {
 
     /// The user says that the Secret Key is safe.
     pub fn forget_new_key(&self) {
-        self.inner().account.new_key = None;
+        let mut inner = self.inner();
+        // If the vault was locked meanwhile, the account keeps asking about it.
+        if let Some(new) = inner.account.new_key.take()
+            && let Ok(mut workspace) = self.open(&inner)
+        {
+            let _ = workspace.secret_key_saved(&new.key);
+        }
     }
 
     /// Replaces the Secret Key of the account, or stops using one.

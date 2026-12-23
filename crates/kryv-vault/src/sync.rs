@@ -68,6 +68,9 @@ pub struct Account {
     pub secret_key: Option<SecretString>,
     /// Version of that copy that this device knows. Zero if there is none yet.
     pub keys_version: u64,
+    /// Whether the user has a new Secret Key without having said that it is saved. If this program
+    /// ends before showing it, nobody has it.
+    pub is_key_unsaved: bool,
     /// A new copy that has not reached the server yet, or that this device does not know whether it
     /// did.
     pub pending_keys: Option<PendingKeys>,
@@ -541,6 +544,7 @@ fn save_account(tx: &Connection, keys: &Keys, account: &Account) -> Result<()> {
             limits.as_deref(),
             pending_secret_key.map(|key| key.expose_secret().as_bytes()),
             replaced.as_deref(),
+            Some(&[u8::from(account.is_key_unsaved)]),
         ],
     )?;
     tx.execute(
@@ -551,7 +555,7 @@ fn save_account(tx: &Connection, keys: &Keys, account: &Account) -> Result<()> {
     Ok(())
 }
 
-fn read_account(fields: [Option<&[u8]>; 19]) -> Result<Account, Malformed> {
+fn read_account(fields: [Option<&[u8]>; 20]) -> Result<Account, Malformed> {
     let [
         server,
         id,
@@ -572,6 +576,7 @@ fn read_account(fields: [Option<&[u8]>; 19]) -> Result<Account, Malformed> {
         limits,
         pending_secret_key,
         replaced,
+        is_key_unsaved,
     ] = fields;
     let secret = |key: Option<&[u8]>| {
         let key = key.map(|key| codec::text(Some(key)).map(SecretString::from));
@@ -616,6 +621,7 @@ fn read_account(fields: [Option<&[u8]>; 19]) -> Result<Account, Malformed> {
         session,
         secret_key: secret(secret_key)?,
         keys_version: u64::from_le_bytes(array(keys_version)?),
+        is_key_unsaved: codec::byte(is_key_unsaved)? != 0,
         pending_keys: match pending_keys {
             Some(contents) => Some(PendingKeys {
                 contents: contents.to_vec(),

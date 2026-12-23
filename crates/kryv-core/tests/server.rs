@@ -1135,6 +1135,39 @@ fn a_recovery_whose_answer_is_lost_still_gives_the_new_key() {
     assert!(opens_the_account(&user, &new, &joined.secret_key.unwrap()));
 }
 
+/// The computer can lose power, or lock itself, between storing a new key and showing it.
+#[test]
+#[ignore = "needs a server"]
+fn a_secret_key_that_nobody_saw_is_not_silent() {
+    let user = new_user();
+    let (one, _) = Pc::with_vault();
+    let first = one.turn_on(&user);
+    let is_unsaved = || {
+        let status = one.open().account_status().unwrap();
+        status.unwrap().is_key_unsaved
+    };
+    assert!(is_unsaved());
+    one.open().secret_key_saved(&first).unwrap();
+    assert!(!is_unsaved());
+    one.sync();
+    one.spy.tamper(|request, _| {
+        assert!(!is_keys(request, "PUT"), "the computer loses power");
+    });
+    let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        one.kryv
+            .change_secret_key(&mut one.open(), &password(), true)
+    }));
+    assert!(crash.is_err());
+    *one.spy.tamper.lock().unwrap_or_else(|it| it.into_inner()) = None;
+    one.spy.tamper.clear_poison();
+    one.sync();
+    assert!(!opens_the_account(&user, &password(), &first));
+    assert!(is_unsaved());
+    // The previous one does not count.
+    one.open().secret_key_saved(&first).unwrap();
+    assert!(is_unsaved());
+}
+
 #[test]
 #[ignore = "needs a server"]
 fn locking_the_vault_ends_a_synchronization() {

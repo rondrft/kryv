@@ -9,6 +9,7 @@ const account: Account = {
   login: "octo",
   isSignedIn: true,
   hasSecretKey: true,
+  isKeyUnsaved: false,
   isPasswordPending: false,
   isPasswordElsewhere: false,
   lastSync: NOW - 120_000,
@@ -66,6 +67,7 @@ test("nothing that stays only here goes unnoticed", () => {
   const tooLarge = [{ project: "shop", what: "CERT" }];
   const all = warnings({ ...account, isFull: true, tooLarge, isPasswordElsewhere: true, isPasswordPending: true });
   expect(all).toHaveLength(4);
+  expect(warnings({ ...account, isKeyUnsaved: true }).join()).toContain("create a new one");
   // The kit that the user has just saved would not open anything.
   expect(all.join()).toContain("a Secret Key that you have just created here does not work");
 });
