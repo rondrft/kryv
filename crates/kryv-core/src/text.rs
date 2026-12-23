@@ -14,7 +14,10 @@ fn is_deceptive(c: char) -> bool {
             // Line separators that are not control characters.
             | '\u{2028}' | '\u{2029}'
             // Invisible. The joiners stay, because emoji and several scripts need them.
-            | '\u{200b}' | '\u{2060}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}'
+            | '\u{ad}' | '\u{180e}' | '\u{200b}' | '\u{2060}'..='\u{2064}' | '\u{206a}'..='\u{206f}'
+            | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}'
+            // Letters that are drawn as nothing or as a space.
+            | '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}'
         )
 }
 
@@ -39,6 +42,10 @@ mod tests {
             '\u{2067}',
             '\u{feff}',
             '\u{e0041}',
+            '\u{ad}',
+            '\u{2062}',
+            '\u{206e}',
+            '\u{3164}',
         ] {
             assert_eq!(display_text(&format!("a{c}b")), "a\u{fffd}b", "{c:?}");
         }
