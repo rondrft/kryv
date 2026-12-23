@@ -120,7 +120,7 @@ impl From<&Edit> for EditView {
             kind: match edit.kind {
                 EditKind::Added => "added",
                 EditKind::Changed(_) => "changed",
-                EditKind::Deleted => "deleted",
+                EditKind::Deleted(_) => "deleted",
             },
         }
     }

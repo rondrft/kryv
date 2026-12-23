@@ -144,7 +144,7 @@ fn every_edit_is_a_revision_and_can_be_undone() {
     assert_eq!(setup.value("A"), "fake-1");
 
     let edit = setup.delete("B");
-    assert_eq!(edit.kind, EditKind::Deleted);
+    assert!(matches!(edit.kind, EditKind::Deleted(_)));
     assert_eq!(setup.variables().len(), 1);
     setup.workspace.undo(&edit).unwrap();
     assert_eq!(setup.value("B"), "2");

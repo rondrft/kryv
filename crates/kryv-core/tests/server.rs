@@ -1267,6 +1267,25 @@ fn a_conflict_that_the_server_contradicts_drops_nothing() {
     }
 }
 
+/// Another computer adds the value that it had to the history, after this one deletes the variable.
+#[test]
+#[ignore = "needs a server"]
+fn undoing_a_deletion_brings_back_the_value_that_was_deleted() {
+    let (one, two, ..) = two();
+    one.set("carrito", "KEY", "from one");
+    two.set("carrito", "KEY", "from two");
+    one.sync();
+    let mut workspace = one.open();
+    let project = workspace.find_project("carrito").unwrap().id;
+    let found = workspace.find_variable(project, None, "KEY").unwrap();
+    let edit = workspace.delete_variable(found.id, found.rev).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert_eq!(two.sync().conflicts, 1);
+    one.sync();
+    workspace.undo(&edit).unwrap();
+    assert_eq!(one.values(), ["carrito KEY=from one", "carrito OTHER=same"]);
+}
+
 /// The computer can lose power, or lock itself, between storing a new key and showing it.
 #[test]
 #[ignore = "needs a server"]
