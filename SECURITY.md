@@ -105,15 +105,27 @@ everything that it stores, and answer anything.
 
 What remains:
 
-- **Revoked devices keep what they had**, including the vault key. Values that they could read have to be
-  changed where they are used.
+- **Revoked devices keep what they had**, and nothing changes the vault key. In detail:
+  - the vault with every project, variable, previous value and unresolved conflict until the last
+    synchronization, the copies next to it, exported backups and written files;
+  - the vault key, wrapped by the password and the recovery key of that computer. It also opens what the other
+    computers write later, for whoever also gets that from the server, and creating another Secret Key does not
+    change it;
+  - the Secret Key of that moment, the user name and id of the account, and the list of what was synchronized;
+  - its tokens and its key, which the server refuses at once, until it tries to connect and erases them.
+  Values that it could read have to be changed where they are used. A passkey or recovery codes that somebody
+  created with that computer, right after signing in, also stay valid: remove the passkeys that are not yours and
+  create new codes.
+- **An older password can still open an older copy of the wrapped keys**, if the server keeps it and whoever
+  asks has the Secret Key of then.
 - **A new computer cannot know that it was given an old state.** It shows the date of the last change.
 - **Previous values can be hidden by the server**, because it forgets them after the time of the plan. No value
   that a computer already had is lost, and restoring says which ones may be out of date.
 - **Metadata.** The server sees the user name and id of GitHub, the names of the computers, how many projects
   and records there are, their sizes, when they change and the address of each connection.
 - **The recovery kit and the Secret Key** are readable by whoever opens the file or sees the screen. The
-  Secret Key is also in the vault, encrypted, to show it again.
+  Secret Key is also in the vault, encrypted, to wrap the vault key again when the password changes. Kryv does
+  not show it again.
 
 ### Not protected
 

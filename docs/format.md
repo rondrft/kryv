@@ -97,8 +97,8 @@ Only with an account. Integers are little-endian, and hashes are SHA-256.
 its own salt, the vault key under the server key, and the copy under the recovery key. The associated data of
 the first one is `kryv/v1/wrap/server`, that byte, `kdf_params`, the other copy and the id of the account. So a
 server cannot change the cost, that byte or mix copies: it only makes them fail. It can wrap a vault of its own
-under a password that it guessed, which is why the user has to confirm that no Secret Key is needed. A cost above
-what Kryv itself chooses, 256 MiB, is refused.
+under a password that it guessed, which is why the user has to confirm that no Secret Key is needed. A cost
+below the minimum of Kryv, or above 256 MiB, 64 passes or 4 lanes, is refused.
 
 **Record.** The plaintext has the fields of any other record: type, id, project, parent, date, contents, and
 zeros up to a multiple of 256 bytes. The contents are those of the local record. The associated data is
