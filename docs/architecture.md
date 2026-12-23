@@ -146,7 +146,12 @@ Clocks decide nothing between devices. They are only shown.
 
 The value that a device had always goes to its history when another one replaces it, whether or not the server
 still has it. A deleted project whose last values the server had forgotten is restored with what there is, and
-the variables that may be out of date are named.
+the variables that may be out of date are named. When a change brings back a project or a file that was deleted,
+the variables whose last value is not known for sure stay deleted, and are named too.
+
+New wrapped keys that got no answer are kept, with their Secret Key, and sent again until the server has them or
+shows newer ones of another device. In that case the vault remembers that the password and the Secret Key of
+here are not the ones of the account, and says so until the user creates another Secret Key.
 
 A group is written down before it is sent. If the answer is lost, the device recognizes its own changes when they
 come back, instead of taking them for the ones of another.
