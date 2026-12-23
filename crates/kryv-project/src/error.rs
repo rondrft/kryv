@@ -18,6 +18,11 @@ pub enum Error {
     /// The `.git` file of the folder names a repository that does not name the folder back.
     #[error("the .git file of the folder points to a repository that belongs to another folder")]
     ForeignRepository,
+    /// The id of the folder is in the repository, so it would not count.
+    #[error(
+        "git tracks the .kryv-id of the folder, and everybody with the repository would have it; stop tracking it with `git rm --cached .kryv-id` and add it to .gitignore"
+    )]
+    TrackedId,
     /// The folder could not be read or written.
     #[error("cannot access the project folder")]
     Io(#[from] std::io::Error),

@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 
 use kryv_crypto::KdfParams;
 use kryv_project::{
-    Match, Signal, git, id_file, identify, inspect, inspect_all, read_id, scan, write_id,
+    Error, Match, Signal, git, id_file, identify, inspect, inspect_all, read_id, scan, write_id,
 };
 use kryv_vault::{LockedVault, ProjectData, ProjectId, Vault};
 use secrecy::SecretString;
@@ -445,4 +445,22 @@ fn many_folders_are_inspected_in_order() {
         assert_eq!(signals.unwrap(), inspect(folder).unwrap());
     }
     assert!(inspect_all(&[]).is_empty());
+}
+
+#[test]
+fn a_committed_id_does_not_count_in_a_part_of_a_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = repository(dir.path(), "hostile", None);
+    let app = folder.join("app");
+    fs::create_dir(&app).unwrap();
+    let id = ProjectId::generate().unwrap();
+    write_id(&app, id).unwrap();
+    assert_eq!(read_id(&app).unwrap(), Some(id));
+    git_ok(&folder, &["add", "-f", "app/.kryv-id"]);
+    assert_eq!(read_id(&app).unwrap(), None);
+    // It would be written and then ignored, without saying why.
+    assert!(matches!(write_id(&app, id), Err(Error::TrackedId)));
+    git_ok(&folder, &["rm", "-q", "--cached", "app/.kryv-id"]);
+    write_id(&app, id).unwrap();
+    assert_eq!(read_id(&app).unwrap(), Some(id));
 }

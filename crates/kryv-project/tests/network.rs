@@ -280,3 +280,18 @@ fn settings_that_include_each_other_many_times_end_soon() {
     assert!(inspect(&folder).unwrap().git_unavailable);
     assert!(start.elapsed().as_secs() < 5);
 }
+
+#[test]
+fn the_parents_of_the_real_folder_are_checked() {
+    let (dir, folder) = repository();
+    append(folder.join(".git/config"), &hidden_settings());
+    fs::create_dir(folder.join("app")).unwrap();
+    let link = dir.path().join("link");
+    let made = Command::new("cmd")
+        .args(["/d", "/c", "mklink", "/J"])
+        .args([&link, &folder.join("app")])
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+    assert!(is_not_opened(&link));
+}

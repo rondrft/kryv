@@ -45,13 +45,36 @@ pub fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
+/// Whether a folder is inside a repository. A folder that is reached through a link is also inside
+/// those that contain the real one, which is where git looks.
+pub fn is_in_repository(folder: &Path) -> bool {
+    let has_repository = |folder: &Path| {
+        let mut parents = folder.ancestors();
+        parents.any(|parent| exists(&parent.join(".git")))
+    };
+    has_repository(folder) || fs::canonicalize(folder).is_ok_and(|real| has_repository(&real))
+}
+
 /// Fails if git would open a network path to work in `folder`. A repository that is itself on a
 /// server may name paths of that server.
 pub(crate) fn check(folder: &Path) -> Result<()> {
     let folder = std::path::absolute(folder)?;
+    check_parents(&folder)?;
+    // Git looks in the parents of the real folder, which are others if there is a link in between.
+    match fs::canonicalize(&folder) {
+        Ok(real)
+            if real.to_string_lossy().trim_start_matches(r"\\?\") != folder.to_string_lossy() =>
+        {
+            check_parents(&real)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn check_parents(folder: &Path) -> Result<()> {
     let mut check = Check {
         home: server(&folder.to_string_lossy()),
-        work: folder.clone(),
+        work: folder.to_owned(),
         seen: HashSet::new(),
         settings: 0,
     };

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use kryv_vault::ProjectId;
 
-use crate::{Error, Result, exists, git};
+use crate::{Error, Result, git, is_in_repository};
 
 const INSIDE_GIT: &str = "kryv-id";
 const OUTSIDE_GIT: &str = ".kryv-id";
@@ -59,16 +59,18 @@ fn linked_id_file(folder: &Path) -> Result<PathBuf> {
 
 /// Reads the project id of a folder. A missing or malformed file counts as no id.
 pub fn read_id(folder: &Path) -> Result<Option<ProjectId>> {
+    let outside = folder.join(OUTSIDE_GIT);
     if let Ok(file) = id_file(folder)
+        && file != outside
         && let Some(id) = read(&file)?
     {
         return Ok(Some(id));
     }
-    // The folder may have had an id before `git init`.
-    let id = read(&folder.join(OUTSIDE_GIT))?;
+    // The folder may be a part of a repository, or have had an id before `git init`.
+    let id = read(&outside)?;
     // One that was committed came with the repository, so it proves nothing about this folder.
     let is_committed = || git::is_tracked(folder, Path::new(OUTSIDE_GIT)).unwrap_or(true);
-    if id.is_some() && exists(&folder.join(".git")) && is_committed() {
+    if id.is_some() && is_in_repository(folder) && is_committed() {
         return Ok(None);
     }
     Ok(id)
@@ -77,6 +79,10 @@ pub fn read_id(folder: &Path) -> Result<Option<ProjectId>> {
 /// Writes the project id of a folder, replacing any other.
 pub fn write_id(folder: &Path, id: ProjectId) -> Result<()> {
     let file = id_file(folder)?;
+    let is_committed = || git::is_tracked(folder, Path::new(OUTSIDE_GIT)).unwrap_or(false);
+    if file == folder.join(OUTSIDE_GIT) && is_in_repository(folder) && is_committed() {
+        return Err(Error::TrackedId);
+    }
     // Removed first: the folder is untrusted, and writing through a link would change its target.
     remove(&file)?;
     let outside = folder.join(OUTSIDE_GIT);

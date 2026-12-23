@@ -19,7 +19,7 @@ mod watch;
 pub use error::{Error, Result};
 pub use identify::{Match, Signal, Signals, identify, inspect, inspect_all};
 pub use kryv_id::{id_file, read_id, write_id};
-pub use network::exists;
+pub use network::{exists, is_in_repository};
 pub use remote::normalize_remote;
 pub use scan::{is_project, scan, subfolders};
 pub use stack::{Stack, stack};
