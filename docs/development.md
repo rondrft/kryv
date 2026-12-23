@@ -53,7 +53,8 @@ The folder receives the records and the differences of each update. To compare a
 use `manifest.ps1`, next to it.
 
 `app\installer\tests\tree.ps1 -Makensis PATH` checks that deleting the settings folder on uninstall
-does not follow junctions out of it.
+does not follow junctions out of it. `vault.ps1 -Makensis PATH`, next to it, checks that deleting the vault
+leaves no copy of it.
 
 `app\installer\tests\command.ps1` checks how the installer handles the `kryv` command and `PATH`, with a
 temporary registry key instead of the real variables. The application changes `PATH` for the installer, so

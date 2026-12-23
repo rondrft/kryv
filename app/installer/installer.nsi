@@ -624,6 +624,9 @@ Function un.DeleteVaultFiles
   Delete "${VAULTDIR}\incoming-*.db"
   Delete "${VAULTDIR}\incoming-*.db-wal"
   Delete "${VAULTDIR}\incoming-*.db-shm"
+  Delete "${VAULTDIR}\before-format-*.db"
+  Delete "${VAULTDIR}\before-format-*.partial*"
+  Delete "${VAULTDIR}\sync.lock"
   RMDir "${VAULTDIR}"
 
   ; The browser engine of the application takes a moment to let go of its files.
