@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 
 use crate::aead::{self, OVERHEAD};
 use crate::random::{KEY_LEN, Key, random_key, try_key};
-use crate::{Aad, Error, KdfParams, RecoveryKey, Result};
+use crate::{Aad, Error, KdfParams, RecoveryKey, Result, SyncKeys};
 
 const RECORDS_INFO: &[u8] = b"kryv/v1/records";
 const BLIND_INDEX_INFO: &[u8] = b"kryv/v1/blind-index";
@@ -75,12 +75,24 @@ impl VaultKey {
         ))
     }
 
-    fn wrap(&self, kek: &Key, aad: &[u8]) -> Result<WrappedKey> {
+    pub(crate) fn wrap(&self, kek: &Key, aad: &[u8]) -> Result<WrappedKey> {
         aead::seal(kek, aad, self.0.expose_secret()).map(WrappedKey)
     }
 
-    fn unwrap(wrapped: &WrappedKey, kek: &Key, aad: &[u8]) -> Result<Self> {
+    pub(crate) fn unwrap(wrapped: &WrappedKey, kek: &Key, aad: &[u8]) -> Result<Self> {
         Self::from_slice(&aead::open(kek, aad, &wrapped.0)?)
+    }
+
+    /// Derives the keys that protect what other devices receive.
+    pub fn sync_keys(&self) -> Result<SyncKeys> {
+        SyncKeys::derive(&self.0)
+    }
+
+    /// Whether both are the same key.
+    pub fn is_same(&self, other: &Self) -> bool {
+        // Comparing a hash of each is enough to keep the time from depending on the key.
+        let hash = |key: &Self| crate::sha256(&[key.expose()]);
+        hash(self) == hash(other)
     }
 
     pub(crate) fn from_slice(bytes: &[u8]) -> Result<Self> {
@@ -134,7 +146,7 @@ impl WrappedKey {
 
 /// Encrypts and decrypts individual records.
 #[derive(Debug)]
-pub struct RecordKey(Key);
+pub struct RecordKey(pub(crate) Key);
 
 impl RecordKey {
     /// Encrypts under a fresh random nonce. Returns `nonce || ciphertext || tag`.

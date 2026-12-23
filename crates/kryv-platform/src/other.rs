@@ -32,6 +32,18 @@ pub(crate) fn delete_secret(_: &str) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
+pub(crate) fn protect(_: &str, _: &[u8]) -> io::Result<Vec<u8>> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+pub(crate) fn unprotect(_: &str, _: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+pub(crate) fn open_in_browser(_: &str) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 pub(crate) fn leave_ctrl_c_to_children() -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }

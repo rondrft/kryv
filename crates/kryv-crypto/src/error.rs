@@ -26,6 +26,15 @@ pub enum Error {
     /// The text is not a recovery key.
     #[error("this is not a recovery key; check that every group was typed")]
     MalformedRecoveryKey,
+    /// The text is not a Secret Key.
+    #[error("this is not a Secret Key; check that every group was typed")]
+    MalformedSecretKey,
+    /// The keys that a server returned do not have the expected layout.
+    #[error("malformed keys from the server")]
+    MalformedServerKeys,
+    /// The key of this device cannot be read.
+    #[error("malformed device key")]
+    MalformedDeviceKey,
     /// The session is not valid at this time.
     #[error("the session has expired")]
     SessionExpired,
