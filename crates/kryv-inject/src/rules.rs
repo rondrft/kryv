@@ -15,7 +15,8 @@ use regex::{Regex, RegexBuilder};
 use crate::Document;
 use crate::dotenv::comments;
 
-/// Memory that a pattern may take. The example comes with the repository, which nobody has reviewed.
+/// Memory that a pattern may take. The example comes with the repository, which nobody has reviewed,
+/// and can have thousands, so each one is built only to check a value and forgotten afterwards.
 const PATTERN_SIZE: usize = 256 * 1024;
 
 /// What a value has to be.
@@ -75,7 +76,7 @@ pub struct Rule {
     /// Whether it has to be there with a value. Nothing if the example does not say.
     pub is_required: Option<bool>,
     kind: Option<Kind>,
-    pattern: Option<Regex>,
+    pattern: Option<String>,
     bad: Option<String>,
 }
 
@@ -85,6 +86,11 @@ impl Rule {
         if let Some(bad) = &self.bad {
             return Some(Issue::BadRule(bad.clone()));
         }
+        let pattern = match self.pattern.as_deref().map(build) {
+            None => None,
+            Some(Ok(pattern)) => Some(pattern),
+            Some(Err(_)) => return Some(Issue::BadRule("@pattern".to_owned())),
+        };
         if value.is_empty() {
             return (self.is_required == Some(true)).then_some(Issue::Required);
         }
@@ -93,8 +99,7 @@ impl Rule {
         {
             return Some(Issue::NotA(kind.clone()));
         }
-        let pattern = self.pattern.as_ref()?;
-        (!pattern.is_match(value)).then_some(Issue::Pattern)
+        (!pattern?.is_match(value)).then_some(Issue::Pattern)
     }
 
     fn read(&mut self, word: &str) {
@@ -107,15 +112,15 @@ impl Rule {
                 None => self.bad = Some(name.to_owned()),
             },
             ("@pattern", pattern) if !pattern.is_empty() => {
-                let pattern = RegexBuilder::new(pattern).size_limit(PATTERN_SIZE).build();
-                match pattern {
-                    Ok(pattern) => self.pattern = Some(pattern),
-                    Err(_) => self.bad = Some(name.to_owned()),
-                }
+                self.pattern = Some(pattern.to_owned());
             }
             _ => self.bad = Some(name.to_owned()),
         }
     }
+}
+
+fn build(pattern: &str) -> Result<Regex, regex::Error> {
+    RegexBuilder::new(pattern).size_limit(PATTERN_SIZE).build()
 }
 
 impl Kind {
@@ -304,6 +309,16 @@ mod tests {
         let keys: Vec<&str> = rules.keys().map(String::as_str).collect();
         assert_eq!(keys, ["A", "B", "C"]);
         assert_eq!(rules["C"].is_required, Some(true));
+    }
+
+    #[test]
+    fn thousands_of_patterns_cost_nothing_until_they_are_used() {
+        let lines = (0..10_000).map(|at| format!("# @pattern=\\w{{9}}\nKEY_{at}=\n"));
+        let example = parse(&lines.collect::<String>()).unwrap();
+        let start = std::time::Instant::now();
+        let rules = rules(&example);
+        assert_eq!(rules["KEY_7"].check("short"), Some(Issue::Pattern));
+        assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
     }
 
     proptest! {
