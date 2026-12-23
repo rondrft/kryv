@@ -473,3 +473,125 @@ fn nothing_readable_reaches_the_disk() {
     }
     assert!(scanned > 0);
 }
+
+#[test]
+fn an_upgrade_cut_at_any_point_loses_nothing() {
+    for name in OLD_VAULTS {
+        let (folder, path) = old_vault(name);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+            .unwrap();
+        drop(conn);
+        let closed = fs::read(&path).unwrap();
+
+        // The same upgrade, without moving the log into the file at the end.
+        let keeper = Connection::open(&path).unwrap();
+        keeper
+            .query_row("SELECT count(*) FROM vault_header", [], |_| Ok(()))
+            .unwrap();
+        drop(LockedVault::open(&path).unwrap());
+        let log = fs::read(folder.path().join("vault.db-wal")).unwrap();
+        assert!(!log.is_empty(), "{name}");
+        assert!(fs::read(&path).unwrap() == closed, "{name}");
+        drop(keeper);
+
+        // Around the end of every page of the log, and in the middle.
+        let ends = (0..).map(|page| 32 + page * 4120);
+        let ends = ends.take_while(|end| *end <= log.len());
+        let cuts = ends.flat_map(|end| [end.saturating_sub(1), end, end + 2000]);
+        for cut in cuts.chain([0, 31]).filter(|cut| *cut <= log.len()) {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("vault.db");
+            fs::write(&path, &closed).unwrap();
+            fs::write(folder.path().join("vault.db-wal"), &log[..cut]).unwrap();
+            assert_eq!(
+                old_values(&path),
+                ["KEY_0=fake-value-0", "KEY_1=fake-value-1"],
+                "{name} {cut}"
+            );
+            let raw = Connection::open(&path).unwrap();
+            let version: i64 = raw
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+            assert_eq!(version, 3, "{name} {cut}");
+        }
+    }
+}
+
+#[test]
+fn an_upgrade_that_fails_changes_nothing() {
+    // A full disk, or anything else that stops it after some of the statements.
+    for name in OLD_VAULTS {
+        let (_folder, path) = old_vault(name);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+            .unwrap();
+        let dump = |conn: &Connection| -> (i64, String) {
+            let version = conn
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+            let schema = conn
+                .query_row(
+                    "SELECT group_concat(name || sql) FROM sqlite_schema",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            (version, schema)
+        };
+        let before = dump(&conn);
+        // Another program that is writing.
+        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert!(LockedVault::open(&path).is_err(), "{name}");
+        conn.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(dump(&conn), before, "{name}");
+        drop(conn);
+
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions.clone()).unwrap();
+        let content = fs::read(&path).unwrap();
+        assert!(LockedVault::open(&path).is_err(), "{name}");
+        assert!(fs::read(&path).unwrap() == content, "{name}");
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&path, permissions).unwrap();
+        assert_eq!(old_values(&path).len(), 2, "{name}");
+    }
+}
+
+#[test]
+fn a_partly_upgraded_vault_is_finished_and_a_forged_one_is_refused() {
+    let closed = |name: &str, change: &str| {
+        let (folder, path) = old_vault(name);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(change)
+            .unwrap();
+        (folder, path)
+    };
+    let table = "CREATE TABLE scan_root (\n    id BLOB PRIMARY KEY,\n    payload BLOB NOT NULL\n)";
+    let (_folder, path) = closed("phase-1", table);
+    assert_eq!(old_values(&path).len(), 2);
+
+    for change in [
+        "CREATE VIEW scan_root AS SELECT 1 AS id, 2 AS payload",
+        "CREATE TABLE scan_root (id, payload, extra)",
+        "CREATE TRIGGER x AFTER INSERT ON project BEGIN DELETE FROM variable; END",
+    ] {
+        let (_folder, path) = closed("phase-1", change);
+        let before = fs::read(&path).unwrap();
+        assert!(LockedVault::open(&path).is_err(), "{change}");
+        assert!(fs::read(&path).unwrap() == before, "{change}");
+    }
+
+    // Saying that it is older makes the upgrades run again.
+    for version in [1, 2] {
+        let (_folder, path) = old_vault("phase-3");
+        drop(LockedVault::open(&path).unwrap());
+        let raw = Connection::open(&path).unwrap();
+        raw.pragma_update(None, "user_version", version).unwrap();
+        drop(raw);
+        assert_eq!(old_values(&path).len(), 2, "{version}");
+    }
+}
