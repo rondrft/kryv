@@ -505,7 +505,8 @@ impl Online<'_> {
             Ok(Put::Done(version)) => self.keys_arrived(version, &keys),
             Ok(Put::Unknown(error)) => Err(error),
             // Another computer turned it on with its own vault while this one waited.
-            Err(Error::Sync(kryv_sync::Error::Conflict)) if base == 0 => {
+            // The version comes from the server, so by itself it does not show that nothing was sent.
+            Err(Error::Sync(kryv_sync::Error::Conflict)) if base == 0 && self.account.seq == 0 => {
                 self.workspace.vault.forget_sync()?;
                 Err(kryv_sync::Error::Conflict.into())
             }

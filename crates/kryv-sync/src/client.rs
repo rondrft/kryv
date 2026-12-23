@@ -172,6 +172,7 @@ impl Client {
     pub fn keys(&self) -> Result<Option<StoredKeys>> {
         match self.get("/v1/keys", SMALL) {
             Err(Error::NotFound) => Ok(None),
+            Ok(StoredKeys { version: 0, .. }) => Err(Error::BadAnswer),
             result => result.map(Some),
         }
     }
@@ -180,7 +181,11 @@ impl Client {
     pub fn put_keys(&self, base: u64, contents: &[u8]) -> Result<u64> {
         let body = json(&NewKeys { base, contents })?;
         let answer = self.call("PUT", "/v1/keys", body, SMALL, &self.tokens.access)?;
-        Ok(wire::read::<Version>(&answer)?.version)
+        let version = wire::read::<Version>(&answer)?.version;
+        if version <= base {
+            return Err(Error::BadAnswer);
+        }
+        Ok(version)
     }
 
     /// Sends a group of changes, which has to be on top of the last one.

@@ -861,6 +861,39 @@ fn an_account_that_claims_to_be_empty_is_not_filled_again() {
     ));
 }
 
+/// The version of the keys comes from the server, so it does not prove that nothing was sent.
+#[test]
+#[ignore = "needs a server"]
+fn a_server_cannot_make_a_computer_forget_what_it_saw() {
+    let user = new_user();
+    let (one, _) = Pc::with_vault();
+    one.project("carrito", "KEY=old\n");
+    one.spy.tamper(|request, response| {
+        if request.method == "PUT" && request.url.ends_with("/v1/keys") {
+            response.body = br#"{"version":0}"#.to_vec();
+        }
+    });
+    let mut access = one.sign_in(&user);
+    // Whether it is accepted or not, this computer has already sent its vault.
+    let _ = one
+        .kryv
+        .turn_on(&mut one.open(), &mut access, &password(), true);
+    let _ = one.kryv.sync(&mut one.open());
+    let new = SecretString::from("another fake tractor umbrella");
+    let _ = one
+        .kryv
+        .change_password(Credential::Password(&password()), &new);
+    one.spy.tamper(|request, response| {
+        if request.method == "PUT" && request.url.ends_with("/v1/keys") {
+            response.status = 409;
+            response.body = br#"{"error":"conflict"}"#.to_vec();
+        }
+    });
+    let _ = one.kryv.sync(&mut one.open());
+    let status = one.open().account_status().unwrap();
+    assert!(status.is_some(), "the account was forgotten");
+}
+
 #[test]
 #[ignore = "needs a server"]
 fn locking_the_vault_ends_a_synchronization() {
