@@ -2,7 +2,7 @@
 
 A vault is one SQLite file, `vault.db`, in the Kryv folder (`%LOCALAPPDATA%\Kryv`, or `KRYV_HOME`).
 A backup made with `kryv export` or the application is the same format with the device-specific
-tables emptied. This document describes format version 1, schema version 3.
+tables emptied. This document describes format version 1, schema version 4.
 
 ## File
 
@@ -17,9 +17,10 @@ tables emptied. This document describes format version 1, schema version 3.
   migrations never change. Every format change comes with a fixture of the previous format and a test
   that opens it (`crates/kryv-vault/tests/fixtures`).
 - Opening a vault applies the pending migrations, before it is unlocked, in one transaction: a failure or a
-  crash leaves either the old format or the new one, with every record. There is no way back and no copy
-  of the old format is made, so an older build refuses the vault from then on. To keep that option, copy
-  `vault.db` with Kryv closed before updating.
+  crash leaves either the old format or the new one, with every record. Before that, Kryv
+  writes a complete copy of the vault next to it, `before-format-VERSION-TIME.db`, and changes nothing if
+  it cannot. An older build refuses the new format but opens that copy. It opens with the password of
+  that day, so delete it when you no longer need it; `kryv doctor` mentions it.
 
 ## Keys
 
@@ -30,6 +31,11 @@ tables emptied. This document describes format version 1, schema version 3.
 | Recovery key | 32 random bytes, shown once | HKDF-SHA256 with `kryv/v1/recovery-kek` wraps the vault key |
 | Record key | HKDF-SHA256(vault key, `kryv/v1/records`) | Encrypts every record |
 | Index key | HKDF-SHA256(vault key, `kryv/v1/blind-index`) | HMAC-SHA256 blind indexes |
+| Secret Key | 16 random bytes, only with an account | Mixed into the key of the copy on the server |
+| Server key | HKDF-SHA256(Argon2id(password), salt = Secret Key, `kryv/v1/sync-kek`) | Wraps the copy of the vault key on the server |
+| Sent record key | HKDF-SHA256(vault key, `kryv/v1/sync-records`) | Encrypts what is sent |
+| Chain key | HKDF-SHA256(vault key, `kryv/v1/sync-chain`) | HMAC-SHA256 of each link |
+| Id key | HKDF-SHA256(vault key, `kryv/v1/sync-ids`) | HMAC-SHA256 of the ids that the server sees |
 
 `kdf_params` is 30 bytes: version `1`, a reserved `0`, then memory in KiB, passes and lanes as
 little-endian `u32`, then a 16-byte salt. Accepted costs are 64 MiB to 1 GiB, 3 to 64 passes and 1
@@ -65,6 +71,9 @@ fields in increasing tag order. Unknown tags are an error, so a newer field need
 | `env_file_state` | No | Digest of a file as Kryv last wrote it on one device |
 | `scan_root` | No | Folders that the application watches |
 | `audit_event` | No | What happened, without values |
+| `sync_account` | No | The account, its session, the Secret Key and the last link, all encrypted |
+| `sync_state` | No | Revision of each record that the server has |
+| `sync_conflict` | No | The value of this device for a variable that another one changed too |
 
 Ids are random 16-byte values, and timestamps are Unix milliseconds. A backup is written with
 `VACUUM INTO`, emptied of the device tables and switched to `journal_mode=DELETE`, so that it is one
@@ -78,3 +87,23 @@ export.
 of the session, under associated data `kryv/v1/session || wrapped_vk`. The session key is kept in
 Windows Credential Manager as `Kryv/session/<device id>`, for the logon session only. Locking deletes
 both. The device id is in the `device` file.
+
+## What is sent to a server
+
+Only with an account. Integers are little-endian, and hashes are SHA-256.
+
+**Wrapped keys**, 178 bytes: version `1`, a byte that says whether a Secret Key is needed, `kdf_params` with
+its own salt, the vault key under the server key, and the copy under the recovery key. The associated data of
+the first one is `kryv/v1/wrap/server`, that byte, `kdf_params`, the other copy and the id of the account. So a
+server cannot lower the cost, say that no Secret Key is needed or mix copies: it only makes them fail.
+
+**Record.** The plaintext has the fields of any other record: type, id, project, parent, date, contents, and
+zeros up to a multiple of 256 bytes. The contents are those of the local record. The associated data is
+`sync_record`, the id that the server sees, the revision in the server, the account, the project that the
+server sees and the flags. That id is the first 16 bytes of HMAC-SHA256(id key, type || id).
+
+**Link.** `KL`, version `1`, account (16), number (8), hash of the previous link (32), device (16), date (8) and
+count (4), and for each record its id (16), project (16), revision (8), flags (1) and the hash of its encrypted
+contents (32). The flags are deleted `1`, previous value `2` and removed from the server `4`. The code of a link
+is its HMAC-SHA256 under the chain key, and its hash is that of the link followed by its code. The first one
+follows 32 zeros.

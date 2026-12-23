@@ -64,6 +64,24 @@ cargo build -p kryv-app --example path_entry
 powershell -ExecutionPolicy Bypass -File app\installer\tests\command.ps1 -Makensis PATH -Program target\debug\examples\path_entry.exe
 ```
 
+## Tests with a server
+
+The tests of synchronization that need a real server are ignored by default. They run against a copy of the
+server on this computer, with a simulated GitHub and a database that disappears. In the repository of the
+server, start it:
+
+```sh
+./mvnw test-compile exec:java     # http://localhost:8080
+```
+
+Then, here:
+
+```sh
+KRYV_TEST_SERVER=http://localhost:8080 cargo test --workspace --all-features --locked -- --include-ignored
+```
+
+They create their own accounts and use temporary folders.
+
 ## Slow tests and fuzzing
 
 A workflow that is started by hand, `.github/workflows/slow.yml`, runs the encryption and payload
@@ -78,7 +96,9 @@ The fuzz targets cover the env file parser (`dotenv`), changing the values of a 
 payload decoder (`payload`), opening a backup up to the password (`backup`), the files that identify a
 project (`signals`), remote URLs (`remote`), the settings of a repository (`settings`), the rules of an
 example file (`example`), writing a value in other formats and finding it in a repository (`values`), and
-the text of `PATH` that the installer changes (`path`). They use a pinned nightly toolchain. On Windows, run them from a Developer PowerShell,
+the text of `PATH` that the installer changes (`path`). Four more read what comes from a server or from
+the browser: the answers (`answer`), the links and records (`link`), the wrapped keys (`keys`) and the return
+of a sign-in (`callback`). They use a pinned nightly toolchain. On Windows, run them from a Developer PowerShell,
 which puts the sanitizer library in `PATH`:
 
 ```sh

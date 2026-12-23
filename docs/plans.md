@@ -1,8 +1,8 @@
 # Plans
 
-This is a proposal. There is no server, no account and no payment yet, and nothing in Kryv enforces or
-checks a plan. [Architecture](architecture.md#phase-4-accounts-and-synchronization) describes the server
-that the plans are about.
+The server enforces the limits of the free and Pro plans, and the local vault has none. There is no public
+server and no way to pay: the plan of an account is a column in its database.
+[Architecture](architecture.md#accounts-and-synchronization) describes how synchronization works.
 
 ## The rule
 
@@ -23,16 +23,15 @@ Three more rules follow from holding somebody's secrets:
 - No security feature is paid. Encryption, passkeys, the Secret Key, the list of devices and revoking one
   are the same for everybody.
 
-## Proposed split
+## Plans
 
-| | Local | Free account | Paid |
+| | Without an account | Free | Pro |
 | --- | --- | --- | --- |
 | Local vault, projects and history | Unlimited | Unlimited | Unlimited |
 | Projects that synchronize | – | 5 | 100 |
-| Devices | – | 2 | 10 |
+| Devices | – | 2 | 20 |
 | Previous values on the server | – | 30 days | 1 year |
-| Record of access to the account | – | 7 days | 1 year |
-| Shared projects | – | – | Later, per member |
+| Shared projects | – | – | Not decided |
 | Support | Public issues | Public issues | Email, with a target time |
 
 ## Why each limit
@@ -48,22 +47,21 @@ is. The costs are operating the service, its backups, its security and answering
 | Projects | Separates trying it or keeping personal projects from depending on it for work. Five cover the projects that somebody has in hand at one time. | Value |
 | Devices | Each one is a key to watch over, a connection that waits for changes and most of the requests. Two cover a desktop and a laptop. | Cost and value |
 | Previous values | The only data that grows forever and that backups multiply. Thirty days are enough to undo a mistake; a year is for looking back. | Cost and value |
-| Record of access | Grows with every request, and mostly matters to whoever has to account for access. | Cost and value |
 | Shared projects | Needs a key for each member, invitations, removing people and support when it goes wrong. It is the most work, and the clearest value for a company. | Cost and value |
 | Support | The time of a person, the largest cost of all. | Cost |
 
-100 projects are proposed instead of 30, because going from 30 to 100 costs almost nothing and
+Pro has 100 projects instead of 30, because going from 30 to 100 costs almost nothing and
 someone who pays should not have to choose which projects to leave out. The limit is there to stop the
 service from being used as general storage.
 
-Two technical limits are the same for every plan and stop abuse, not use: 64 KiB for each record and a
-rate of requests for each device.
+Two technical limits are the same for every plan and stop abuse, not use: 256 KiB for each
+encrypted record, and a rate of requests for each device.
 
 ### Devices when a computer is lost
 
 A limit of two devices must not get in the way of the main use, which is recovering a computer that was
-formatted. Signing in on a new one when there is no room offers to revoke an old one there and then. A
-device that has not connected for 90 days does not count.
+formatted. Signing in on a new one when there is no room offers to replace an old one there and
+then.
 
 ## Rejected
 
@@ -82,15 +80,15 @@ device that has not connected for 90 days does not count.
 ## In the code
 
 `kryv_core::Entitlements` holds the plan, the limits of projects and devices, and the days of history. Its
-default is `Local`, with everything unlimited, and it is what every build uses today.
+default is `Local`, with everything unlimited.
 
-The synchronization client will fill it with what `GET /v1/account` returns and use it only to explain a
-limit before the user reaches it. The server checks every limit by itself, whatever the client says. A
+With an account, it has what `GET /v1/account` returned the last time, and it is used only to explain a
+limit. The server checks every limit by itself, whatever the client says. A
 client never works out limits from the name of a plan, so they can change without a new version.
 
 ## To decide
 
 - The price, and whether it is per person or per year only.
 - Whether people who study or maintain open source projects get the paid plan for free.
-- Whether the server will also be open, for those who want to run their own. The limits would then be
-  those of the hosted service only.
+- Whether a server that somebody runs for themselves should have limits. Its license is AGPL-3.0, so they
+  can be removed anyway.

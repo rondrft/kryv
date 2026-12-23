@@ -9,6 +9,12 @@ allow = ["MIT", "Apache-2.0"]
 exceptions = [
   # Reads its tables of identifiers from the Unicode database.
   { allow = ["Unicode-3.0"], crate = "unicode-ident" },
+  # Signatures of the devices of an account; used unmodified.
+  { allow = ["BSD-3-Clause"], crate = "ed25519-dalek" },
+  # Arithmetic of ed25519-dalek; used unmodified.
+  { allow = ["BSD-3-Clause"], crate = "curve25519-dalek" },
+  # Comparisons that take constant time; used unmodified.
+  { allow = ["BSD-3-Clause"], crate = "subtle" },
   # The rest comes with the desktop application. The crates that touch keys stay out of it: they are
   # checked with deny-vault.toml.
   # Tauri parses HTML with it; used unmodified.

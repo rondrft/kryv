@@ -80,6 +80,38 @@ control the session of a user whose vault is unlocked.
 - **Files that are not vaults.** Kryv reads the first 100 bytes before giving a file to SQLite. If
   they do not identify a vault, it refuses the file and creates nothing next to it.
 
+### With an account
+
+An account is optional. Without one, no network code runs. With one, the server is an attacker too: it may read
+everything that it stores, and answer anything.
+
+- **A stolen or curious server.** It has encrypted records and the vault key wrapped by the password and the
+  Secret Key, 128 random bits that never leave the computers of the user, so passwords cannot be tried on it.
+  Without a Secret Key, which the user has to choose, only the password protects it. Names, paths, remotes and
+  values are never sent in clear.
+- **A server that lies.** Forged, changed, swapped, repeated, reordered or missing changes, and an older state
+  than the one already seen, stop the synchronization without touching the vault. A lower password cost or a
+  copy that claims to need no Secret Key does not open. Its answers have a limit of size and time, and it
+  cannot send the program to another address.
+- **Stolen tokens.** Each request is signed with a key that Windows protects for the user, so a token alone is
+  worth nothing. Copying the data folder to another computer does not copy the device.
+- **Signing in.** It happens in the browser of the system, returns only to `127.0.0.1`, and what returns is
+  worth nothing to another program. The server asks to confirm which computer is connected.
+- **Losing GitHub.** Whoever takes that account gets ciphertext, and may delete it or remove devices. They
+  cannot read anything, and the local vaults stay.
+- **Two computers that change the same variable.** Both values are kept, and the user chooses.
+
+What remains:
+
+- **Revoked devices keep what they had**, including the vault key. Values that they could read have to be
+  changed where they are used.
+- **A new computer cannot know that it was given an old state.** It shows the date of the last change.
+- **Previous values can be hidden by the server**, because it forgets them after the time of the plan.
+- **Metadata.** The server sees the user name and id of GitHub, the names of the computers, how many projects
+  and records there are, their sizes, when they change and the address of each connection.
+- **The recovery kit and the Secret Key** are readable by whoever opens the file or sees the screen. The
+  Secret Key is also in the vault, encrypted, to show it again.
+
 ### Not protected
 
 - **Programs running as the user.** While the vault is unlocked, the vault key is on disk,
@@ -93,7 +125,7 @@ control the session of a user whose vault is unlocked.
 - **Files and variables once delivered.** Env files written by `pull` are plain text, and the
   programs started by `run` can read, log or pass on their variables. If Kryv stops in the middle
   of writing a file, a `.env.kryv-…` copy, readable only by the user, can stay next to it.
-- **Rollback.** Replacing the vault, or a single row, with an older valid copy is not detected.
+- **Rollback.** Replacing the local vault, or a single row, with an older valid copy is not detected.
   Neither is changing the order of the earlier values of a variable, so restoring a deleted project
   could bring back an older value.
 - **Removal.** Deleting rows, including audit events, is not detected. Altering a blind index
