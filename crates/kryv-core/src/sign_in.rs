@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use kryv_crypto::{DeviceKey, RecoveryKey, SecretKey, ServerKeys};
 use kryv_sync::{AccountInfo, Cancel, Login, Provider, Server, SignedIn};
-use kryv_vault::{Account, LockedVault, Session, Vault};
+use kryv_vault::{Account, Distrust, LockedVault, Session, Vault};
 use secrecy::SecretString;
 
 use crate::account::{limits, new_secret_key, read_keys, unix_ms};
@@ -231,16 +231,19 @@ impl Kryv {
             true => Some(self.peek()?.0.vault),
             false => None,
         };
-        let Some((_, keys)) = &access.keys else {
-            return match vault {
-                Some(_) => Ok(NextStep::TurnOn),
-                None => Err(Error::EmptyAccount),
-            };
-        };
         let account = vault.as_ref().map(Vault::sync_account).transpose()?;
         let is_known = account.flatten().is_some_and(|account| {
             account.id == access.info.id && account.server == access.server.as_str()
         });
+        let Some((_, keys)) = &access.keys else {
+            return match vault {
+                // It had the vault. Starting again would forget what this computer has seen, which is
+                // what notices a server that goes back.
+                Some(_) if is_known => Err(kryv_vault::Error::from(Distrust::Rollback).into()),
+                Some(_) => Ok(NextStep::TurnOn),
+                None => Err(Error::EmptyAccount),
+            };
+        };
         if is_known {
             return Ok(NextStep::Reconnect);
         }

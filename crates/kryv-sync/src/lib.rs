@@ -15,6 +15,8 @@ mod wire;
 
 pub use client::{Client, Tokens};
 pub use error::{Error, Result};
+#[cfg(fuzzing)]
+pub use login::fuzz_callback;
 pub use login::{Cancel, Login, Provider, SignedIn};
 pub use server::Server;
 pub use transport::{HttpTransport, Request, Response, Transport};

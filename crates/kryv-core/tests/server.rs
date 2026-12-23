@@ -840,3 +840,39 @@ fn the_ways_to_sign_in_are_managed_and_never_run_out() {
     let result = one.kryv.remove_passkey(&mut workspace, &[7; 16]);
     assert!(matches!(result, Err(Error::Sync(SyncError::NotFound))));
 }
+
+/// Starting again as if nothing had happened would hide it from the user.
+#[test]
+#[ignore = "needs a server"]
+fn an_account_that_claims_to_be_empty_is_not_filled_again() {
+    let (one, _, user, _) = two();
+    one.kryv.sign_out(&mut one.open()).unwrap();
+    one.spy.tamper(|request, response| {
+        if request.url.ends_with("/v1/keys") {
+            response.status = 404;
+            response.body = br#"{"error":"not_found"}"#.to_vec();
+        }
+    });
+    let access = one.sign_in(&user);
+    assert!(matches!(
+        one.kryv.next_step(&access),
+        Err(Error::Vault(VaultError::Untrusted(Distrust::Rollback)))
+    ));
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn locking_the_vault_ends_a_synchronization() {
+    let (one, ..) = two();
+    one.set("carrito", "KEY", "new");
+    let session = one.dir.path().join("home").join("session");
+    let mut workspace = one.open();
+    one.spy.tamper(move |_, _| {
+        // Another program can also do it.
+        let _ = fs::remove_file(&session);
+    });
+    let before = one.spy.sent.lock().unwrap().len();
+    let result = one.kryv.sync(&mut workspace);
+    assert!(matches!(result, Err(Error::Locked)), "{result:?}");
+    assert_eq!(one.spy.sent.lock().unwrap().len(), before + 1);
+}

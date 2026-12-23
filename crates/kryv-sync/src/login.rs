@@ -281,6 +281,15 @@ fn parse_callback(target: &str, state: &str) -> Option<Result<Zeroizing<String>>
     }
 }
 
+/// Feeds arbitrary text to the reader of what the browser brings. Only exists in fuzzing builds.
+#[cfg(fuzzing)]
+pub fn fuzz_callback(target: &str) {
+    if let Some(Ok(code)) = parse_callback(target, "fake") {
+        assert!(target.contains("state=fake") && target.contains(code.as_str()));
+    }
+    assert!(!device_name(target).is_empty());
+}
+
 /// What the server accepts as a name.
 fn device_name(name: &str) -> String {
     let mut length = 0;
