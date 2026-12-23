@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::fs::{File, TryLockError};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,7 @@ use kryv_sync::{AccountInfo, Client, Server, Tokens, Transport};
 use kryv_vault::{Account, Batch, ProjectId, Session, SyncConflict, VariableData, VariableId};
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::home::now_ms;
+use crate::home::{SESSION_FILE, now_ms};
 use crate::{
     Credential, Entitlements, Error, Kryv, Limit, Plan, Result, Workspace, password_strength,
 };
@@ -118,6 +118,7 @@ pub(crate) struct Online<'a> {
     workspace: &'a mut Workspace,
     pub(crate) client: Client,
     pub(crate) account: Account,
+    session: PathBuf,
     _lock: File,
 }
 
@@ -178,6 +179,7 @@ impl Kryv {
             client: Client::new(server, self.transport.clone(), key, tokens),
             workspace,
             account,
+            session: self.home().join(SESSION_FILE),
             _lock: lock,
         })
     }
@@ -296,6 +298,10 @@ impl Online<'_> {
         &mut self,
         request: impl Fn(&Client) -> kryv_sync::Result<T>,
     ) -> Result<T> {
+        // Locking the vault also ends what is using it.
+        if !self.session.exists() {
+            return Err(Error::Locked);
+        }
         let is_ending = self.client.tokens().access_until < unix_ms() + RENEW_BEFORE;
         if is_ending {
             self.renew()?;

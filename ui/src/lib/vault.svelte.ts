@@ -1,14 +1,15 @@
 import { flushSync } from "svelte";
 import { listen } from "@tauri-apps/api/event";
-import { api, asFailure, type Detection, type Failure, type Project } from "./api";
+import { api, asFailure, type Account, type Detection, type Failure, type Project } from "./api";
 import { transition } from "./motion";
 
 /** Why the vault file cannot be opened at all. */
 type Refusal = "newerVault" | "notAVault";
 
 export type Screen =
-  | { name: "loading" | "create" | "unlock" | Refusal | "projects" | "security" }
+  | { name: "loading" | "create" | "unlock" | Refusal | "projects" | "security" | "account" | "signIn" }
   | { name: "recoveryKey"; key: string }
+  | { name: "secretKey"; key: string; next: Screen }
   | { name: "detail"; project: string }
   | { name: "restore"; step: "backup" | "match"; isFresh: boolean };
 
@@ -22,6 +23,7 @@ class Vault {
   isConcealed = $state(false);
   projects = $state.raw<Project[]>([]);
   detections = $state.raw<Detection[]>([]);
+  account = $state.raw<Account | null>(null);
   notice = $state.raw<{ text: string; isError: boolean } | null>(null);
   /** When the vault locks itself, on the clock of `performance.now()`. */
   deadline = $state(0);
@@ -48,6 +50,8 @@ class Vault {
       name === "projects" ||
       name === "detail" ||
       name === "security" ||
+      name === "account" ||
+      name === "secretKey" ||
       (this.screen.name === "restore" && this.screen.step === "match")
     );
   }
@@ -57,6 +61,7 @@ class Vault {
       listen("vault-locked", () => this.locked()),
       listen("projects-changed", () => this.refresh()),
       listen("detection", () => this.refresh()),
+      listen("synchronized", () => this.refresh()),
     ]);
     for (const type of ["pointerdown", "keydown", "wheel"]) {
       addEventListener(type, () => this.#touch(), { passive: true });
@@ -94,7 +99,7 @@ class Vault {
   async refresh() {
     if (!this.isOpen || document.hidden) return;
     await this.attempt(async () => {
-      this.projects = await api.listProjects();
+      [this.projects, this.account] = await Promise.all([api.listProjects(), api.account()]);
       this.version += 1;
     });
     // Not waited for: with many repositories in the watched folders it takes longer.
@@ -129,6 +134,7 @@ class Vault {
     this.#show({ name }, () => {
       this.projects = [];
       this.detections = [];
+      this.account = null;
       this.isConcealed = false;
     });
   }
@@ -148,7 +154,7 @@ class Vault {
       return await action();
     } catch (error) {
       const failure = asFailure(error);
-      if (handle(failure)) return undefined;
+      if (handle(failure) || failure.kind === "cancelled") return undefined;
       if (failure.kind === "locked") {
         this.locked();
       } else {

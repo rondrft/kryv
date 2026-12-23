@@ -46,6 +46,24 @@
     "allow-restore-backup",
     "allow-restore-matches",
     "allow-load-projects",
-    "allow-export-backup"
+    "allow-export-backup",
+    "allow-account",
+    "allow-sign-in",
+    "allow-cancel-sign-in",
+    "allow-replace-device",
+    "allow-turn-on-sync",
+    "allow-join-account",
+    "allow-save-kit",
+    "allow-forget-new-key",
+    "allow-change-secret-key",
+    "allow-synchronize",
+    "allow-devices",
+    "allow-revoke-device",
+    "allow-sign-out",
+    "allow-delete-account",
+    "allow-set-synchronized",
+    "allow-conflicts",
+    "allow-reveal-conflict",
+    "allow-resolve-conflict"
   ]
 }

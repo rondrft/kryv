@@ -52,7 +52,7 @@ impl Context<'_> {
             ))?;
         let name = options.name.clone().unwrap_or_else(computer_name);
         let sign_in = self.kryv.sign_in(&server, options.method.into(), &name)?;
-        let access = self.finish_in_browser(sign_in)?;
+        let mut access = self.finish_in_browser(sign_in)?;
         self.say(&format!(
             "Signed in as {} on {}.",
             access.login(),
@@ -60,7 +60,9 @@ impl Context<'_> {
         ));
         match (self.kryv.next_step(&access)?, &mut workspace) {
             (NextStep::Reconnect, Some(workspace)) => self.kryv.reconnect(workspace, access)?,
-            (NextStep::TurnOn, Some(workspace)) => self.turn_on(workspace, access, options)?,
+            (NextStep::TurnOn, Some(workspace)) => {
+                self.turn_on(workspace, &mut access, options)?;
+            }
             (
                 NextStep::Join {
                     needs_secret_key,
@@ -70,7 +72,7 @@ impl Context<'_> {
             ) => {
                 // The new vault cannot take the place of one that is open.
                 workspace = None;
-                self.join(access, needs_secret_key, replaces, options)?;
+                self.join(&mut access, needs_secret_key, replaces, options)?;
             }
             (_, None) => return Err(Error::NoVault.into()),
         }
@@ -121,7 +123,7 @@ impl Context<'_> {
     fn turn_on(
         &mut self,
         workspace: &mut Workspace,
-        access: Access,
+        access: &mut Access,
         options: &LoginOptions,
     ) -> Result<()> {
         self.say(&format!(
@@ -173,7 +175,7 @@ impl Context<'_> {
     /// Brings the vault of the account here.
     fn join(
         &mut self,
-        access: Access,
+        access: &mut Access,
         needs_secret_key: bool,
         replaces: bool,
         options: &LoginOptions,

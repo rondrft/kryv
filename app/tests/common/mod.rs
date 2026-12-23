@@ -69,13 +69,25 @@ pub struct Machine {
 
 /// A machine without a vault, whose sessions last `session`.
 pub fn machine(session: Duration) -> Machine {
+    let no_browser = |url: &str| panic!("something opened {url}");
+    custom_machine(session, no_browser, |kryv| kryv)
+}
+
+/// The same, with another browser or another network.
+pub fn custom_machine(
+    session: Duration,
+    browse: impl Fn(&str) -> io::Result<()> + Send + Sync + 'static,
+    configure: impl FnOnce(Kryv) -> Kryv,
+) -> Machine {
     let dir = tempfile::tempdir().unwrap();
     let store = MemoryStore::default();
     let (sender, events) = channel();
     let kryv = Kryv::new(dir.path().join("home"), Box::new(store.clone()));
-    let app = App::new(kryv.with_session_length(session), move |event| {
+    let kryv = configure(kryv.with_session_length(session));
+    let notify = move |event| {
         let _ = sender.send(event);
-    });
+    };
+    let app = App::with_browser(kryv, notify, browse);
     Machine {
         dir,
         store,

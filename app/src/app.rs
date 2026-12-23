@@ -1,4 +1,7 @@
+mod account;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
@@ -10,7 +13,6 @@ use kryv_core::{
 };
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::auto_lock::AutoLock;
 use crate::clipboard::{self, CopiedValue};
 use crate::error::{Failure, Kind, Result};
 use crate::input::{Mode, Proof};
@@ -18,6 +20,8 @@ use crate::output::{
     Added, ChangeView, ComparisonView, DetailView, DetectionView, FolderView, LeaksView, Loaded,
     MatchView, Named, ProjectView, StrengthView, VaultState, VersionView, changes, shown, signal,
 };
+use crate::timer::Timer;
+use account::AccountState;
 
 /// How deep a watched folder is searched for projects.
 const DEPTH: u32 = 3;
@@ -36,20 +40,26 @@ pub enum Event {
     Changed,
     /// Projects with these names appeared in the watched folders.
     Detected(Vec<String>),
+    /// A synchronization ended, well or not.
+    Synchronized,
 }
+
+type Browse = Box<dyn Fn(&str) -> io::Result<()> + Send + Sync>;
 
 /// The logic behind the commands. It keeps no vault key: every operation opens the vault with
 /// the session and closes it again, so there is nothing to erase when the session ends.
 pub struct App {
     inner: Mutex<Inner>,
-    auto_lock: AutoLock,
+    auto_lock: Timer,
+    auto_sync: Timer,
     copied: CopiedValue,
     notify: Box<dyn Fn(Event) + Send + Sync>,
+    browse: Browse,
     this: Weak<Self>,
 }
 
 struct Inner {
-    kryv: Kryv,
+    kryv: Arc<Kryv>,
     /// Changes that the user is reviewing.
     reviews: HashMap<ProjectId, Review>,
     /// Folders offered to the interface, which only sees their tokens.
@@ -63,14 +73,24 @@ struct Inner {
     /// Lets the user choose a new password right after using the recovery key.
     recovery: Option<RecoveryKey>,
     watcher: Option<Watcher>,
+    account: AccountState,
 }
 
 impl App {
     /// Starts the automatic lock. `notify` receives the events.
     pub fn new(kryv: Kryv, notify: impl Fn(Event) + Send + Sync + 'static) -> Arc<Self> {
+        Self::with_browser(kryv, notify, kryv_platform::open_in_browser)
+    }
+
+    /// The same, but `browse` opens the pages. Only tests need it.
+    pub fn with_browser(
+        kryv: Kryv,
+        notify: impl Fn(Event) + Send + Sync + 'static,
+        browse: impl Fn(&str) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Arc<Self> {
         let app = Arc::new_cyclic(|this| Self {
             inner: Mutex::new(Inner {
-                kryv,
+                kryv: Arc::new(kryv),
                 reviews: HashMap::new(),
                 folders: BTreeMap::new(),
                 next_token: 1,
@@ -80,20 +100,27 @@ impl App {
                 edit: None,
                 recovery: None,
                 watcher: None,
+                account: AccountState::default(),
             }),
-            auto_lock: AutoLock::default(),
+            auto_lock: Timer::default(),
+            auto_sync: Timer::default(),
             copied: CopiedValue::default(),
             notify: Box::new(notify),
+            browse: Box::new(browse),
             this: Weak::clone(this),
         });
         let this = Arc::downgrade(&app);
         app.auto_lock.spawn(move || this.upgrade()?.expire());
+        let this = Arc::downgrade(&app);
+        app.auto_sync
+            .spawn(move || this.upgrade()?.synchronize_quietly());
         app
     }
 
     /// Says which screen to show. Does not count as activity.
     pub fn vault_state(&self) -> Result<VaultState> {
         let mut inner = self.inner();
+        let exists = inner.kryv.exists()?;
         let remaining = match inner.kryv.peek() {
             Ok((_, remaining)) => Some(remaining),
             Err(Error::NoVault | Error::Locked | Error::SessionExpired) => None,
@@ -105,12 +132,15 @@ impl App {
                 // The vault may have been unlocked from the command line.
                 if inner.watcher.is_none() {
                     self.watch(&mut inner)?;
+                    self.sync_soon();
                 }
             }
+            // Without a vault, the user may be signing in to bring one.
+            None if !exists => self.forget_vault(&mut inner),
             None => self.forget(&mut inner),
         }
         Ok(VaultState {
-            exists: inner.kryv.exists()?,
+            exists,
             unlocked: remaining.is_some(),
             remaining: remaining.unwrap_or_default().as_secs(),
         })
@@ -142,6 +172,7 @@ impl App {
             Proof::RecentRecovery => return Err(Failure::invalid("credential")),
         }
         self.auto_lock.start(inner.kryv.session_length());
+        self.sync_soon();
         self.watch(&mut inner)
     }
 
@@ -183,6 +214,7 @@ impl App {
         inner.recovery = None;
         if inner.kryv.peek().is_ok() {
             self.auto_lock.start(inner.kryv.session_length());
+            self.sync_soon();
         }
         Ok(old_key == OldKey::Erased)
     }
@@ -223,6 +255,7 @@ impl App {
         }
         match workspace.add_project(&found, None) {
             Ok(project) => {
+                self.sync_soon();
                 self.watch(&mut inner)?;
                 Ok(Added::Project {
                     id: project.id.to_string(),
@@ -254,6 +287,7 @@ impl App {
         let found = inner.offered(token)?;
         let project = self.open(&inner)?.create_project(&found, None)?;
         self.watch(&mut inner)?;
+        self.sync_soon();
         Ok(Added::Project {
             id: project.id.to_string(),
         })
@@ -296,6 +330,7 @@ impl App {
         workspace.push(&plan)?;
         // Undoing it would take back a part of what was saved now.
         inner.edit = None;
+        self.sync_soon();
         Ok(())
     }
 
@@ -314,7 +349,9 @@ impl App {
             Mode::Files => Delivery::Files,
             Mode::Run => Delivery::Run,
         };
-        Ok(self.open(&self.inner())?.set_delivery(id, delivery)?)
+        self.open(&self.inner())?.set_delivery(id, delivery)?;
+        self.sync_soon();
+        Ok(())
     }
 
     /// Adds a variable to a file of the vault.
@@ -335,6 +372,7 @@ impl App {
             .open(&inner)?
             .add_variable(file, key, value, description)?;
         inner.edit = Some(edit);
+        self.sync_soon();
         Ok(())
     }
 
@@ -354,6 +392,7 @@ impl App {
             .edit_variable(id, rev, value, description)?;
         if edit.is_some() {
             inner.edit = edit;
+            self.sync_soon();
         }
         Ok(())
     }
@@ -364,6 +403,7 @@ impl App {
         let mut inner = self.inner();
         let edit = self.open(&inner)?.delete_variable(id, rev)?;
         inner.edit = Some(edit);
+        self.sync_soon();
         Ok(())
     }
 
@@ -374,7 +414,9 @@ impl App {
         let mut workspace = self.open(&inner)?;
         let edit = inner.edit.take_if(|edit| edit.project == id);
         // Taken even if it fails, because it would fail again.
-        Ok(workspace.undo(&edit.ok_or_else(Failure::stale)?)?)
+        workspace.undo(&edit.ok_or_else(Failure::stale)?)?;
+        self.sync_soon();
+        Ok(())
     }
 
     /// Returns one value for the user to see.
@@ -409,6 +451,7 @@ impl App {
         let is_changed = edit.is_some();
         if is_changed {
             inner.edit = edit;
+            self.sync_soon();
         }
         Ok(is_changed)
     }
@@ -615,7 +658,13 @@ impl App {
     }
 
     fn forget(&self, inner: &mut Inner) {
+        self.forget_vault(inner);
+        self.abandon(inner);
+    }
+
+    fn forget_vault(&self, inner: &mut Inner) {
         self.auto_lock.stop();
+        self.auto_sync.stop();
         self.copied.clear();
         inner.reviews.clear();
         inner.folders.clear();

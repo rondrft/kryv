@@ -20,7 +20,7 @@ const SESSION: Duration = Duration::from_secs(15 * 60);
 const MIN_PASSWORD: usize = 12;
 
 const VAULT: &str = "vault.db";
-const SESSION_FILE: &str = "session";
+pub(crate) const SESSION_FILE: &str = "session";
 const DEVICE_FILE: &str = "device";
 
 /// Where the key of an unlocked session is kept, apart from the session itself.

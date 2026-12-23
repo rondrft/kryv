@@ -1,13 +1,15 @@
-//! What the interface receives. Only [`crate::App::reveal_value`],
-//! [`crate::App::reveal_version`] and [`crate::App::create_vault`] return secrets, and they return a
-//! single one.
+//! What the interface receives. Secrets travel only as [`Revealed`], one at a time, when the user
+//! asks to see one or a new key has to be shown.
 
 use kryv_core::{
-    Comparison, Delivery, Detail, Edit, EditKind, ExampleReport, FileState, LeakReport, PushPlan,
-    Signal, Status, Strength, Summary, display_text,
+    AccountStatus, Comparison, Conflict, Delivery, Detail, Device, Edit, EditKind, ExampleReport,
+    FileState, Joined, LeakReport, Limit, Plan, ProjectSync, PushPlan, Signal, Status, Strength,
+    Summary, SyncReport, display_text,
 };
-use serde::Serialize;
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Serialize, Serializer};
 
+use crate::error::Failure;
 use crate::input::Mode;
 
 #[derive(Debug, Serialize)]
@@ -429,5 +431,227 @@ mod tests {
     fn names_are_cleaned_before_they_reach_the_page() {
         let names = ["KEY".to_owned(), "a\u{202e}\nb".to_owned()];
         assert_eq!(shown(&names), ["KEY", "a\u{fffd}\u{fffd}b"]);
+    }
+}
+
+/// The account of the vault, as this computer knows it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountView {
+    pub server: String,
+    pub login: String,
+    pub is_signed_in: bool,
+    pub has_secret_key: bool,
+    pub is_password_pending: bool,
+    /// Whether another computer changed the password first, so the one of here is not the one of the
+    /// account.
+    pub is_password_elsewhere: bool,
+    pub last_sync: Option<i64>,
+    pub last_change: Option<LastSyncedChange>,
+    pub is_free: bool,
+    /// Missing if there is no limit.
+    pub most_projects: Option<u32>,
+    pub most_devices: Option<u32>,
+    pub history_days: Option<u32>,
+    pub projects: Vec<SyncedProject>,
+    pub pending: usize,
+    pub conflicts: usize,
+    /// Projects that the plan has no room for.
+    pub left_out: Vec<String>,
+    /// Whether the account has no space left.
+    pub is_full: bool,
+    /// What does not fit in one record.
+    pub too_large: Vec<TooLarge>,
+    /// Why the last synchronization failed.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastSyncedChange {
+    pub at: i64,
+    pub is_here: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TooLarge {
+    pub project: String,
+    pub what: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SyncedProject {
+    pub id: String,
+    pub name: String,
+    /// One of `synced`, `pending`, `new`, `excluded`.
+    pub state: &'static str,
+}
+
+impl AccountView {
+    pub fn new(
+        status: AccountStatus,
+        report: Option<&SyncReport>,
+        problem: Option<String>,
+    ) -> Self {
+        let most = |limit| match limit {
+            Limit::Unlimited => None,
+            Limit::AtMost(most) => Some(most),
+        };
+        let plan = status.entitlements;
+        let left_out = report.map(|it| it.left_out.as_slice()).unwrap_or_default();
+        let projects = status.projects.into_iter().map(|(id, name, state)| {
+            let state = match state {
+                ProjectSync::Synced => "synced",
+                ProjectSync::Pending => "pending",
+                ProjectSync::New => "new",
+                ProjectSync::Excluded => "excluded",
+            };
+            SyncedProject {
+                id: id.to_string(),
+                name: display_text(&name),
+                state,
+            }
+        });
+        let too_large = status.too_large.iter().map(|(project, what)| TooLarge {
+            project: display_text(project),
+            what: display_text(what),
+        });
+        Self {
+            server: display_text(&status.server),
+            login: display_text(&status.login),
+            is_signed_in: status.is_signed_in,
+            has_secret_key: status.has_secret_key,
+            is_password_pending: status.is_password_pending,
+            is_password_elsewhere: report.is_some_and(|it| it.is_password_elsewhere),
+            last_sync: status.last_sync,
+            last_change: status
+                .last_change
+                .map(|(at, is_here)| LastSyncedChange { at, is_here }),
+            is_free: plan.plan == Plan::Free,
+            most_projects: most(plan.projects),
+            most_devices: most(plan.devices),
+            history_days: most(plan.history_days),
+            projects: projects.collect(),
+            pending: status.pending,
+            conflicts: status.conflicts,
+            left_out: left_out.iter().map(|name| display_text(name)).collect(),
+            is_full: report.is_some_and(|it| it.is_full),
+            too_large: too_large.collect(),
+            problem,
+        }
+    }
+}
+
+/// What the user has to do after signing in.
+#[derive(Debug, Serialize)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind"
+)]
+pub enum NextView {
+    /// Nothing: this vault continues with its account.
+    Connected,
+    /// The plan has no room for this computer unless another one leaves.
+    Full { most: u32, devices: Vec<DeviceView> },
+    /// The account has no vault, so it would keep this one.
+    TurnOn { server: String, login: String },
+    /// The account has a vault, to bring here.
+    Join {
+        server: String,
+        login: String,
+        needs_secret_key: bool,
+        replaces: bool,
+    },
+}
+
+impl NextView {
+    pub fn full(most: u32, devices: Vec<Device>) -> Self {
+        let devices = devices.into_iter().map(|device| DeviceView {
+            id: device_id(&device.id),
+            name: display_text(&device.name),
+            seen: device.seen,
+            is_current: false,
+        });
+        Self::Full {
+            most,
+            devices: devices.collect(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceView {
+    pub id: String,
+    pub name: String,
+    pub seen: i64,
+    pub is_current: bool,
+}
+
+/// The vault of the account is here.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinedView {
+    /// Where the vault that was here is now.
+    pub previous: Option<String>,
+    /// A new Secret Key, if the user came with the recovery key.
+    pub secret_key: Option<Revealed>,
+}
+
+impl JoinedView {
+    pub fn new(joined: Joined) -> Self {
+        let previous = joined.previous;
+        Self {
+            previous: previous.map(|path| display_text(&path.display().to_string())),
+            secret_key: joined.secret_key.map(Revealed),
+        }
+    }
+}
+
+/// A variable that changed here and in another computer. The values are asked for apart.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictView {
+    pub id: String,
+    pub project: String,
+    pub file: String,
+    pub key: String,
+    /// Its name here, if it is another one.
+    pub other_key: Option<String>,
+    pub found_at: i64,
+}
+
+impl From<Conflict> for ConflictView {
+    fn from(conflict: Conflict) -> Self {
+        let (mine, theirs) = (conflict.mine.key, conflict.theirs.key);
+        Self {
+            id: conflict.id.to_string(),
+            project: display_text(&conflict.project),
+            file: display_text(&conflict.file),
+            other_key: (mine != theirs).then(|| display_text(&mine)),
+            key: display_text(&theirs),
+            found_at: conflict.found_at,
+        }
+    }
+}
+
+pub fn device_id(id: &[u8; 16]) -> String {
+    format!("{:032x}", u128::from_be_bytes(*id))
+}
+
+pub fn parse_device_id(text: &str) -> Result<[u8; 16], Failure> {
+    let is_id = text.len() == 32 && text.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let id = u128::from_str_radix(text, 16).ok().filter(|_| is_id);
+    id.map(u128::to_be_bytes)
+        .ok_or_else(|| Failure::invalid("id"))
+}
+
+/// A secret on its way to the interface.
+pub struct Revealed(pub SecretString);
+
+impl Serialize for Revealed {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0.expose_secret())
     }
 }

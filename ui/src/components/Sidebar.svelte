@@ -4,9 +4,16 @@
   import Icon, { type IconName } from "./Icon.svelte";
   import Logo from "./Logo.svelte";
   import WindowControls from "./WindowControls.svelte";
+
+  /** What the user would not notice in the other screens. */
+  const alert = $derived.by(() => {
+    if (!vault.account) return "";
+    if (!vault.account.isSignedIn) return "This PC is signed out";
+    return vault.account.conflicts > 0 ? "There are variables to decide" : "";
+  });
 </script>
 
-{#snippet item(label: string, icon: IconName, screen: Screen, isActive: boolean)}
+{#snippet item(label: string, icon: IconName, screen: Screen, isActive: boolean, alert = "")}
   <button
     class={["item", { active: isActive }]}
     aria-current={isActive ? "page" : undefined}
@@ -14,6 +21,10 @@
   >
     <Icon name={icon} />
     {label}
+    {#if alert}
+      <span class="dot warning" title={alert}></span>
+      <span class="hidden-text">{alert}</span>
+    {/if}
   </button>
 {/snippet}
 
@@ -36,6 +47,13 @@
     )}
     <h3>Account</h3>
     {@render item("Security", "shield", { name: "security" }, vault.shown.name === "security")}
+    {@render item(
+      "Account",
+      "sync",
+      { name: "account" },
+      vault.shown.name === "account",
+      alert,
+    )}
   </nav>
   <div class="state card">
     <span class="open"><Icon name="unlock" /></span>
@@ -102,6 +120,10 @@
     color: var(--muted);
     font-size: 15px;
     font-weight: 500;
+  }
+
+  .item .dot {
+    margin-left: auto;
   }
 
   .item:hover {

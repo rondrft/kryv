@@ -1,0 +1,433 @@
+//! What the interface can do with the account of a server. Until the user signs in, nothing here
+//! touches the network. Requests can take long, so none of them runs while `inner` is locked,
+//! except the one that puts another vault in its place.
+
+use std::env;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use kryv_core::{
+    Access, AccountProof, Cancel, Error, Kryv, NextStep, Provider, SecretKey, SignIn, SyncError,
+    SyncReport, save_recovery_kit,
+};
+use secrecy::{ExposeSecret, SecretString};
+
+use super::{App, Event, Inner, parse_recovery};
+use crate::error::{Failure, Result};
+use crate::input::{JoinProof, Method};
+use crate::output::{
+    AccountView, ConflictView, DeviceView, JoinedView, NextView, device_id, parse_device_id,
+};
+
+/// How often the vault asks the server for changes.
+const SYNC_EVERY: Duration = Duration::from_secs(5 * 60);
+/// How soon a change is sent, so that several in a row travel together.
+const SYNC_SOON: Duration = Duration::from_secs(5);
+/// Longest address of a server accepted, in bytes.
+const MAX_SERVER: usize = 512;
+
+/// What the user is doing with the account.
+#[derive(Default)]
+pub(super) struct AccountState {
+    /// Ends the wait for the browser.
+    waiting: Option<Cancel>,
+    /// Signed in, but the plan has no room for this computer.
+    full: Option<SignIn>,
+    /// Signed in, and waiting for the user to say what to do.
+    access: Option<Access>,
+    /// The Secret Key that is on the screen, to write the recovery kit.
+    new_key: Option<NewKey>,
+    /// What the last synchronization said.
+    report: Option<SyncReport>,
+    /// Why the last synchronization failed.
+    problem: Option<String>,
+}
+
+struct NewKey {
+    server: String,
+    login: String,
+    key: SecretString,
+}
+
+impl AccountState {
+    /// Forgets everything. What it returns can use the network when it is dropped, to give back the
+    /// place that this computer took in the account.
+    #[must_use]
+    pub(super) fn reset(&mut self) -> Self {
+        if let Some(waiting) = &self.waiting {
+            waiting.cancel();
+        }
+        std::mem::take(self)
+    }
+}
+
+impl App {
+    /// Describes the account of the vault, without using the network.
+    pub fn account(&self) -> Result<Option<AccountView>> {
+        let inner = self.inner();
+        let status = self.peek(&inner)?.account_status()?;
+        let AccountState {
+            report, problem, ..
+        } = &inner.account;
+        Ok(status.map(|status| AccountView::new(status, report.as_ref(), problem.clone())))
+    }
+
+    /// Opens the browser for the user to sign in, and waits. `again` is only to prove who the user
+    /// is, in the account that the vault already has.
+    pub fn sign_in(&self, server: &str, method: Method, again: bool) -> Result<NextView> {
+        if server.len() > MAX_SERVER {
+            return Err(Failure::invalid("server"));
+        }
+        let provider = match method {
+            Method::Github => Provider::GitHub,
+            Method::Passkey => Provider::Passkey,
+            Method::RecoveryCode => Provider::Recovery,
+        };
+        let cancel = Cancel::default();
+        let (kryv, workspace) = {
+            let mut inner = self.inner();
+            // Fails before opening the browser if the vault is locked.
+            let workspace = match inner.kryv.exists()? {
+                true => Some(self.open(&inner)?),
+                false => None,
+            };
+            self.abandon(&mut inner);
+            inner.account.waiting = Some(cancel.clone());
+            (Arc::clone(&inner.kryv), workspace)
+        };
+        let name = computer_name();
+        let mut sign_in = match workspace.filter(|_| again) {
+            Some(workspace) => kryv.sign_in_again(&workspace, provider, &name)?,
+            None => kryv.sign_in(server, provider, &name)?,
+        };
+        (self.browse)(sign_in.url()).map_err(Error::from)?;
+        sign_in.wait(&cancel)?;
+        self.finish(&kryv, sign_in, None)
+    }
+
+    /// Stops waiting for the browser, or forgets an account that the user signed in to but does not
+    /// want to use.
+    pub fn cancel_sign_in(&self) {
+        self.abandon(&mut self.inner());
+    }
+
+    /// Takes a device out of the account to make room for this one.
+    pub fn replace_device(&self, device: &str) -> Result<NextView> {
+        let device = parse_device_id(device)?;
+        let (kryv, sign_in) = {
+            let mut inner = self.inner();
+            let sign_in = inner.account.full.take().ok_or_else(Failure::stale)?;
+            (Arc::clone(&inner.kryv), sign_in)
+        };
+        self.finish(&kryv, sign_in, Some(&device))
+    }
+
+    fn finish(&self, kryv: &Kryv, sign_in: SignIn, replace: Option<&[u8; 16]>) -> Result<NextView> {
+        let access = match sign_in.finish(replace) {
+            Err(Error::Sync(SyncError::TooManyDevices { most, devices })) => {
+                self.inner().account.full = Some(sign_in);
+                return Ok(NextView::full(most, devices));
+            }
+            access => access?,
+        };
+        let step = kryv.next_step(&access)?;
+        let (server, login) = (access.server().to_owned(), access.login().to_owned());
+        match step {
+            NextStep::Reconnect => {
+                let mut workspace = self.open(&self.inner())?;
+                kryv.reconnect(&mut workspace, access)?;
+                self.sync_soon();
+                Ok(NextView::Connected)
+            }
+            NextStep::TurnOn => {
+                self.inner().account.access = Some(access);
+                Ok(NextView::TurnOn { server, login })
+            }
+            NextStep::Join {
+                needs_secret_key,
+                replaces,
+            } => {
+                self.inner().account.access = Some(access);
+                Ok(NextView::Join {
+                    server,
+                    login,
+                    needs_secret_key,
+                    replaces,
+                })
+            }
+        }
+    }
+
+    /// Makes this vault the one of the account. Returns the Secret Key, which cannot be shown again.
+    pub fn turn_on_sync(
+        &self,
+        password: &SecretString,
+        uses_secret_key: bool,
+    ) -> Result<Option<SecretString>> {
+        let (kryv, mut workspace, mut access) = {
+            let mut inner = self.inner();
+            let workspace = self.open(&inner)?;
+            let access = inner.account.access.take().ok_or_else(Failure::stale)?;
+            (Arc::clone(&inner.kryv), workspace, access)
+        };
+        let turned_on = kryv.turn_on(&mut workspace, &mut access, password, uses_secret_key);
+        let mut inner = self.inner();
+        match turned_on {
+            Ok(key) => {
+                inner.account.keep_key(&access, key.as_ref());
+                self.sync_soon();
+                Ok(key)
+            }
+            Err(error) => {
+                // A wrong password does not mean going through the browser again.
+                inner.account.access = Some(access);
+                Err(error.into())
+            }
+        }
+    }
+
+    /// Brings the vault of the account here. It replaces the one that is here only if `replace`.
+    pub fn join_account(&self, proof: JoinProof, replace: bool) -> Result<JoinedView> {
+        let proof = match proof {
+            JoinProof::Password {
+                password,
+                secret_key,
+            } => AccountProof::Password {
+                password: password.0,
+                // A typo is a wrong key like any other.
+                secret_key: secret_key
+                    .map(|text| SecretKey::parse(text.0.expose_secret()))
+                    .transpose()
+                    .map_err(|_| Error::WrongAccountSecret)?,
+            },
+            JoinProof::Recovery {
+                recovery,
+                new_password,
+            } => AccountProof::Recovery {
+                recovery: parse_recovery(&recovery.0).map_err(|_| Error::WrongAccountSecret)?,
+                new_password: new_password.0,
+            },
+        };
+        let mut inner = self.inner();
+        let mut access = inner.account.access.take().ok_or_else(Failure::stale)?;
+        // Nothing else may have the vault open while another one takes its place.
+        inner.watcher = None;
+        let joined = match inner.kryv.join(&mut access, &proof, replace) {
+            Ok(joined) => joined,
+            Err(error) => {
+                inner.account.access = Some(access);
+                if inner.kryv.peek().is_ok() {
+                    self.watch(&mut inner)?;
+                }
+                return Err(error.into());
+            }
+        };
+        self.forget(&mut inner);
+        inner.account.keep_key(&access, joined.secret_key.as_ref());
+        self.auto_lock.start(inner.kryv.session_length());
+        self.sync_soon();
+        self.watch(&mut inner)?;
+        Ok(JoinedView::new(joined))
+    }
+
+    /// Saves what the user needs in another computer, while the Secret Key is on the screen.
+    pub fn save_kit(&self, target: &Path) -> Result<()> {
+        let inner = self.inner();
+        let new_key = inner.account.new_key.as_ref();
+        let NewKey { server, login, key } = new_key.ok_or_else(Failure::stale)?;
+        save_recovery_kit(target, server, login, key).map_err(Error::from)?;
+        Ok(())
+    }
+
+    /// The user says that the Secret Key is safe.
+    pub fn forget_new_key(&self) {
+        self.inner().account.new_key = None;
+    }
+
+    /// Replaces the Secret Key of the account, or stops using one.
+    pub fn change_secret_key(
+        &self,
+        password: &SecretString,
+        is_used: bool,
+    ) -> Result<Option<SecretString>> {
+        let (kryv, mut workspace) = self.connection()?;
+        let status = workspace.account_status()?.ok_or(Error::NotSignedIn)?;
+        let key = kryv.change_secret_key(&mut workspace, password, is_used)?;
+        let mut inner = self.inner();
+        if let Some(report) = &mut inner.account.report {
+            report.is_password_elsewhere = false;
+        }
+        inner.account.new_key = key.clone().map(|key| NewKey {
+            server: status.server,
+            login: status.login,
+            key,
+        });
+        Ok(key)
+    }
+
+    /// Exchanges changes with the server now.
+    pub fn synchronize(&self) -> Result<()> {
+        let (kryv, mut workspace) = self.connection()?;
+        let result = kryv.sync(&mut workspace);
+        drop(workspace);
+        self.synchronized(&result);
+        self.auto_sync.start(SYNC_EVERY);
+        result?;
+        Ok(())
+    }
+
+    /// Synchronizes without the user asking, which does not renew the session. Returns when to do it
+    /// again.
+    pub(super) fn synchronize_quietly(&self) -> Option<Duration> {
+        let kryv = Arc::clone(&self.inner().kryv);
+        let (mut workspace, _) = kryv.peek().ok()?;
+        let result = kryv.sync(&mut workspace);
+        drop(workspace);
+        let next = match &result {
+            // Without an account there is nothing to do, and nothing to say.
+            Err(Error::NotSignedIn | Error::Locked | Error::SessionExpired) => return None,
+            Err(Error::Sync(SyncError::Revoked | SyncError::SessionEnded)) => None,
+            Err(Error::Sync(SyncError::SlowDown(seconds))) => {
+                Some(SYNC_EVERY.max(Duration::from_secs(*seconds)))
+            }
+            _ => Some(SYNC_EVERY),
+        };
+        self.synchronized(&result);
+        next
+    }
+
+    fn synchronized(&self, result: &kryv_core::Result<SyncReport>) {
+        let mut inner = self.inner();
+        match result {
+            Ok(report) => {
+                let mut report = report.clone();
+                let previous = inner.account.report.as_ref();
+                // The server only says it once, and the user has to do something about it.
+                report.is_password_elsewhere |=
+                    previous.is_some_and(|previous| previous.is_password_elsewhere);
+                inner.account.report = Some(report);
+                inner.account.problem = None;
+            }
+            Err(Error::Locked) => return,
+            Err(error) => inner.account.problem = Some(Failure::text(error)),
+        }
+        drop(inner);
+        (self.notify)(Event::Synchronized);
+    }
+
+    /// Sends a change in a moment, if there is an account.
+    pub(super) fn sync_soon(&self) {
+        self.auto_sync.start(SYNC_SOON);
+    }
+
+    /// Asks the server for the computers of the account.
+    pub fn devices(&self) -> Result<Vec<DeviceView>> {
+        let (kryv, mut workspace) = self.connection()?;
+        let devices = kryv.devices(&mut workspace)?.into_iter();
+        Ok(devices
+            .map(|device| DeviceView {
+                id: device_id(&device.id),
+                name: device.name,
+                seen: device.seen,
+                is_current: device.is_current,
+            })
+            .collect())
+    }
+
+    /// Takes another computer out of the account.
+    pub fn revoke_device(&self, device: &str) -> Result<()> {
+        let device = parse_device_id(device)?;
+        let (kryv, mut workspace) = self.connection()?;
+        Ok(kryv.revoke_device(&mut workspace, &device)?)
+    }
+
+    /// Takes this computer out of the account. Returns whether the server knows.
+    pub fn sign_out(&self) -> Result<bool> {
+        let (kryv, mut workspace) = self.connection()?;
+        let is_known = kryv.sign_out(&mut workspace)?;
+        self.auto_sync.stop();
+        self.inner().account.problem = None;
+        Ok(is_known)
+    }
+
+    /// Deletes the account with everything that the server has.
+    pub fn delete_account(&self) -> Result<()> {
+        let (kryv, mut workspace) = self.connection()?;
+        kryv.delete_account(&mut workspace)?;
+        self.auto_sync.stop();
+        self.abandon(&mut self.inner());
+        Ok(())
+    }
+
+    /// Chooses whether a project is synchronized.
+    pub fn set_synchronized(&self, project: &str, is_synced: bool) -> Result<()> {
+        let id = project.parse()?;
+        self.open(&self.inner())?
+            .set_project_synced(id, is_synced)?;
+        self.sync_soon();
+        Ok(())
+    }
+
+    /// Lists the variables that changed here and in another computer, without their values.
+    pub fn conflicts(&self) -> Result<Vec<ConflictView>> {
+        let conflicts = self.peek(&self.inner())?.conflicts()?;
+        Ok(conflicts.into_iter().map(Into::into).collect())
+    }
+
+    /// Returns one of the two values of a conflict for the user to see.
+    pub fn reveal_conflict(&self, variable: &str, is_mine: bool) -> Result<SecretString> {
+        let id = variable.parse()?;
+        let conflicts = self.open(&self.inner())?.conflicts()?;
+        let conflict = conflicts.into_iter().find(|conflict| conflict.id == id);
+        let conflict = conflict.ok_or_else(Failure::stale)?;
+        let data = if is_mine {
+            conflict.mine
+        } else {
+            conflict.theirs
+        };
+        Ok(data.value)
+    }
+
+    /// Chooses the value of a variable. The other one stays in its history.
+    pub fn resolve_conflict(&self, variable: &str, keep_mine: bool) -> Result<()> {
+        let id = variable.parse()?;
+        self.open(&self.inner())?.resolve_conflict(id, keep_mine)?;
+        self.sync_soon();
+        Ok(())
+    }
+
+    /// The vault, for a request that the user asked for.
+    fn connection(&self) -> Result<(Arc<Kryv>, kryv_core::Workspace)> {
+        let inner = self.inner();
+        let workspace = self.open(&inner)?;
+        Ok((Arc::clone(&inner.kryv), workspace))
+    }
+
+    /// Forgets a sign-in that leads to nothing, without waiting for the server.
+    pub(super) fn abandon(&self, inner: &mut Inner) {
+        let old = inner.account.reset();
+        if old.access.is_some() {
+            std::thread::spawn(move || drop(old));
+        }
+    }
+}
+
+impl AccountState {
+    fn keep_key(&mut self, access: &Access, key: Option<&SecretString>) {
+        self.new_key = key.map(|key| NewKey {
+            server: access.server().to_owned(),
+            login: access.login().to_owned(),
+            key: key.clone(),
+        });
+    }
+}
+
+fn computer_name() -> String {
+    let variable = if cfg!(windows) {
+        "COMPUTERNAME"
+    } else {
+        "HOSTNAME"
+    };
+    env::var(variable).unwrap_or_default()
+}

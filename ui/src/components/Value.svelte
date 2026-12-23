@@ -15,9 +15,11 @@
     name: string;
     /** A previous value, instead of the current one. */
     version?: string;
+    /** One of the two values of a conflict, instead of the current one. */
+    side?: "mine" | "theirs";
   }
 
-  let { id, name, version }: Props = $props();
+  let { id, name, version, side }: Props = $props();
 
   let value = $state.raw<string | null>(null);
   let timer = 0;
@@ -29,9 +31,10 @@
 
   async function toggle() {
     if (value !== null) return hide();
-    const revealed = await vault.attempt(() =>
-      version ? api.revealVersion(id, version) : api.revealValue(id),
-    );
+    const revealed = await vault.attempt(() => {
+      if (side) return api.revealConflict(id, side === "mine");
+      return version ? api.revealVersion(id, version) : api.revealValue(id);
+    });
     if (revealed === undefined || document.hidden) return;
     value = revealed;
     timer = window.setTimeout(hide, VISIBLE);
@@ -73,7 +76,7 @@
   <button aria-label="{value === null ? 'Reveal' : 'Hide'} {name}" onclick={toggle}>
     {value === null ? "Reveal" : "Hide"}
   </button>
-  {#if !version}
+  {#if !version && !side}
     <button class="copy" aria-label="Copy {name}" title="Copy" onclick={copy}>
       <Icon name="copy" size={14} />
     </button>

@@ -176,7 +176,7 @@ impl Access {
     }
 
     /// This computer keeps its place in the account.
-    fn keep(mut self) {
+    fn keep(&mut self) {
         self.signed_in = None;
     }
 }
@@ -274,11 +274,12 @@ impl Kryv {
     }
 
     /// Makes this vault the one of an account that has none. Returns the Secret Key, if it uses one:
-    /// show it, because without it the vault does not open in another computer.
+    /// show it, because without it the vault does not open in another computer. If it fails, the
+    /// same access can be used to try again.
     pub fn turn_on(
         &self,
         workspace: &mut Workspace,
-        mut access: Access,
+        access: &mut Access,
         password: &SecretString,
         uses_secret_key: bool,
     ) -> Result<Option<SecretString>> {
@@ -298,10 +299,11 @@ impl Kryv {
 
     /// Brings the vault of the account to this computer, and leaves it unlocked. If there is another
     /// vault here, it needs `replace`, and keeps that one aside. The projects arrive with the first
-    /// synchronization.
-    pub fn join(&self, mut access: Access, proof: &AccountProof, replace: bool) -> Result<Joined> {
+    /// synchronization. If it fails, the same access can be used to try again.
+    pub fn join(&self, access: &mut Access, proof: &AccountProof, replace: bool) -> Result<Joined> {
         let id = access.info.id;
-        let (version, keys) = access.keys.take().ok_or(Error::EmptyAccount)?;
+        let (version, keys) = access.keys.as_ref().ok_or(Error::EmptyAccount)?;
+        let version = *version;
         let key = match proof {
             AccountProof::Password {
                 password,
@@ -342,7 +344,7 @@ impl Kryv {
             }
         };
         let _lock = self.lock_account()?;
-        let joined = self.fill(&mut access, &mut vault, proof, version);
+        let joined = self.fill(access, &mut vault, proof, version);
         let secret_key = match joined {
             Ok(secret_key) => secret_key,
             Err(error) => {

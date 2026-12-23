@@ -40,6 +40,9 @@
   >
     Restore a backup instead
   </button>
+  <button class="link" onclick={() => (vault.screen = { name: "signIn" })}>
+    Bring the vault of my account
+  </button>
 </Gate>
 
 <style>

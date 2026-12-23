@@ -118,16 +118,20 @@ impl Pc {
     }
 
     fn turn_on(&self, user: &str) -> SecretString {
-        let access = self.sign_in(user);
+        let mut access = self.sign_in(user);
         assert_eq!(self.kryv.next_step(&access).unwrap(), NextStep::TurnOn);
         let mut workspace = self.open();
-        let turned = self.kryv.turn_on(&mut workspace, access, &password(), true);
+        let turned = self
+            .kryv
+            .turn_on(&mut workspace, &mut access, &password(), true);
         turned.unwrap().unwrap()
     }
 
     fn join(&self, user: &str, secret_key: &SecretString) {
         let proof = proof(password(), Some(secret_key));
-        self.kryv.join(self.sign_in(user), &proof, false).unwrap();
+        self.kryv
+            .join(&mut self.sign_in(user), &proof, false)
+            .unwrap();
     }
 
     fn open(&self) -> Workspace {
@@ -297,7 +301,7 @@ fn a_formatted_computer_gets_everything_back() {
         proof(password(), Some(&other)),
         proof(password(), None),
     ] {
-        let result = new.kryv.join(new.sign_in(&user), &bad, false);
+        let result = new.kryv.join(&mut new.sign_in(&user), &bad, false);
         assert!(matches!(result, Err(Error::WrongAccountSecret)));
         assert!(!new.kryv.exists().unwrap());
     }
@@ -339,19 +343,18 @@ fn the_recovery_key_opens_the_account_and_replaces_what_was_lost() {
         recovery,
         new_password: new_password.clone(),
     };
-    let joined = new.kryv.join(new.sign_in(&user), &by_recovery, false);
+    let joined = new.kryv.join(&mut new.sign_in(&user), &by_recovery, false);
     let secret_key = joined.unwrap().secret_key.unwrap();
     new.sync();
     assert_eq!(new.values(), ["carrito KEY=value"]);
 
     let third = Pc::new();
     let old_proof = proof(password(), Some(&lost));
-    let access = third.try_sign_in(&user, Some(0)).unwrap();
-    let result = third.kryv.join(access, &old_proof, false);
+    let mut access = third.try_sign_in(&user, Some(0)).unwrap();
+    let result = third.kryv.join(&mut access, &old_proof, false);
     assert!(matches!(result, Err(Error::WrongAccountSecret)));
-    let access = third.sign_in(&user);
     let proof = proof(new_password, Some(&secret_key));
-    third.kryv.join(access, &proof, false).unwrap();
+    third.kryv.join(&mut access, &proof, false).unwrap();
 }
 
 #[test]
@@ -360,16 +363,15 @@ fn another_vault_is_only_replaced_when_the_user_says_so() {
     let (one, _, user, secret_key) = two();
     let (other, _) = Pc::with_vault();
     other.project("separate", "MINE=1\n");
-    let access = other.try_sign_in(&user, Some(1)).unwrap();
+    let mut access = other.try_sign_in(&user, Some(1)).unwrap();
     let step = other.kryv.next_step(&access).unwrap();
     assert!(matches!(step, NextStep::Join { replaces: true, .. }));
     let proof = proof(password(), Some(&secret_key));
-    let result = other.kryv.join(access, &proof, false);
+    let result = other.kryv.join(&mut access, &proof, false);
     assert!(matches!(result, Err(Error::VaultExists)));
     assert_eq!(other.values(), ["separate MINE=1"]);
 
-    let access = other.sign_in(&user);
-    let previous = other.kryv.join(access, &proof, true).unwrap().previous;
+    let previous = other.kryv.join(&mut access, &proof, true).unwrap().previous;
     assert!(previous.unwrap().is_file());
     other.sync();
     assert_eq!(other.values(), one.values());
@@ -391,13 +393,12 @@ fn a_new_password_reaches_the_account() {
     assert!(!status.is_password_pending);
 
     let third = Pc::new();
-    let access = third.try_sign_in(&user, Some(1)).unwrap();
+    let mut access = third.try_sign_in(&user, Some(1)).unwrap();
     let old = proof(password(), Some(&secret_key));
-    let result = third.kryv.join(access, &old, false);
+    let result = third.kryv.join(&mut access, &old, false);
     assert!(matches!(result, Err(Error::WrongAccountSecret)));
-    let access = third.sign_in(&user);
     let right = proof(new.clone(), Some(&secret_key));
-    third.kryv.join(access, &right, false).unwrap();
+    third.kryv.join(&mut access, &right, false).unwrap();
 
     // A new Secret Key in one computer, and then a new password in the other: the second one does
     // not know the new Secret Key, so it must not replace the copy.
@@ -413,9 +414,9 @@ fn a_new_password_reaches_the_account() {
         .unwrap();
     assert!(one.sync().is_password_elsewhere);
     let fourth = Pc::new();
-    let access = fourth.try_sign_in(&user, Some(0)).unwrap();
+    let mut access = fourth.try_sign_in(&user, Some(0)).unwrap();
     let right = proof(new.clone(), Some(&latest));
-    fourth.kryv.join(access, &right, false).unwrap();
+    fourth.kryv.join(&mut access, &right, false).unwrap();
 
     let weak = fourth
         .kryv

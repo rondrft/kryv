@@ -156,6 +156,68 @@ export interface Loaded {
   error: string | null;
 }
 
+export type Method = "github" | "passkey" | "recoveryCode";
+
+/** The account of the vault. Moments are Unix milliseconds. */
+export interface Account {
+  server: string;
+  login: string;
+  isSignedIn: boolean;
+  hasSecretKey: boolean;
+  /** A new password has not reached the server yet. */
+  isPasswordPending: boolean;
+  /** Another computer changed the password first. */
+  isPasswordElsewhere: boolean;
+  lastSync: number | null;
+  lastChange: { at: number; isHere: boolean } | null;
+  isFree: boolean;
+  /** `null` means that there is no limit. */
+  mostProjects: number | null;
+  mostDevices: number | null;
+  historyDays: number | null;
+  projects: SyncedProject[];
+  pending: number;
+  conflicts: number;
+  leftOut: string[];
+  isFull: boolean;
+  tooLarge: { project: string; what: string }[];
+  problem: string | null;
+}
+
+export interface SyncedProject {
+  id: string;
+  name: string;
+  state: "synced" | "pending" | "new" | "excluded";
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  seen: number;
+  isCurrent: boolean;
+}
+
+/** What to do after signing in. */
+export type Next =
+  | { kind: "connected" }
+  | { kind: "full"; most: number; devices: Device[] }
+  | { kind: "turnOn"; server: string; login: string }
+  | { kind: "join"; server: string; login: string; needsSecretKey: boolean; replaces: boolean };
+
+export type JoinProof =
+  | { kind: "password"; password: string; secretKey: string | null }
+  | { kind: "recovery"; recovery: string; newPassword: string };
+
+export interface Conflict {
+  id: string;
+  project: string;
+  file: string;
+  key: string;
+  /** Its name on this computer, if it is another one. */
+  otherKey: string | null;
+  foundAt: number;
+}
+
 export interface Failure {
   kind:
     | "locked"
@@ -170,6 +232,11 @@ export interface Failure {
     | "newerVault"
     | "notAVault"
     | "tracked"
+    | "accountSecret"
+    | "needsSecretKey"
+    | "signInAgain"
+    | "signedOut"
+    | "cancelled"
     | "other";
   message: string;
   details: string[];
@@ -239,4 +306,37 @@ export const api = {
   restoreMatches: () => invoke<Match[]>("restore_matches"),
   loadProjects: (choices: [string, number][]) => invoke<Loaded[]>("load_projects", { choices }),
   exportBackup: () => invoke<boolean>("export_backup"),
+
+  /** Does not use the network. */
+  account: () => invoke<Account | null>("account"),
+  /** Waits for the user in the browser. `again` is only to prove who the user is. */
+  signIn: (server: string, method: Method, again: boolean) =>
+    invoke<Next>("sign_in", { server, method, again }),
+  cancelSignIn: () => invoke<void>("cancel_sign_in"),
+  replaceDevice: (device: string) => invoke<Next>("replace_device", { device }),
+  /** Returns the Secret Key, if it uses one. */
+  turnOnSync: (password: string, usesSecretKey: boolean) =>
+    invoke<string | null>("turn_on_sync", { password, usesSecretKey }),
+  joinAccount: (proof: JoinProof, replace: boolean) =>
+    invoke<{ previous: string | null; secretKey: string | null }>("join_account", {
+      proof,
+      replace,
+    }),
+  saveKit: () => invoke<boolean>("save_kit"),
+  forgetNewKey: () => invoke<void>("forget_new_key"),
+  changeSecretKey: (password: string, isUsed: boolean) =>
+    invoke<string | null>("change_secret_key", { password, isUsed }),
+  synchronize: () => invoke<void>("synchronize"),
+  devices: () => invoke<Device[]>("devices"),
+  revokeDevice: (device: string) => invoke<void>("revoke_device", { device }),
+  /** Whether the server knows. */
+  signOut: () => invoke<boolean>("sign_out"),
+  deleteAccount: () => invoke<void>("delete_account"),
+  setSynchronized: (project: string, isSynced: boolean) =>
+    invoke<void>("set_synchronized", { project, isSynced }),
+  conflicts: () => invoke<Conflict[]>("conflicts"),
+  revealConflict: (variable: string, isMine: boolean) =>
+    invoke<string>("reveal_conflict", { variable, isMine }),
+  resolveConflict: (variable: string, keepMine: boolean) =>
+    invoke<void>("resolve_conflict", { variable, keepMine }),
 };
