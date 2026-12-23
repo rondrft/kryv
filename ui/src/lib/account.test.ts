@@ -28,6 +28,7 @@ const account: Account = {
   conflicts: 0,
   leftOut: ["extra"],
   replaced: 0,
+  notRestored: [],
   isFull: false,
   tooLarge: [],
   problem: null,
@@ -64,6 +65,8 @@ test("nothing that stays only here goes unnoticed", () => {
   expect(warnings(account)[0]).toContain("no room for extra, so it stays only");
   expect(warnings({ ...account, leftOut: ["a", "b"] })[0]).toContain("a and b, so they stay");
   expect(warnings({ ...account, leftOut: [], replaced: 2 })[0]).toContain("2 names or settings");
+  const notRestored = ["KEY of shop"];
+  expect(warnings({ ...account, leftOut: [], notRestored })[0]).toContain("KEY of shop is not known for sure, so it stays");
   const tooLarge = [{ project: "shop", what: "CERT" }];
   const all = warnings({ ...account, isFull: true, tooLarge, isPasswordElsewhere: true, isPasswordPending: true });
   expect(all).toHaveLength(4);

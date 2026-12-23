@@ -182,6 +182,8 @@ export interface Account {
   conflicts: number;
   leftOut: string[];
   replaced: number;
+  /** Variables that stay deleted although their project or file came back. */
+  notRestored: string[];
   isFull: boolean;
   tooLarge: { project: string; what: string }[];
   problem: string | null;

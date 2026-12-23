@@ -107,6 +107,9 @@ pub struct SyncReport {
     pub conflicts: usize,
     /// Names, paths or settings of this computer that another one had changed too, and replaced.
     pub replaced: usize,
+    /// Variables that stay deleted, although a change of another computer brought back what they were
+    /// in, because their last value is not known for sure. With the name of their project.
+    pub not_restored: Vec<String>,
     /// Projects that stay only here because the plan has no room for them.
     pub left_out: Vec<String>,
     /// The account has no space left, so not everything was sent.
@@ -609,6 +612,7 @@ impl Online<'_> {
                 report.received += received.changed;
                 report.conflicts += received.conflicts;
                 report.replaced += received.replaced;
+                report.not_restored.extend(received.not_restored);
                 Ok(true)
             }
             Err(kryv_vault::Error::ChangedMeanwhile) => Ok(false),

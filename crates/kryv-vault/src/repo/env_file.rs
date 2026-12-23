@@ -231,12 +231,17 @@ pub(crate) fn put(
     save(tx, keys, &file, deletion)
 }
 
-/// Brings back one deleted env file with the variables that were deleted along with it.
-pub(crate) fn revive(tx: &Connection, keys: &Keys, id: EnvFileId) -> Result<()> {
+/// Brings back one deleted env file with the variables that were deleted along with it. Returns its
+/// project and the variables whose last value is not here, which stay deleted.
+pub(crate) fn revive(
+    tx: &Connection,
+    keys: &Keys,
+    id: EnvFileId,
+) -> Result<(ProjectId, Vec<String>)> {
     let (file, deletion) = load_any(tx, keys, id)?;
     let deletion = deletion.ok_or(Error::NotFound)?;
-    restore(tx, keys, file, deletion, true)?;
-    Ok(())
+    let project = file.project_id;
+    Ok((project, restore(tx, keys, file, deletion, true)?))
 }
 
 fn load_any(

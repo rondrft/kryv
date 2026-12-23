@@ -56,6 +56,12 @@ export function warnings(account: Account): string[] {
     const them = account.replaced === 1 ? "1 name or setting" : `${account.replaced} names or settings`;
     texts.push(`${them} changed here and on another computer. What the other computer wrote stays.`);
   }
+  if (account.notRestored.length > 0) {
+    const them = account.notRestored.length === 1 ? "it stays" : "they stay";
+    texts.push(
+      `A change on another computer brought back something that was deleted, but the last value of ${list(account.notRestored)} is not known for sure, so ${them} deleted. See the previous values with kryv history.`,
+    );
+  }
   if (account.isFull) {
     texts.push("The account has no space left, so some changes stay only on this PC.");
   }

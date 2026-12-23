@@ -268,6 +268,7 @@ impl Context<'_> {
                 "sent": report.sent,
                 "conflicts": report.conflicts,
                 "replaced": report.replaced,
+                "notRestored": report.not_restored,
                 "leftOut": report.left_out,
                 "full": report.is_full,
                 "passwordChangedElsewhere": report.is_password_elsewhere,
@@ -295,6 +296,13 @@ impl Context<'_> {
             self.note(&format!(
                 "{} changed here and in another computer, and the ones of the other computer stay.",
                 count(report.replaced, "name or setting")
+            ));
+        }
+        if !report.not_restored.is_empty() {
+            self.note(&format!(
+                "A change brought back something that was deleted, but the last value of {} is not \
+                 known for sure, so it stays deleted. See what there is with `kryv history NAME`.",
+                report.not_restored.join(", ")
             ));
         }
         if !report.left_out.is_empty() {

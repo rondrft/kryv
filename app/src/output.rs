@@ -462,6 +462,8 @@ pub struct AccountView {
     pub left_out: Vec<String>,
     /// Names or settings of here that another computer had changed too, and replaced.
     pub replaced: usize,
+    /// Variables that stay deleted although their project or file came back.
+    pub not_restored: Vec<String>,
     /// Whether the account has no space left.
     pub is_full: bool,
     /// What does not fit in one record.
@@ -541,6 +543,12 @@ impl AccountView {
             conflicts: status.conflicts,
             left_out: left_out.iter().map(|name| display_text(name)).collect(),
             replaced: report.map_or(0, |report| report.replaced),
+            not_restored: report
+                .map(|it| it.not_restored.as_slice())
+                .unwrap_or_default()
+                .iter()
+                .map(|name| display_text(name))
+                .collect(),
             is_full: report.is_some_and(|it| it.is_full),
             too_large: too_large.collect(),
             problem,

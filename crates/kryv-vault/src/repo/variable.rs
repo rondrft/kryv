@@ -431,10 +431,10 @@ pub(super) fn restore_all(
             let is_sure = deleted.is_some();
             let last = (!history.is_empty()).then(|| history.swap_remove(deleted.unwrap_or(0)));
             if !is_sure {
+                unsure.push(variable.data.key.clone());
                 if only_sure {
                     continue;
                 }
-                unsure.push(variable.data.key.clone());
             }
             let Some(last) = last else { continue };
             let data = VariableData {

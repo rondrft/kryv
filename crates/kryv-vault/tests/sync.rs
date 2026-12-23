@@ -815,6 +815,33 @@ fn a_last_value_that_the_server_hides_is_noticed() {
     }
 }
 
+/// The server forgot the last values, so nobody can bring back the other variable for sure.
+#[test]
+fn a_variable_that_does_not_come_back_with_its_project_is_named() {
+    for deletes_project in [true, false] {
+        let [mut one, mut two] = devices();
+        let mut server = Server::default();
+        let (project, file) = one.project("Carrito");
+        let id = one.add(file, "KEY", "old");
+        one.add(file, "OTHER", "other");
+        settle(&mut [&mut one, &mut two], &mut server);
+        if deletes_project {
+            one.vault.projects().delete(project, 1).unwrap();
+        } else {
+            one.vault.env_files().delete(file, 1).unwrap();
+        }
+        one.sync(&mut server);
+        for record in server.records.values_mut().filter(|it| it.is_history) {
+            record.payload = None;
+        }
+        two.set(id, "KEY", "new");
+        let received = two.sync(&mut server);
+        assert_eq!(two.content(), ["Carrito .env KEY=new"]);
+        assert_eq!(received.not_restored, ["OTHER of Carrito"]);
+        assert!(one.sync(&mut server).not_restored.is_empty());
+    }
+}
+
 #[test]
 fn a_group_that_the_server_hid_does_not_undo_what_came_later() {
     let [mut one] = devices();

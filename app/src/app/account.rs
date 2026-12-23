@@ -374,6 +374,8 @@ impl App {
                 let mut report = report.clone();
                 let previous = inner.account.report.as_ref();
                 report.replaced += previous.map_or(0, |previous| previous.replaced);
+                let earlier = previous.map(|previous| previous.not_restored.clone());
+                report.not_restored.extend(earlier.unwrap_or_default());
                 inner.account.report = Some(report);
                 inner.account.problem = None;
             }

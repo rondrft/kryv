@@ -219,7 +219,7 @@ pub struct PreviousSync {
 }
 
 /// What a synchronization changed here.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Received {
     /// Records that were added or changed.
     pub changed: usize,
@@ -227,6 +227,9 @@ pub struct Received {
     pub conflicts: usize,
     /// Names, paths or settings that both had changed, where the ones of this device were replaced.
     pub replaced: usize,
+    /// Variables that stay deleted although what they were in came back, because nobody can tell which
+    /// was their last value. With the name of their project.
+    pub not_restored: Vec<String>,
 }
 
 /// A group of changes, ready to send.
@@ -1778,15 +1781,28 @@ impl Merge<'_> {
              WHERE p.deleted <> 0 AND (f.deleted = 0 OR v.deleted = 0)",
         )?;
         for id in projects {
-            project::revive(self.tx, self.keys, ProjectId::from_bytes(id), true)?;
+            let id = ProjectId::from_bytes(id);
+            let (_, names) = project::revive(self.tx, self.keys, id, true)?;
+            self.report_not_restored(id, names)?;
         }
         let files = self.ids(
             "SELECT DISTINCT f.id FROM env_file f JOIN variable v ON v.env_file_id = f.id
              WHERE f.deleted <> 0 AND v.deleted = 0",
         )?;
         for id in files {
-            env_file::revive(self.tx, self.keys, EnvFileId::from_bytes(id))?;
+            let (project, names) = env_file::revive(self.tx, self.keys, EnvFileId::from_bytes(id))?;
+            self.report_not_restored(project, names)?;
         }
+        Ok(())
+    }
+
+    fn report_not_restored(&mut self, project: ProjectId, names: Vec<String>) -> Result<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let project = project::load(self.tx, self.keys, project)?.data.name;
+        let names = names.iter().map(|name| format!("{name} of {project}"));
+        self.received.not_restored.extend(names);
         Ok(())
     }
 
