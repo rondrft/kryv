@@ -27,6 +27,7 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 type Tamper = Box<dyn FnMut(&Request, &mut Response) + Send>;
+type Cut = Box<dyn FnMut(&Request) -> bool + Send>;
 
 /// The real network, which keeps what leaves and can change what arrives.
 #[derive(Default)]
@@ -34,11 +35,17 @@ struct Spy {
     real: HttpTransport,
     sent: Mutex<Vec<Request>>,
     tamper: Mutex<Option<Tamper>>,
+    cut: Mutex<Option<Cut>>,
 }
 
 impl Transport for Spy {
     fn send(&self, request: &Request) -> SyncResult<Response> {
         self.sent.lock().unwrap().push(request.clone());
+        if let Some(cut) = &mut *self.cut.lock().unwrap()
+            && cut(request)
+        {
+            return Err(SyncError::Unreachable(std::io::ErrorKind::TimedOut.into()));
+        }
         let mut response = self.real.send(request)?;
         if let Some(tamper) = &mut *self.tamper.lock().unwrap() {
             tamper(request, &mut response);
@@ -52,8 +59,14 @@ impl Spy {
         *self.tamper.lock().unwrap() = Some(Box::new(change));
     }
 
+    /// What `is_cut` chooses does not reach the server.
+    fn cut(&self, is_cut: impl FnMut(&Request) -> bool + Send + 'static) {
+        *self.cut.lock().unwrap() = Some(Box::new(is_cut));
+    }
+
     fn be_honest(&self) {
         *self.tamper.lock().unwrap() = None;
+        *self.cut.lock().unwrap() = None;
     }
 }
 
@@ -892,6 +905,48 @@ fn a_server_cannot_make_a_computer_forget_what_it_saw() {
     let _ = one.kryv.sync(&mut one.open());
     let status = one.open().account_status().unwrap();
     assert!(status.is_some(), "the account was forgotten");
+}
+
+fn is_keys(request: &Request, method: &str) -> bool {
+    request.method == method && request.url.ends_with("/v1/keys")
+}
+
+/// The server gets the new keys, but this computer does not know, and then there is no network.
+fn lose_the_answer_about_keys(spy: &Spy) {
+    let mut is_down = false;
+    spy.tamper(|request, response| {
+        if is_keys(request, "PUT") {
+            assert_eq!(response.status, 200);
+            response.status = 502;
+        }
+    });
+    spy.cut(move |request| {
+        let is_cut = is_down;
+        is_down |= is_keys(request, "PUT");
+        is_cut
+    });
+}
+
+/// The server answers that somebody else was first, and then does not say what it has.
+fn fail_the_question_about_keys(spy: &Spy) {
+    spy.be_honest();
+    spy.tamper(|request, response| {
+        if is_keys(request, "GET") {
+            response.status = 503;
+        }
+    });
+}
+
+fn opens_the_account(user: &str, password: &SecretString, secret_key: &SecretString) -> bool {
+    let pc = Pc::new();
+    let proof = proof(password.clone(), Some(secret_key));
+    // The free plan has two places, and this one is given back.
+    let mut access = pc.try_sign_in(user, Some(0)).unwrap();
+    match pc.kryv.join(&mut access, &proof, false) {
+        Ok(_) => true,
+        Err(Error::WrongAccountSecret) => false,
+        Err(error) => panic!("{error:?}"),
+    }
 }
 
 #[test]

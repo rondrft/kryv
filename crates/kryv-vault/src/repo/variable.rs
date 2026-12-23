@@ -408,10 +408,6 @@ pub(super) fn delete_all(
     Ok(())
 }
 
-/// Another device deletes a variable by erasing its value, which is then only in the history. When both
-/// were written before this was exact, they were a moment apart.
-const SAME_MOMENT: i64 = 50;
-
 /// Brings back the variables of an env file that were deleted by `deletion`. The value that one had
 /// can be missing, if a server had already forgotten it. Then an older one takes its place and the
 /// name is returned, or, with `only_sure`, the variable stays deleted.
@@ -426,11 +422,14 @@ pub(super) fn restore_all(
     for (variable, deleted_by) in list(tx, keys, env_file_id)? {
         if deleted_by == Some(deletion) {
             let id = variable.id;
-            let last = history(tx, keys, id)?.into_iter().next();
-            // Deleting a variable archives its value at that same moment.
-            let is_sure = last.as_ref().is_some_and(|last| {
-                (0..SAME_MOMENT).contains(&(variable.updated_at.saturating_sub(last.changed_at)))
-            });
+            let mut history = history(tx, keys, id)?;
+            // Deleting a variable archives its value with that same time. Another entry can be newer, if
+            // two devices deleted it, or almost as new, if the server hides the right one.
+            let deleted = history
+                .iter()
+                .position(|it| it.changed_at == variable.updated_at);
+            let is_sure = deleted.is_some();
+            let last = (!history.is_empty()).then(|| history.swap_remove(deleted.unwrap_or(0)));
             if !is_sure {
                 if only_sure {
                     continue;

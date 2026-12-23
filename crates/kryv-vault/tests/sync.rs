@@ -759,6 +759,60 @@ enum Step {
     Sync(u8),
 }
 
+#[test]
+fn a_change_brings_back_a_project_that_two_devices_deleted() {
+    let [mut one, mut two, mut three] = devices();
+    let mut server = Server::default();
+    let (project, file) = one.project("Carrito");
+    let id = one.add(file, "KEY", "old");
+    one.add(file, "OTHER", "other");
+    settle(&mut [&mut one, &mut two, &mut three], &mut server);
+    one.vault.projects().delete(project, 1).unwrap();
+    // The value that this one archives is newer than the deletion that wins.
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    two.vault.projects().delete(project, 1).unwrap();
+    three.set(id, "KEY", "new");
+    settle(&mut [&mut one, &mut two, &mut three], &mut server);
+    settle(&mut [&mut one, &mut two, &mut three], &mut server);
+    for device in [&mut one, &mut two, &mut three] {
+        let all = ["Carrito .env KEY=new", "Carrito .env OTHER=other"];
+        assert_eq!(device.content(), all);
+    }
+}
+
+/// The previous value can be as recent as the last one.
+#[test]
+fn a_last_value_that_the_server_hides_is_noticed() {
+    let [mut one, mut two, mut three, mut four] = devices();
+    let mut server = Server::default();
+    let (project, file) = one.project("Carrito");
+    let id = one.add(file, "KEY", "v1");
+    settle(
+        &mut [&mut one, &mut two, &mut three, &mut four],
+        &mut server,
+    );
+    one.set(id, "KEY", "v2");
+    one.set(id, "KEY", "v3");
+    one.vault.projects().delete(project, 1).unwrap();
+    let before: HashSet<_> = server.records.keys().copied().collect();
+    one.sync(&mut server);
+    let is_new = |id: &[u8; 16]| !before.contains(id) && server.records[id].is_history;
+    let history: Vec<_> = server.records.keys().copied().filter(is_new).collect();
+    // v1, v2 and v3, without knowing which one is which. Each device gets only one of them.
+    assert_eq!(history.len(), 3);
+    for (device, kept) in [&mut two, &mut three, &mut four].into_iter().zip(&history) {
+        let mut liar = server.clone();
+        for id in history.iter().filter(|id| *id != kept) {
+            liar.records.get_mut(id).unwrap().payload = None;
+        }
+        device.sync(&mut liar);
+        let rev = device.vault.projects().list_deleted().unwrap()[0].rev;
+        let (_, unsure) = device.vault.projects().restore(project, rev).unwrap();
+        let is_last = device.content() == ["Carrito .env KEY=v3"];
+        assert!(is_last || unsure == ["KEY"], "{:?}", device.content());
+    }
+}
+
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         4 => (0..3u8, 0..4u8, any::<u8>()).prop_map(|(who, key, value)| Step::Set(who, key, value)),
