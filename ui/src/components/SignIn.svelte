@@ -50,6 +50,10 @@
   }
 
   async function follow(result: Next) {
+    // What was answered was about another sign-in, perhaps to another server.
+    kind = "password";
+    hasNoKey = false;
+    isReplacing = false;
     step = result;
     if (result.kind === "connected") await finish("This PC is signed in again");
   }
