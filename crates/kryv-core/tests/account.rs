@@ -87,6 +87,19 @@ fn a_sign_in_only_starts_with_a_safe_server() {
 }
 
 #[test]
+fn the_recovery_kit_does_not_go_where_git_would_commit_it() {
+    let machine = unlocked();
+    let folder = machine.repository("shop");
+    let secret_key = SecretString::from("FAKEFA-KEFAKE");
+    let path = folder.join("kit.txt");
+    let result = save_recovery_kit(&path, "https://sync.example", "fake-ana", &secret_key);
+    assert!(result.is_err());
+    assert!(!path.exists());
+    std::fs::write(folder.join(".gitignore"), "kit.txt\n").unwrap();
+    save_recovery_kit(&path, "https://sync.example", "fake-ana", &secret_key).unwrap();
+}
+
+#[test]
 fn the_recovery_kit_is_private_and_never_replaces_a_file() {
     let machine = unlocked();
     let secret_key = SecretString::from("FAKEFA-KEFAKE");

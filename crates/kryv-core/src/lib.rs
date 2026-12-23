@@ -22,8 +22,8 @@ mod views;
 mod workspace;
 
 pub use account::{
-    AccountDevice, AccountStatus, Conflict, ProjectSync, SyncReport, WaysIn, recovery_kit,
-    save_recovery_kit,
+    AccountDevice, AccountStatus, Conflict, ProjectSync, SyncReport, WaysIn, check_recovery_kit,
+    recovery_kit, save_recovery_kit,
 };
 pub use compare::{Comparison, Difference, Environment};
 pub use doctor::{Check, Level};

@@ -299,7 +299,7 @@ impl App {
         self.peek(&inner)?;
         let new_key = inner.account.new_key.as_ref();
         let NewKey { server, login, key } = new_key.ok_or_else(Failure::stale)?;
-        save_recovery_kit(target, server, login, key).map_err(Error::from)?;
+        save_recovery_kit(target, server, login, key)?;
         Ok(())
     }
 

@@ -681,11 +681,21 @@ pub fn save_recovery_kit(
     server: &str,
     login: &str,
     secret_key: &SecretString,
-) -> io::Result<()> {
+) -> Result<()> {
+    check_recovery_kit(path)?;
     let text = recovery_kit(server, login, secret_key);
     let mut file = kryv_platform::create_private(path)?;
     file.write_all(text.expose_secret().as_bytes())?;
-    file.sync_all()
+    Ok(file.sync_all()?)
+}
+
+/// Fails if the recovery kit cannot go in that file: because it exists, or because git would commit it.
+/// It is asked before creating the Secret Key.
+pub fn check_recovery_kit(path: &Path) -> Result<()> {
+    if path.try_exists()? {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
+    }
+    crate::sync::check_ignored(&std::path::absolute(path)?)
 }
 
 /// The text of the recovery kit. It has neither the password nor the recovery key, because a paper

@@ -370,15 +370,7 @@ impl Workspace {
     ) -> Result<()> {
         let text = format(&self.variables(project, names)?, to)?;
         let path = std::path::absolute(path)?;
-        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
-            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput).into());
-        };
-        if is_in_repository(folder)
-            && (git::is_tracked(folder, Path::new(name))?
-                || !git::is_ignored(folder, Path::new(name))?)
-        {
-            return Err(Error::NotIgnored(path));
-        }
+        check_ignored(&path)?;
         Ok(write_new(&path, &text)?)
     }
 
@@ -623,6 +615,19 @@ impl PushPlan {
         });
         Review(files.collect())
     }
+}
+
+/// Fails if git could commit the file, which has or will have something secret.
+pub(crate) fn check_ignored(path: &Path) -> Result<()> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput).into());
+    };
+    if is_in_repository(folder)
+        && (git::is_tracked(folder, Path::new(name))? || !git::is_ignored(folder, Path::new(name))?)
+    {
+        return Err(Error::NotIgnored(path.to_owned()));
+    }
+    Ok(())
 }
 
 /// Names the environment of a file after its suffix, as in `.env.production`.

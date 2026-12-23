@@ -5,7 +5,8 @@ use std::path::Path;
 
 use kryv_core::{
     Access, AccountProof, AccountStatus, Cancel, Device, Error, Limit, NextStep, Plan, ProjectSync,
-    Provider, RecoveryKey, SecretKey, SignIn, SyncError, SyncReport, Workspace, save_recovery_kit,
+    Provider, RecoveryKey, SecretKey, SignIn, SyncError, SyncReport, Workspace, check_recovery_kit,
+    save_recovery_kit,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
@@ -33,6 +34,7 @@ impl From<Method> for Provider {
 
 impl Context<'_> {
     pub(crate) fn login(&mut self, options: &LoginOptions) -> Result<()> {
+        self.check_kit(options.kit.as_deref())?;
         // Fails before opening the browser if the vault is locked.
         let mut workspace = match self.kryv.exists()? {
             true => Some(self.kryv.open()?),
@@ -135,6 +137,14 @@ impl Context<'_> {
         let secret_key = self.kryv.turn_on(workspace, access, &password, uses_key)?;
         match secret_key {
             Some(key) => self.show_secret_key(&server, &login, &key, options.kit.as_deref()),
+            None => Ok(()),
+        }
+    }
+
+    /// Later it would be too late, because the Secret Key would already be in use.
+    fn check_kit(&self, kit: Option<&Path>) -> Result<()> {
+        match kit {
+            Some(kit) => Ok(check_recovery_kit(&self.folder.join(kit))?),
             None => Ok(()),
         }
     }
@@ -415,6 +425,7 @@ impl Context<'_> {
             }
             AccountCommand::SecretKey { off, kit } => {
                 let status = workspace.account_status()?.ok_or(Error::NotSignedIn)?;
+                self.check_kit(kit.as_deref())?;
                 let password = self.ask("Master password: ")?;
                 let changed = self
                     .kryv
