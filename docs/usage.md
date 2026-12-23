@@ -105,6 +105,11 @@ STRIPE_KEY=
 `status`, `push` and `pull` warn about the values that break a rule, without showing them. They never stop
 because of it. An empty value only breaks `@required`.
 
+A pattern can have up to 1000 bytes, and its compiled form about 4 MiB, because the example file may come
+from someone else. Over either limit it is reported as not valid. Only long repetitions of a class
+with many characters get there: `\w`, which has the letters of every language, fits 64 times and not 256.
+`[A-Za-z0-9_]` takes much less.
+
 ### Previous values
 
 `kryv history` finds the variable in `.env.local` and then in `.env`, or in the file given with `--file`.

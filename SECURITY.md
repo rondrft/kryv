@@ -38,8 +38,9 @@ control the session of a user whose vault is unlocked.
   `.kryv-id` that is a link is not followed, and a `.kryv-id` that git tracks does not count. So a downloaded folder cannot borrow the id of another
   project. `pull` writes nothing inside a repository nested in the project.
 - **Hostile example files.** A cloned repository can bring any `.env.example`. Its rules can only cause
-  warnings: they change no value and stop nothing. Its patterns run in linear time and with a limit of
-  size, so they cannot hang Kryv, and a warning names the variable and never its value.
+  warnings: they change no value and stop nothing. Its patterns run in linear time, and their length
+  (1000 bytes) and the size of their compiled form (about 4 MiB) are limited, so they cannot hang Kryv
+  or use up the memory. A warning names the variable and never its value.
 - **Hostile backups.** `import` decrypts and checks every record before restoring, and discards what
   belongs to a device, such as the folders to watch. Env files are
   written only inside the project, only under env file names, never through links and never under

@@ -15,9 +15,18 @@ use regex::{Regex, RegexBuilder};
 use crate::Document;
 use crate::dotenv::comments;
 
-/// Memory that a pattern may take. The example comes with the repository, which nobody has reviewed,
-/// and can have thousands, so each one is built only to check a value and forgotten afterwards.
-const PATTERN_SIZE: usize = 256 * 1024;
+/// Memory that the compiled form of a pattern may take; building it takes a few times more. The
+/// example comes with the repository, which nobody has reviewed, and can have thousands, so each one
+/// is built only to check a value and forgotten afterwards.
+///
+/// The same pattern takes about twice as much when another crate of the build turns on more features
+/// of `regex`, as in the programs that are released. This leaves room for `\w{64}` there too, because
+/// each `\w` stands for all the letters of Unicode.
+const PATTERN_SIZE: usize = 4 * 1024 * 1024;
+
+/// Longest text of a pattern, in bytes. `PATTERN_SIZE` only counts after the whole text has been read,
+/// and that takes up to 13 KiB for each byte of it.
+const PATTERN_LENGTH: usize = 1000;
 
 /// What a value has to be.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,8 +97,8 @@ impl Rule {
         }
         let pattern = match self.pattern.as_deref().map(build) {
             None => None,
-            Some(Ok(pattern)) => Some(pattern),
-            Some(Err(_)) => return Some(Issue::BadRule("@pattern".to_owned())),
+            Some(Some(pattern)) => Some(pattern),
+            Some(None) => return Some(Issue::BadRule("@pattern".to_owned())),
         };
         if value.is_empty() {
             return (self.is_required == Some(true)).then_some(Issue::Required);
@@ -119,8 +128,15 @@ impl Rule {
     }
 }
 
-fn build(pattern: &str) -> Result<Regex, regex::Error> {
-    RegexBuilder::new(pattern).size_limit(PATTERN_SIZE).build()
+/// Nothing if the pattern is not valid or goes over a limit.
+fn build(pattern: &str) -> Option<Regex> {
+    if pattern.len() > PATTERN_LENGTH {
+        return None;
+    }
+    RegexBuilder::new(pattern)
+        .size_limit(PATTERN_SIZE)
+        .build()
+        .ok()
 }
 
 impl Kind {
@@ -288,6 +304,31 @@ mod tests {
                 "{rule}"
             );
         }
+    }
+
+    #[test]
+    fn ordinary_patterns_fit_in_the_limit() {
+        for (pattern, value) in [
+            (r"^\w{6}$", "abc123"),
+            (r"^\w{8,64}$", "abcdefgh"),
+            (r"^\w{64}$", &"é".repeat(64)),
+            (r"^[\w-]{36}$", &"a-".repeat(18)),
+        ] {
+            let rule = format!("@pattern={pattern}");
+            assert_eq!(check(&rule, value), None, "{rule}");
+            assert_eq!(check(&rule, "no"), Some(Issue::Pattern), "{rule}");
+        }
+    }
+
+    #[test]
+    fn patterns_over_a_limit_are_refused() {
+        let bad = Some(Issue::BadRule("@pattern".to_owned()));
+        for pattern in [r"\w{256}", r"(\w{50}){50}"] {
+            assert_eq!(check(&format!("@pattern={pattern}"), "x"), bad, "{pattern}");
+        }
+        let longest = "a".repeat(PATTERN_LENGTH);
+        assert_eq!(check(&format!("@pattern={longest}"), &longest), None);
+        assert_eq!(check(&format!("@pattern={longest}a"), "x"), bad);
     }
 
     #[test]
