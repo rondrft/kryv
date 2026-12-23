@@ -3,7 +3,7 @@ use std::io;
 use std::time::Duration;
 
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
-use ureq::{Agent, http};
+use ureq::{Agent, AsSendBody, Body, http};
 
 use crate::{Error, Result};
 
@@ -61,6 +61,10 @@ pub struct HttpTransport(Agent);
 impl HttpTransport {
     /// Does not connect to anything yet.
     pub fn new() -> Self {
+        Self::with_proxy(ureq::Proxy::try_from_env())
+    }
+
+    fn with_proxy(proxy: Option<ureq::Proxy>) -> Self {
         let tls = TlsConfig::builder()
             .provider(TlsProvider::NativeTls)
             .root_certs(RootCerts::PlatformVerifier)
@@ -75,8 +79,27 @@ impl HttpTransport {
             .timeout_recv_response(Some(Duration::from_secs(30)))
             .timeout_global(Some(Duration::from_secs(180)))
             .user_agent("kryv")
+            .proxy(proxy)
             .build();
         Self(config.into())
+    }
+}
+
+impl HttpTransport {
+    fn run<B: AsSendBody>(
+        &self,
+        request: http::Result<http::Request<B>>,
+    ) -> Result<http::Response<Body>> {
+        let request = request.map_err(|_| Error::Refused)?;
+        // Without TLS a proxy would read the tokens. Only this computer is used without it.
+        let is_local = request.uri().scheme_str() != Some("https");
+        let sent = if is_local {
+            let request = self.0.configure_request(request).proxy(None).build();
+            self.0.run(request)
+        } else {
+            self.0.run(request)
+        };
+        sent.map_err(failed)
     }
 }
 
@@ -95,14 +118,12 @@ impl Transport for HttpTransport {
             builder = builder.header(*name, value);
         }
         let sent = if request.body.is_empty() && matches!(request.method, "GET" | "DELETE") {
-            let request = builder.body(()).map_err(|_| Error::Refused)?;
-            self.0.run(request)
+            self.run(builder.body(()))
         } else {
             let body = request.body.as_slice();
-            let request = builder.body(body).map_err(|_| Error::Refused)?;
-            self.0.run(request)
+            self.run(builder.body(body))
         };
-        let mut response = sent.map_err(failed)?;
+        let mut response = sent?;
         let status = response.status().as_u16();
         let body = response
             .body_mut()
@@ -124,5 +145,62 @@ fn failed(error: ureq::Error) -> Error {
         ureq::Error::BodyExceedsLimit(_) => Error::BadAnswer,
         // A certificate that is not valid is among these.
         error => Error::Unreachable(io::Error::other(error)),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    use ureq::Proxy;
+
+    use super::*;
+
+    /// Answers one request with its own name.
+    fn listen(name: &'static str) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                // Closing with something unread would break the connection.
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") && !request.ends_with(b"{}") {
+                    let mut part = [0; 4096];
+                    let length = stream.read(&mut part).unwrap();
+                    assert!(length > 0, "half a request");
+                    request.extend_from_slice(&part[..length]);
+                    if request.starts_with(b"POST") && request.ends_with(b"\r\n\r\n") {
+                        request.push(b' ');
+                    }
+                }
+                let length = name.len();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{name}"
+                );
+            }
+        });
+        port
+    }
+
+    /// Without TLS the proxy would read the tokens, and only this computer is used without it.
+    #[test]
+    fn what_goes_to_this_computer_does_not_use_a_proxy() {
+        let (server, proxy) = (listen("server"), listen("proxy"));
+        let proxy = Proxy::new(&format!("http://127.0.0.1:{proxy}")).unwrap();
+        let transport = HttpTransport::with_proxy(Some(proxy));
+        for (method, body) in [("GET", Vec::new()), ("POST", b"{}".to_vec())] {
+            let answer = transport.send(&Request {
+                method,
+                url: format!("http://127.0.0.1:{server}/"),
+                headers: Vec::new(),
+                body,
+                most: 100,
+            });
+            assert_eq!(answer.unwrap().body, b"server", "{method}");
+        }
     }
 }
