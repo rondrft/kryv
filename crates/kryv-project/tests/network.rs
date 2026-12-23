@@ -144,6 +144,13 @@ fn links_to_a_server_are_not_followed() {
         // Windows only lets administrators and developers create links.
         return;
     }
+    for (key, base) in [("core.excludesFile", ""), ("diff.orderFile", "sub/")] {
+        let (_dir, folder) = repository();
+        fs::create_dir(folder.join("sub")).unwrap();
+        symlink_file(&link, folder.join(base).join("rules")).unwrap();
+        git_ok(&folder, &["config", key, &format!("{base}rules")]);
+        assert!(is_refused(&folder), "{key}");
+    }
     for name in ["config", "info/exclude", "refs/heads/x", "objects/ab/cd"] {
         let (_dir, folder) = repository();
         let file = folder.join(".git").join(name);
@@ -182,4 +189,94 @@ fn ordinary_repositories_are_not_refused() {
     git_ok(&folder, &["worktree", "add", "-q", tree]);
     assert!(!is_refused(Path::new(tree)));
     id_file(Path::new(tree)).unwrap();
+}
+
+/// Each of these leads git to a file with this text, which names the server.
+fn hidden_settings() -> String {
+    format!("[include]\npath = {}/x\n", SHARE.replace('\\', "/"))
+}
+
+#[test]
+fn settings_that_git_finds_in_unusual_places_are_checked() {
+    let (dir, folder) = repository();
+    let hidden = dir.path().join("hidden.inc");
+    fs::write(&hidden, hidden_settings()).unwrap();
+    let full = hidden.to_str().unwrap().replace('\\', "/");
+    let outside_drive = &full[2..];
+    fs::write(folder.join("near.inc"), hidden_settings()).unwrap();
+    fs::write(folder.join(".git/inc\u{e9}"), hidden_settings()).unwrap();
+    let home = std::env::home_dir().unwrap();
+    let up = "../".repeat(home.components().count() - 2);
+    for path in [
+        format!("~/{up}{}", &outside_drive[1..]).into_bytes(),
+        format!("%(prefix)/../../../../../..{outside_drive}").into_bytes(),
+        // In the current folder of the drive, which is the one where git runs.
+        format!("{}near.inc", &full[..2]).into_bytes(),
+        // Git reads a byte that is not UTF-8 as the letter that it was in the old encoding.
+        b"inc\xe9".to_vec(),
+    ] {
+        let config = folder.join(".git/config");
+        let original = fs::read(&config).unwrap();
+        let text = [&original, &b"[include]\npath = "[..], &path, b"\n"].concat();
+        fs::write(&config, text).unwrap();
+        let name = String::from_utf8_lossy(&path).into_owned();
+        assert!(is_not_opened(&folder), "{name}");
+        fs::write(&config, original).unwrap();
+    }
+    assert!(!is_not_opened(&folder));
+}
+
+/// Whether git is not started in a folder, whatever the reason.
+fn is_not_opened(folder: &Path) -> bool {
+    let tracked = git::is_tracked(folder, Path::new(".env"));
+    matches!(tracked, Err(Error::NetworkPath | Error::GitFailed))
+}
+
+#[test]
+fn other_ways_to_write_a_network_path_are_refused() {
+    let slashes = SHARE.replace('\\', "/");
+    for setting in [
+        format!("[extensions]\nrefStorage = files://{slashes}\n"),
+        "[core]\nexcludesFile = \\\\??\\\\UNC\\\\kryv-test.invalid\\\\x\n".to_owned(),
+    ] {
+        let (_dir, folder) = repository();
+        append(folder.join(".git/config"), &setting);
+        assert!(is_refused(&folder), "{setting}");
+    }
+}
+
+#[test]
+fn everything_that_git_may_take_for_a_repository_is_checked() {
+    // Git does not accept the empty `.git`, and looks at the folder itself and then at its parents.
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join(".git")).unwrap();
+    fs::write(dir.path().join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(dir.path().join("commondir"), SHARE).unwrap();
+    assert!(is_refused(dir.path()));
+
+    let (_dir, folder) = repository();
+    append(folder.join(".git/config"), &hidden_settings());
+    let inside = folder.join("app");
+    fs::create_dir_all(inside.join(".git")).unwrap();
+    assert!(is_refused(&inside));
+
+    let (_dir, folder) = repository();
+    let worktree = folder.join(".git/worktrees/x");
+    fs::create_dir_all(&worktree).unwrap();
+    fs::write(worktree.join("commondir"), SHARE).unwrap();
+    assert!(is_refused(&folder));
+}
+
+#[test]
+fn settings_that_include_each_other_many_times_end_soon() {
+    let (_dir, folder) = repository();
+    append(folder.join(".git/config"), "[include]\npath = 0\n");
+    for level in 0..9 {
+        let include = format!("[include]\npath = {}\n", level + 1);
+        fs::write(folder.join(format!(".git/{level}")), include.repeat(8)).unwrap();
+    }
+    fs::write(folder.join(".git/9"), "").unwrap();
+    let start = std::time::Instant::now();
+    assert!(inspect(&folder).unwrap().git_unavailable);
+    assert!(start.elapsed().as_secs() < 5);
 }

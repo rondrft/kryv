@@ -9,6 +9,7 @@
 //! running on the computer, and does not need git to open a network path.
 
 use std::collections::HashSet;
+use std::env;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
@@ -17,6 +18,9 @@ use crate::{Error, Result};
 
 /// Git gives up after as many included files.
 const MAX_INCLUDES: usize = 10;
+/// Far more settings files than any repository needs. Without a limit, a few files that include each
+/// other several times would keep Kryv, and then git, busy for ever.
+const MAX_SETTINGS: usize = 100;
 /// Git gives up after as many repositories that borrow objects from each other.
 const MAX_ALTERNATES: usize = 5;
 /// Far more than any chain of links or names of branches needs.
@@ -45,18 +49,22 @@ pub fn exists(path: &Path) -> bool {
 /// server may name paths of that server.
 pub(crate) fn check(folder: &Path) -> Result<()> {
     let folder = std::path::absolute(folder)?;
-    let Some(entry) = folder
-        .ancestors()
-        .map(|parent| parent.join(".git"))
-        .find(|entry| exists(entry))
-    else {
-        return Ok(());
-    };
     let mut check = Check {
         home: server(&folder.to_string_lossy()),
+        work: folder.clone(),
         seen: HashSet::new(),
+        settings: 0,
     };
-    check.repository(&entry).map_err(|error| match error {
+    // Every parent and not only the nearest repository: git goes on to the next one when it does not
+    // accept what it finds, and what it accepts depends on its version.
+    let checked = folder.ancestors().try_for_each(|parent| {
+        let entry = parent.join(".git");
+        if exists(&entry) {
+            check.repository(&entry)?;
+        }
+        check.bare(parent)
+    });
+    checked.map_err(|error| match error {
         // The folder decides which files are read here, so one that cannot be read is its fault.
         Error::Io(_) => Error::GitFailed,
         error => error,
@@ -66,10 +74,31 @@ pub(crate) fn check(folder: &Path) -> Result<()> {
 struct Check {
     /// Server of the folder, if it is on one.
     home: Option<String>,
+    /// Where git runs, and where the relative paths of its settings start.
+    work: PathBuf,
     seen: HashSet<PathBuf>,
+    /// How many files with settings were read.
+    settings: usize,
 }
 
 impl Check {
+    /// Checks what git opens to see whether a folder without a `.git` is itself a repository. It does
+    /// that before it refuses to use one.
+    fn bare(&self, folder: &Path) -> Result<()> {
+        if !exists(&folder.join("HEAD")) {
+            return Ok(());
+        }
+        for name in ["HEAD", "objects", "refs"] {
+            self.local(&folder.join(name))?;
+        }
+        if let Some(common) = self.read(&folder.join("commondir"))? {
+            let common = self.named(&folder.join("commondir"), common.trim())?;
+            self.local(&common.join("objects"))?;
+            self.local(&common.join("refs"))?;
+        }
+        Ok(())
+    }
+
     fn repository(&mut self, entry: &Path) -> Result<()> {
         let real = self.local(entry)?;
         let folder = if real.is_dir() {
@@ -93,11 +122,21 @@ impl Check {
 
     fn folder(&mut self, folder: &Path) -> Result<()> {
         self.links(folder, 0)?;
-        for name in ["refs", "info", "reftable"] {
+        for name in ["refs", "info", "reftable", "worktrees"] {
             self.links(&folder.join(name), MAX_DEPTH)?;
         }
         for name in ["config", "config.worktree"] {
             self.settings(&folder.join(name), 0)?;
+        }
+        // The other worktrees, whose commits count as part of the history.
+        let worktrees = self.local(&folder.join("worktrees"))?;
+        for worktree in fs::read_dir(worktrees).into_iter().flatten().flatten() {
+            for name in ["commondir", "gitdir"] {
+                let file = worktree.path().join(name);
+                if let Some(text) = self.read(&file)? {
+                    self.named(&file, text.trim())?;
+                }
+            }
         }
         self.objects(&folder.join("objects"), 0)
     }
@@ -123,19 +162,39 @@ impl Check {
         let Some(text) = self.read(file)? else {
             return Ok(());
         };
+        self.settings += 1;
+        if self.settings > MAX_SETTINGS {
+            return Err(Error::GitFailed);
+        }
+        let parent = file.parent().unwrap_or(file);
         for setting in parse(&text).ok_or(Error::GitFailed)? {
             let value = setting.value.as_str();
             let value = value.strip_prefix(":(optional)").unwrap_or(value);
-            if !ADDRESSES.contains(&setting.key.as_str()) && self.is_foreign(value) {
+            if value.is_empty() || ADDRESSES.contains(&setting.key.as_str()) {
+                continue;
+            }
+            // Such as `files:////server/share`, which says where the branches are.
+            let inner = value.split_once("://").map_or("", |(_, inner)| inner);
+            if self.is_foreign(value) || self.is_foreign(inner) {
                 return Err(Error::NetworkPath);
             }
-            let is_include = setting.key == "path"
-                && matches!(setting.section.as_str(), "include" | "includeif");
-            // These lead to the home of the user or to git itself, not to anything of the folder.
-            let is_own = value.starts_with('~') || value.starts_with("%(prefix)");
-            if is_include && !is_own && !value.is_empty() {
-                let parent = file.parent().unwrap_or(file);
-                self.settings(&parent.join(value), depth + 1)?;
+            match (setting.section.as_str(), setting.key.as_str()) {
+                ("include" | "includeif", "path") => {
+                    for path in expand(value)? {
+                        self.settings(&parent.join(path), depth + 1)?;
+                    }
+                }
+                ("core", "excludesfile" | "attributesfile" | "worktree")
+                | ("diff", "orderfile")
+                | ("mailmap", "file") => {
+                    for path in expand(value)? {
+                        self.local(&self.work.join(&path))?;
+                        self.local(&parent.join(path))?;
+                    }
+                }
+                // Those branches would need the same checks as the ones of the repository.
+                ("extensions", "refstorage") if !inner.is_empty() => return Err(Error::GitFailed),
+                _ => {}
             }
         }
         Ok(())
@@ -164,6 +223,9 @@ impl Check {
     fn named(&self, file: &Path, name: &str) -> Result<PathBuf> {
         if self.is_foreign(name) {
             return Err(Error::NetworkPath);
+        }
+        if !is_certain(name) {
+            return Err(Error::GitFailed);
         }
         self.local(&file.parent().unwrap_or(file).join(name))
     }
@@ -219,6 +281,34 @@ impl Check {
     }
 }
 
+/// The files that a setting can mean. Git takes the home of the user from several places.
+fn expand(value: &str) -> Result<Vec<PathBuf>> {
+    if let Some(rest) = value.strip_prefix("~/") {
+        let drive = env::var_os("HOMEDRIVE").zip(env::var_os("HOMEPATH"));
+        let drive = drive.map(|(mut drive, path)| {
+            drive.push(path);
+            drive
+        });
+        let homes = [env::var_os("HOME"), drive, env::var_os("USERPROFILE")];
+        let homes = homes.into_iter().flatten();
+        return Ok(homes.map(|home| PathBuf::from(home).join(rest)).collect());
+    }
+    // The home of another user, and the folder of git, which is not known here.
+    if value.starts_with('~') || value.starts_with("%(prefix)") || !is_certain(value) {
+        return Err(Error::GitFailed);
+    }
+    Ok(vec![PathBuf::from(value)])
+}
+
+/// Whether git opens the same path as Kryv. It does not if there are bytes that are not UTF-8, which
+/// each one reads in its own way, or in a path such as `C:x`, which starts in the current folder.
+fn is_certain(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let is_relative_to_drive =
+        cfg!(windows) && bytes.get(1) == Some(&b':') && !matches!(bytes.get(2), Some(b'/' | b'\\'));
+    !is_relative_to_drive && !path.contains('\u{fffd}')
+}
+
 /// The components of a path, in reverse order. The prefix and the root stay together.
 fn parts(path: &Path) -> Vec<PathBuf> {
     let mut parts: Vec<PathBuf> = Vec::new();
@@ -240,7 +330,14 @@ fn server(path: &str) -> Option<String> {
         return None;
     }
     let path = path.replace('/', "\\").to_lowercase();
-    let rest = path.strip_prefix(r"\\")?;
+    // The names of the kernel, which Windows accepts too, start with `\??\`.
+    let kernel = path
+        .strip_prefix('\\')
+        .filter(|rest| rest.starts_with(r"??\"));
+    let rest = match kernel {
+        Some(kernel) => &kernel[1..],
+        None => path.strip_prefix(r"\\")?,
+    };
     let rest = match rest.strip_prefix(r"?\") {
         Some(long) if long.as_bytes().get(1) == Some(&b':') || long.starts_with("volume{") => {
             return None;
@@ -412,6 +509,8 @@ mod tests {
             (r"\\.\pipe\x", Some(".")),
             (r"\\?\GLOBALROOT\Device\Mup\server", Some("globalroot")),
             (r"\\?\C:\x", None),
+            (r"\??\UNC\server\share", Some("server")),
+            (r"\??\C:\x", None),
             (r"C:\x", None),
             ("/usr/share", None),
             ("../x", None),
