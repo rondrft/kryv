@@ -286,8 +286,9 @@ impl Kryv {
         if previous.is_some() {
             self.lock()?;
             // Opening and closing it folds the write-ahead log into the file. A damaged vault
-            // cannot be opened, but replacing it is precisely what the user wants.
-            drop(LockedVault::open(&self.vault_path()));
+            // cannot be opened, but replacing it is precisely what the user wants. An older one is
+            // also upgraded, and keeps its copy.
+            drop(self.open_locked());
         }
         let moved = replace_vault(&self.vault_path(), &incoming, previous.as_deref());
         if moved.is_err() {
