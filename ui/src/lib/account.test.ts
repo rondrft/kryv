@@ -26,6 +26,7 @@ const account: Account = {
   pending: 0,
   conflicts: 0,
   leftOut: ["extra"],
+  replaced: 0,
   isFull: false,
   tooLarge: [],
   problem: null,
@@ -61,6 +62,7 @@ test("nothing that stays only here goes unnoticed", () => {
   expect(warnings({ ...account, leftOut: [] })).toEqual([]);
   expect(warnings(account)[0]).toContain("no room for extra, so it stays only");
   expect(warnings({ ...account, leftOut: ["a", "b"] })[0]).toContain("a and b, so they stay");
+  expect(warnings({ ...account, leftOut: [], replaced: 2 })[0]).toContain("2 names or settings");
   const tooLarge = [{ project: "shop", what: "CERT" }];
   const all = warnings({ ...account, isFull: true, tooLarge, isPasswordElsewhere: true, isPasswordPending: true });
   expect(all).toHaveLength(4);

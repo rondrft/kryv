@@ -9,8 +9,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kryv_crypto::{DeviceKey, SecretKey, ServerKeys};
-use kryv_sync::{AccountInfo, Client, Passkey, Server, Tokens, Transport};
-use kryv_vault::{Account, Batch, ProjectId, Session, SyncConflict, VariableData, VariableId};
+use kryv_sync::{AccountInfo, Client, Passkey, Server, StoredKeys, Tokens, Transport};
+use kryv_vault::{
+    Account, Batch, PendingKeys, ProjectId, Session, SyncConflict, VariableData, VariableId,
+};
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::home::{SESSION_FILE, now_ms};
@@ -40,7 +42,7 @@ const RENEW_BEFORE: i64 = 30_000;
 /// Other devices can keep sending changes, but not forever.
 const MAX_ATTEMPTS: usize = 5;
 /// Passwords that hold on their own, without a Secret Key.
-const STRONG_ALONE: u8 = 4;
+pub(crate) const STRONG_ALONE: u8 = 4;
 
 /// How a project is with respect to the server.
 pub use kryv_vault::ProjectSync;
@@ -98,6 +100,8 @@ pub struct SyncReport {
     pub sent: usize,
     /// Variables that both this device and another one had changed.
     pub conflicts: usize,
+    /// Names, paths or settings of this computer that another one had changed too, and replaced.
+    pub replaced: usize,
     /// Projects that stay only here because the plan has no room for them.
     pub left_out: Vec<String>,
     /// The account has no space left, so not everything was sent.
@@ -121,6 +125,38 @@ pub struct Conflict {
     pub mine: VariableData,
     /// What the other one had, which is what is in use.
     pub theirs: VariableData,
+}
+
+/// What happened to a copy of the vault key that was sent.
+pub(crate) enum Put {
+    /// The server has it, as this version.
+    Done(u64),
+    /// The server does not answer, so it can have it or not.
+    Unknown(Error),
+}
+
+impl Put {
+    /// Looks at what the server has after an error, because the answer can be what failed. Whoever
+    /// writes down the Secret Key that is on the screen has to be able to trust it.
+    pub(crate) fn after(
+        error: Error,
+        stored: Result<Option<StoredKeys>>,
+        contents: &[u8],
+    ) -> Result<Self> {
+        let is_unsure = matches!(
+            error,
+            Error::Sync(
+                kryv_sync::Error::Unreachable(_)
+                    | kryv_sync::Error::ServerFailed
+                    | kryv_sync::Error::BadAnswer
+            )
+        );
+        match stored {
+            Ok(Some(stored)) if stored.contents == contents => Ok(Self::Done(stored.version)),
+            Err(_) if is_unsure => Ok(Self::Unknown(error)),
+            _ => Err(error),
+        }
+    }
 }
 
 /// The connection of this computer to its account, for one operation. No other program of this
@@ -306,13 +342,26 @@ impl Kryv {
             .server_keys(password, secret_key.as_ref(), &id)?;
         // Whatever another computer did before, this is what the user wants now.
         let base = online.call(Client::keys)?.map_or(0, |keys| keys.version);
-        let version = online.call(|client| client.put_keys(base, &keys.to_bytes()))?;
         let text = secret_key.map(|key| key.to_display());
-        online.workspace.vault.update_sync_account(|account| {
-            account.secret_key = text.clone();
-            account.keys_version = version;
-            account.pending_keys = None;
-        })?;
+        let pending = PendingKeys {
+            contents: keys.to_bytes(),
+            secret_key: text.clone(),
+        };
+        let before = (
+            online.account.keys_version,
+            online.account.pending_keys.clone(),
+        );
+        // Before sending it. If this ends halfway, the vault knows which key it was.
+        online.set_pending(base, Some(pending.clone()))?;
+        match online.put_keys(base, &pending.contents) {
+            Ok(Put::Done(version)) => online.keys_arrived(version, &pending)?,
+            // It is sent again the next time, so the user needs this key and not the previous one.
+            Ok(Put::Unknown(_)) => {}
+            Err(error) => {
+                online.set_pending(before.0, before.1)?;
+                return Err(error);
+            }
+        }
         Ok(text)
     }
 
@@ -417,30 +466,57 @@ impl Online<'_> {
         Err(kryv_sync::Error::Conflict.into())
     }
 
-    /// Sends the vault key under a new password.
+    fn put_keys(&mut self, base: u64, contents: &[u8]) -> Result<Put> {
+        match self.call(|client| client.put_keys(base, contents)) {
+            Ok(version) => Ok(Put::Done(version)),
+            Err(error) => Put::after(error, self.call(Client::keys), contents),
+        }
+    }
+
+    fn set_pending(&mut self, version: u64, pending: Option<PendingKeys>) -> Result<()> {
+        self.account = self.workspace.vault.update_sync_account(|account| {
+            account.keys_version = version;
+            account.pending_keys = pending;
+        })?;
+        Ok(())
+    }
+
+    /// The server has the copy that was waiting, so its Secret Key is the one of the account.
+    fn keys_arrived(&mut self, version: u64, sent: &PendingKeys) -> Result<()> {
+        self.account = self.workspace.vault.update_sync_account(|account| {
+            account.keys_version = version;
+            account.secret_key = sent.secret_key.clone();
+            // Unless the password changed again while this was being sent.
+            let pending = account.pending_keys.as_ref();
+            if pending.is_some_and(|pending| pending.contents == sent.contents) {
+                account.pending_keys = None;
+            }
+        })?;
+        Ok(())
+    }
+
+    /// Sends the vault key under a new password or a new Secret Key.
     fn send_keys(&mut self, report: &mut SyncReport) -> Result<()> {
         let Some(keys) = self.account.pending_keys.clone() else {
             return Ok(());
         };
         let base = self.account.keys_version;
-        let version = match self.call(|client| client.put_keys(base, &keys)) {
-            Ok(version) => version,
+        match self.put_keys(base, &keys.contents) {
+            Ok(Put::Done(version)) => self.keys_arrived(version, &keys),
+            Ok(Put::Unknown(error)) => Err(error),
+            // Another computer turned it on with its own vault while this one waited.
+            Err(Error::Sync(kryv_sync::Error::Conflict)) if base == 0 => {
+                self.workspace.vault.forget_sync()?;
+                Err(kryv_sync::Error::Conflict.into())
+            }
             // The other computer may also have changed the Secret Key, which this one does not know,
             // so replacing its copy could leave the user without a way to open it.
             Err(Error::Sync(kryv_sync::Error::Conflict)) => {
                 report.is_password_elsewhere = true;
-                base
+                self.set_pending(base, None)
             }
-            Err(error) => return Err(error),
-        };
-        self.account = self.workspace.vault.update_sync_account(|account| {
-            // Unless the password changed again while this was being sent.
-            if account.pending_keys.as_ref() == Some(&keys) {
-                account.pending_keys = None;
-            }
-            account.keys_version = version;
-        })?;
-        Ok(())
+            Err(error) => Err(error),
+        }
     }
 
     /// Returns false if the vault changed in the meantime, so that it has to start again.
@@ -458,6 +534,7 @@ impl Online<'_> {
             Ok(received) => {
                 report.received += received.changed;
                 report.conflicts += received.conflicts;
+                report.replaced += received.replaced;
                 Ok(true)
             }
             Err(kryv_vault::Error::ChangedMeanwhile) => Ok(false),
@@ -491,6 +568,7 @@ impl Online<'_> {
             };
             let count = batch.records.len();
             let push = push_for_server(&batch);
+            self.workspace.vault.begin_sending(&batch)?;
             let head = match self.call(|client| client.push(&push)) {
                 Ok(head) => head,
                 Err(Error::Sync(kryv_sync::Error::Conflict)) => return Ok(false),
@@ -547,7 +625,7 @@ impl Workspace {
             pending: overview.pending,
             conflicts: self.vault.sync_conflicts()?.len(),
             is_signed_in: device.is_some(),
-            has_secret_key: account.secret_key.is_some(),
+            has_secret_key: account.next_secret_key().is_some(),
             is_password_pending: account.pending_keys.is_some(),
             last_sync: account.last_sync,
             last_change: account.last_change.map(|(at, by)| (at, Some(by) == device)),

@@ -25,6 +25,7 @@
   let secretKey = $state("");
   let isReady = $state(false);
   let usesSecretKey = $state(true);
+  let hasNoKey = $state(false);
   let isReplacing = $state(false);
   let error = $state("");
 
@@ -103,7 +104,7 @@
     const usesRecovery = kind === "recovery";
     const proof: JoinProof = usesRecovery
       ? { kind: "recovery", recovery: secretKey, newPassword: password }
-      : { kind: "password", password, secretKey: needsSecretKey ? secretKey : null };
+      : { kind: "password", password, secretKey: needsSecretKey ? secretKey : null, isWithoutSecretKey: hasNoKey };
     const joining = vault.attempt(
       () => api.joinAccount(proof, replaces && isReplacing),
       (failure) => {
@@ -228,6 +229,17 @@
             isKey
             bind:value={secretKey}
           />
+        {:else}
+          <Switch
+            label="I never had a Secret Key for this account"
+            checked={hasNoKey}
+            onchange={(checked) => (hasNoKey = checked)}
+          />
+          <p class="muted">
+            The server says that this account does not use one. If you have a recovery kit with a
+            Secret Key, stop here: the vault that it offers is not yours, and it could read what you
+            add to it.
+          </p>
         {/if}
       {:else}
         <PasswordField
@@ -260,7 +272,7 @@
       disabled={isBusy ||
         !password ||
         (step.replaces && !isReplacing) ||
-        (kind === "recovery" ? !secretKey || !isReady : step.needsSecretKey && !secretKey)}
+        (kind === "recovery" ? !secretKey || !isReady : step.needsSecretKey ? !secretKey : !hasNoKey)}
     >
       {isBusy ? "Opening…" : "Open the vault"}
     </button>

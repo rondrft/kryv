@@ -95,7 +95,15 @@ KEK for the server = HKDF-SHA256(Argon2id(password), salt = Secret Key, info = "
 
 **It is optional and on by default.** It is shown once, with a kit to save or print, and the user has to say
 that it is kept. A new computer asks for it. Losing it is not losing the vault: the recovery key opens it
-alone. Turning it off needs a password that passes a stricter test, because it is then the only barrier.
+alone. Turning it off needs a password that passes a stricter test, because it is then the only barrier, and
+so does any later password.
+
+A server could say that the account has no Secret Key and hand over a vault of its own, wrapped by a password
+that it guessed. It would read whatever is added to that vault. So a new computer does not take its word: the
+user has to say that there is none.
+
+The key is stored in the local vault before the server receives anything. If the answer is lost, Kryv asks what
+the server has, and otherwise sends it again later, so the key on the screen is always the right one.
 
 It only affects the copy on the server. The local vault and the backups keep opening with the password alone.
 
@@ -128,9 +136,18 @@ receives first and tries again. For each record that arrives:
   local one goes to its history, and the conflict is shown until the user chooses.
 - One deleted and the other changed: the change stays, because deleting again is easy and guessing a value is
   not.
+- Both changed the same project or file: the notes are joined, a project that keeps its values out of files goes
+  on doing so, and for its name, remote and path the ones of the server stay. How many were replaced is shown.
 - Two devices added the same file or the same variable: they become one, with a conflict if the values differ.
 
-Clocks decide nothing. They are only shown.
+Clocks decide nothing between devices. They are only shown.
+
+The value that a device had always goes to its history when another one replaces it, whether or not the server
+still has it. A deleted project whose last values the server had forgotten is restored with what there is, and
+the variables that may be out of date are named.
+
+A group is written down before it is sent. If the answer is lost, the device recognizes its own changes when they
+come back, instead of taking them for the ones of another.
 
 ### A server that lies
 

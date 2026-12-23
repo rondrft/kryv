@@ -235,7 +235,8 @@ pub(crate) fn put(
 pub(crate) fn revive(tx: &Connection, keys: &Keys, id: EnvFileId) -> Result<()> {
     let (file, deletion) = load_any(tx, keys, id)?;
     let deletion = deletion.ok_or(Error::NotFound)?;
-    restore(tx, keys, file, deletion)
+    restore(tx, keys, file, deletion, true)?;
+    Ok(())
 }
 
 fn load_any(
@@ -279,26 +280,35 @@ pub(super) fn restore_all(
     keys: &Keys,
     project_id: ProjectId,
     deletion: DeletionId,
-) -> Result<()> {
+    only_sure: bool,
+) -> Result<Vec<String>> {
+    let mut unsure = Vec::new();
     for (file, deleted_by) in list_any(tx, keys, project_id)? {
         if deleted_by == Some(deletion) {
-            restore(tx, keys, file, deletion)?;
+            unsure.extend(restore(tx, keys, file, deletion, only_sure)?);
         }
     }
-    Ok(())
+    Ok(unsure)
 }
 
-fn restore(tx: &Connection, keys: &Keys, mut file: EnvFile, deletion: DeletionId) -> Result<()> {
+fn restore(
+    tx: &Connection,
+    keys: &Keys,
+    mut file: EnvFile,
+    deletion: DeletionId,
+    only_sure: bool,
+) -> Result<Vec<String>> {
     file.rev += 1;
     file.updated_at = now_ms();
     save(tx, keys, &file, None)?;
-    variable::restore_all(tx, keys, file.id, deletion)?;
+    let unsure = variable::restore_all(tx, keys, file.id, deletion, only_sure)?;
     audit::record(
         tx,
         keys,
         AuditAction::Restored,
         AuditObject::EnvFile(file.id),
-    )
+    )?;
+    Ok(unsure)
 }
 
 /// Decrypts every env file, deleted ones included.

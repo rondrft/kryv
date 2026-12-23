@@ -186,6 +186,10 @@ impl Context<'_> {
                  aside and use the one of the account, add `--replace-vault`",
             ));
         }
+        // It is what a server would say to give a vault of its own.
+        if !needs_secret_key && !options.no_secret_key && !options.recovery_key {
+            return Err(Error::UnexpectedlyNoSecretKey.into());
+        }
         let proof = if options.recovery_key {
             let text = self.ask("Recovery key: ")?;
             AccountProof::Recovery {
@@ -207,6 +211,7 @@ impl Context<'_> {
             AccountProof::Password {
                 password,
                 secret_key,
+                is_without_secret_key: options.no_secret_key,
             }
         };
         let (server, login) = (access.server().to_owned(), access.login().to_owned());
@@ -250,6 +255,7 @@ impl Context<'_> {
                 "received": report.received,
                 "sent": report.sent,
                 "conflicts": report.conflicts,
+                "replaced": report.replaced,
                 "leftOut": report.left_out,
                 "full": report.is_full,
                 "passwordChangedElsewhere": report.is_password_elsewhere,
@@ -273,6 +279,12 @@ impl Context<'_> {
             }
         };
         self.say(&text);
+        if report.replaced > 0 {
+            self.note(&format!(
+                "{} changed here and in another computer, and the ones of the other computer stay.",
+                count(report.replaced, "name or setting")
+            ));
+        }
         if !report.left_out.is_empty() {
             self.note(&format!(
                 "Your plan has no room for {}, so it stays only in this computer. To choose which \

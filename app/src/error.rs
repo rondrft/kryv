@@ -119,7 +119,7 @@ impl From<Error> for Failure {
             Error::Vault(VaultError::UnsupportedVersion) => Kind::NewerVault,
             Error::Vault(VaultError::NotAVault) => Kind::NotAVault,
             Error::TrackedByGit(_) => Kind::Tracked,
-            Error::WrongAccountSecret => Kind::AccountSecret,
+            Error::WrongAccountSecret | Error::UnexpectedlyNoSecretKey => Kind::AccountSecret,
             Error::NeedsSecretKey => Kind::NeedsSecretKey,
             Error::NotSignedIn | Error::Sync(SyncError::Revoked | SyncError::SessionEnded) => {
                 Kind::SignedOut

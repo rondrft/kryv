@@ -21,3 +21,10 @@ CREATE TABLE sync_conflict (
     payload BLOB NOT NULL,
     found_at INTEGER NOT NULL
 );
+
+-- The group that was being sent, in case the answer does not arrive. Otherwise it would come back
+-- later as if another device had made those changes.
+CREATE TABLE sync_sending (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    payload BLOB NOT NULL
+);

@@ -408,19 +408,35 @@ pub(super) fn delete_all(
     Ok(())
 }
 
-/// Brings back the variables of an env file that were deleted by `deletion`.
+/// Another device deletes a variable by erasing its value, which is then only in the history. When both
+/// were written before this was exact, they were a moment apart.
+const SAME_MOMENT: i64 = 50;
+
+/// Brings back the variables of an env file that were deleted by `deletion`. The value that one had
+/// can be missing, if a server had already forgotten it. Then an older one takes its place and the
+/// name is returned, or, with `only_sure`, the variable stays deleted.
 pub(super) fn restore_all(
     tx: &Connection,
     keys: &Keys,
     env_file_id: EnvFileId,
     deletion: DeletionId,
-) -> Result<()> {
+    only_sure: bool,
+) -> Result<Vec<String>> {
+    let mut unsure = Vec::new();
     for (variable, deleted_by) in list(tx, keys, env_file_id)? {
         if deleted_by == Some(deletion) {
             let id = variable.id;
-            // Deleting a variable always archives its value, so the newest entry is that value.
             let last = history(tx, keys, id)?.into_iter().next();
-            // Unless it comes from a server that had already forgotten it.
+            // Deleting a variable archives its value at that same moment.
+            let is_sure = last.as_ref().is_some_and(|last| {
+                (0..SAME_MOMENT).contains(&(variable.updated_at.saturating_sub(last.changed_at)))
+            });
+            if !is_sure {
+                if only_sure {
+                    continue;
+                }
+                unsure.push(variable.data.key.clone());
+            }
             let Some(last) = last else { continue };
             let data = VariableData {
                 value: last.value,
@@ -430,7 +446,7 @@ pub(super) fn restore_all(
             audit::record(tx, keys, AuditAction::Restored, AuditObject::Variable(id))?;
         }
     }
-    Ok(())
+    Ok(unsure)
 }
 
 /// Decrypts every variable and its history, deleted ones included.
@@ -501,12 +517,14 @@ fn replace(
 }
 
 fn delete(tx: &Connection, keys: &Keys, variable: Variable, deletion: DeletionId) -> Result<()> {
-    archive(tx, keys, &variable)?;
+    let changed_at = archive(tx, keys, &variable)?;
     let data = VariableData {
         value: SecretString::default(),
         ..variable.data.clone()
     };
-    let tombstone = next(variable, data);
+    let mut tombstone = next(variable, data);
+    // What tells that the newest entry of the history is the value that was deleted.
+    tombstone.updated_at = changed_at;
     save(tx, keys, &tombstone, Some(deletion))?;
     audit::record(
         tx,
@@ -562,7 +580,7 @@ fn save(
 }
 
 /// Adds the current value of a variable to its history.
-fn archive(tx: &Connection, keys: &Keys, variable: &Variable) -> Result<()> {
+fn archive(tx: &Connection, keys: &Keys, variable: &Variable) -> Result<i64> {
     archive_value(tx, keys, variable.id, &variable.data.value)
 }
 
@@ -573,14 +591,64 @@ pub(crate) fn archive_value(
     keys: &Keys,
     variable_id: VariableId,
     value: &SecretString,
+) -> Result<i64> {
+    let last = newest(tx, variable_id)?;
+    let changed_at = now_ms().max(last.map_or(i64::MIN, |last| last.saturating_add(1)));
+    archive_at(tx, keys, variable_id, value, changed_at)?;
+    Ok(changed_at)
+}
+
+/// A value of this device that another one replaced.
+pub(crate) struct Replaced {
+    current: Variable,
+    newest: Option<i64>,
+}
+
+/// Remembers the value of a variable that is about to be replaced with what another device sent.
+pub(crate) fn before_replacing(
+    tx: &Connection,
+    keys: &Keys,
+    id: VariableId,
+) -> Result<Option<Replaced>> {
+    let (current, deleted) = load(tx, keys, id)?;
+    let newest = newest(tx, id)?;
+    Ok(deleted.is_none().then_some(Replaced { current, newest }))
+}
+
+/// Keeps that value in the history, unless the other device sent it too. A server can say that it
+/// forgot it, and that must not be a way to lose it.
+pub(crate) fn keep_replaced(tx: &Connection, keys: &Keys, replaced: &Replaced) -> Result<()> {
+    let Replaced { current, newest } = replaced;
+    let value = current.data.value.expose_secret();
+    let is_current = load(tx, keys, current.id)?.0.data.value.expose_secret() == value;
+    let is_kept = |it: &VariableVersion| {
+        it.changed_at >= current.updated_at && it.value.expose_secret() == value
+    };
+    if is_current || history(tx, keys, current.id)?.iter().any(is_kept) {
+        return Ok(());
+    }
+    // Before whatever arrived now, which is newer.
+    let after = newest.map_or(i64::MIN, |newest| newest.saturating_add(1));
+    let changed_at = current.updated_at.max(after);
+    archive_at(tx, keys, current.id, &current.data.value, changed_at)
+}
+
+fn newest(tx: &Connection, id: VariableId) -> Result<Option<i64>> {
+    Ok(tx.query_row(
+        "SELECT max(changed_at) FROM variable_version WHERE variable_id = ?1",
+        [id],
+        |row| row.get(0),
+    )?)
+}
+
+fn archive_at(
+    tx: &Connection,
+    keys: &Keys,
+    variable_id: VariableId,
+    value: &SecretString,
+    changed_at: i64,
 ) -> Result<()> {
     let id = VersionId::generate()?;
-    let last: Option<i64> = tx.query_row(
-        "SELECT max(changed_at) FROM variable_version WHERE variable_id = ?1",
-        [variable_id],
-        |row| row.get(0),
-    )?;
-    let changed_at = now_ms().max(last.map_or(i64::MIN, |last| last.saturating_add(1)));
     let payload = keys.seal(
         &version_aad(id, variable_id, changed_at),
         [Some(value.expose_secret().as_bytes())],

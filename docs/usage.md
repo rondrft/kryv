@@ -170,7 +170,8 @@ kryv sync
 
 - **First computer.** `login` opens the browser to sign in with GitHub, asks for the master password and shows
   the Secret Key. Keep it with the recovery key: `--kit FILE` saves it to a file, which is not encrypted.
-  `--no-secret-key` does without one, and then the password has to be very strong.
+  `--no-secret-key` does without one, and then the password has to be very strong. Another computer needs the
+  same option, and if you do have a Secret Key and Kryv says that the account has none, stop: it is not your vault.
 - **Another computer, or the same one after formatting it.** `login` asks for the master password and the
   Secret Key, and the projects appear. `--recovery-key` uses the recovery key instead of both and asks for a
   new password. If there was another vault, `--replace-vault` puts it aside as `replaced-TIME.db`. Then link
@@ -178,7 +179,8 @@ kryv sync
 - **Synchronizing.** The application does it by itself a few seconds after a change and every five minutes,
   while the vault is unlocked. The command line only with `kryv sync`. Without network everything else works.
 - **Conflicts.** If two computers changed the same variable, the value of the server is used and yours is kept.
-  `kryv account conflicts` lists them, and `kryv account resolve ID --keep mine` chooses.
+  `kryv account conflicts` lists them, and `kryv account resolve ID --keep mine` chooses. Names and settings of a project are not
+  asked: the ones of the server stay, and Kryv says how many it replaced.
 - **Choosing projects.** `kryv account exclude PROJECT` removes a project from the server and leaves it in the
   computers that have it; `include` sends it again. The plan limits how many the server keeps, never how many
   are in the vault.

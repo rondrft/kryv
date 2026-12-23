@@ -687,7 +687,7 @@ fn without_an_account_its_commands_say_so_and_use_no_network() {
     assert_eq!(window.send("conflicts", json!({})).unwrap(), json!([]));
     window.send("cancel_sign_in", json!({})).unwrap();
     window.send("forget_new_key", json!({})).unwrap();
-    let password = json!({ "kind": "password", "password": PASSWORD, "secretKey": null });
+    let password = json!({ "kind": "password", "password": PASSWORD, "secretKey": null, "isWithoutSecretKey": false });
     for (command, arguments, kind) in [
         ("synchronize", json!({}), "signedOut"),
         ("devices", json!({}), "signedOut"),

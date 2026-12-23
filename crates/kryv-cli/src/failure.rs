@@ -62,6 +62,7 @@ impl Failure {
             | Error::OtherComputer
             | Error::WrongAccountSecret
             | Error::NeedsSecretKey
+            | Error::UnexpectedlyNoSecretKey
             | Error::Sync(
                 SyncError::SessionEnded
                 | SyncError::Revoked
@@ -200,6 +201,10 @@ fn hint(error: &Error) -> Option<String> {
         }
         Error::WrongAccountSecret => {
             "check both; if you lost one of them, use `kryv login --recovery-key`"
+        }
+        Error::UnexpectedlyNoSecretKey => {
+            "if you have a recovery kit or a Secret Key, stop: that is not your vault. If you chose \
+             not to use one, add `--no-secret-key`"
         }
         Error::NeedsSecretKey => "use a Secret Key, or a longer password",
         Error::Sync(SyncError::Unreachable(_)) => {

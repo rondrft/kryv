@@ -458,6 +458,8 @@ pub struct AccountView {
     pub conflicts: usize,
     /// Projects that the plan has no room for.
     pub left_out: Vec<String>,
+    /// Names or settings of here that another computer had changed too, and replaced.
+    pub replaced: usize,
     /// Whether the account has no space left.
     pub is_full: bool,
     /// What does not fit in one record.
@@ -535,6 +537,7 @@ impl AccountView {
             pending: status.pending,
             conflicts: status.conflicts,
             left_out: left_out.iter().map(|name| display_text(name)).collect(),
+            replaced: report.map_or(0, |report| report.replaced),
             is_full: report.is_some_and(|it| it.is_full),
             too_large: too_large.collect(),
             problem,

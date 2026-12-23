@@ -20,7 +20,7 @@ use common::{MemoryStore, add, browser, git, password, push};
 use kryv_core::{
     Access, AccountProof, Cancel, Credential, Distrust, Error, HttpTransport, Kryv, NextStep,
     Project, ProjectSync, Provider, RecoveryKey, Request, Response, SecretKey, SyncError,
-    SyncReport, SyncResult, Transport, VaultError, Workspace,
+    SyncReport, SyncResult, Transport, VaultError, Workspace, password_strength,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
@@ -191,6 +191,7 @@ fn proof(password: SecretString, secret_key: Option<&SecretString>) -> AccountPr
     AccountProof::Password {
         password,
         secret_key: secret_key.map(parse),
+        is_without_secret_key: false,
     }
 }
 
@@ -875,4 +876,109 @@ fn locking_the_vault_ends_a_synchronization() {
     let result = one.kryv.sync(&mut workspace);
     assert!(matches!(result, Err(Error::Locked)), "{result:?}");
     assert_eq!(one.spy.sent.lock().unwrap().len(), before + 1);
+}
+
+/// The server saves the copy of the vault key, but the answer that says so does not arrive. Nor does
+/// anything else for a while, if `is_down`.
+fn lose_answers(spy: &Spy, is_down: bool) {
+    spy.tamper(move |request, response| {
+        if is_down || request.method == "PUT" && request.url.ends_with("/v1/keys") {
+            response.status = 502;
+            response.body.clear();
+        }
+    });
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn a_new_secret_key_is_not_lost_with_the_answer() {
+    for is_down in [false, true] {
+        let user = new_user();
+        let (one, recovery) = Pc::with_vault();
+        one.project("carrito", "KEY=value\n");
+        let mut access = one.sign_in(&user);
+        lose_answers(&one.spy, is_down);
+        let turned = one
+            .kryv
+            .turn_on(&mut one.open(), &mut access, &password(), true);
+        let first = turned.unwrap().unwrap();
+        one.spy.be_honest();
+        one.sync();
+        Pc::new().join(&user, &first);
+        // Makes room again.
+        let mut workspace = one.open();
+        let devices = one.kryv.devices(&mut workspace).unwrap();
+        let other = devices.iter().find(|it| !it.is_current).unwrap();
+        one.kryv.revoke_device(&mut workspace, &other.id).unwrap();
+
+        lose_answers(&one.spy, is_down);
+        let changed = one
+            .kryv
+            .change_secret_key(&mut workspace, &password(), true);
+        if is_down {
+            // It could not even ask what there was, so nothing changed.
+            assert!(changed.is_err());
+            continue;
+        }
+        let second = changed.unwrap().unwrap();
+        drop(workspace);
+        one.spy.be_honest();
+        one.sync();
+
+        let two = Pc::new();
+        let old = proof(password(), Some(&first));
+        let result = two.kryv.join(&mut two.sign_in(&user), &old, false);
+        assert!(matches!(result, Err(Error::WrongAccountSecret)));
+        two.join(&user, &second);
+        two.sync();
+        assert_eq!(two.values(), one.values());
+
+        // The same with the recovery key.
+        let three = Pc::new();
+        let mut access = three.try_sign_in(&user, Some(0)).unwrap();
+        lose_answers(&three.spy, false);
+        let proof = AccountProof::Recovery {
+            recovery: RecoveryKey::parse(recovery.to_display().expose_secret()).unwrap(),
+            new_password: password(),
+        };
+        let joined = three.kryv.join(&mut access, &proof, false).unwrap();
+        assert!(joined.secret_key.is_some());
+        three.spy.be_honest();
+        three.sync();
+        assert_eq!(three.values(), one.values());
+    }
+}
+
+/// A server could say that no Secret Key is needed to give a vault of its own.
+#[test]
+#[ignore = "needs a server"]
+fn an_account_without_a_secret_key_needs_the_user_to_know_it() {
+    let user = new_user();
+    let (one, _) = Pc::with_vault();
+    let mut access = one.sign_in(&user);
+    let turned = one
+        .kryv
+        .turn_on(&mut one.open(), &mut access, &password(), false);
+    assert!(turned.unwrap().is_none());
+
+    // The password that protects it alone cannot become a weak one.
+    let weak = SecretString::from("fakelamp2024");
+    assert_eq!(password_strength(&weak).score, 3);
+    let result = one
+        .kryv
+        .change_password(Credential::Password(&password()), &weak);
+    assert!(matches!(result, Err(Error::NeedsSecretKey)));
+    one.kryv.unlock(Credential::Password(&password())).unwrap();
+
+    let two = Pc::new();
+    let mut access = two.sign_in(&user);
+    let result = two.kryv.join(&mut access, &proof(password(), None), false);
+    assert!(matches!(result, Err(Error::UnexpectedlyNoSecretKey)));
+    assert!(!two.kryv.exists().unwrap());
+    let proof = AccountProof::Password {
+        password: password(),
+        secret_key: None,
+        is_without_secret_key: true,
+    };
+    two.kryv.join(&mut access, &proof, false).unwrap();
 }

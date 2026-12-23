@@ -1,6 +1,5 @@
 //! What the interface can do with the account of a server. Until the user signs in, nothing here
-//! touches the network. Requests can take long, so none of them runs while `inner` is locked,
-//! except the one that puts another vault in its place.
+//! touches the network. Requests can take long, so none of them runs while `inner` is locked.
 
 use std::env;
 use std::path::Path;
@@ -33,6 +32,9 @@ const MAX_NAME: usize = 256;
 /// What the user is doing with the account.
 #[derive(Default)]
 pub(super) struct AccountState {
+    /// Changes when the user cancels or the vault is locked. Whatever was started before does not
+    /// leave anything here.
+    turn: u64,
     /// Ends the wait for the browser.
     waiting: Option<Cancel>,
     /// Signed in, but the plan has no room for this computer.
@@ -61,7 +63,14 @@ impl AccountState {
         if let Some(waiting) = &self.waiting {
             waiting.cancel();
         }
-        std::mem::take(self)
+        let turn = self.turn + 1;
+        std::mem::replace(
+            self,
+            Self {
+                turn,
+                ..Self::default()
+            },
+        )
     }
 }
 
@@ -88,7 +97,7 @@ impl App {
             Method::RecoveryCode => Provider::Recovery,
         };
         let cancel = Cancel::default();
-        let (kryv, workspace) = {
+        let (kryv, workspace, turn) = {
             let mut inner = self.inner();
             // Fails before opening the browser if the vault is locked.
             let workspace = match inner.kryv.exists()? {
@@ -97,7 +106,7 @@ impl App {
             };
             self.abandon(&mut inner);
             inner.account.waiting = Some(cancel.clone());
-            (Arc::clone(&inner.kryv), workspace)
+            (Arc::clone(&inner.kryv), workspace, inner.account.turn)
         };
         let name = computer_name();
         let mut sign_in = match workspace.filter(|_| again) {
@@ -106,7 +115,7 @@ impl App {
         };
         (self.browse)(sign_in.url()).map_err(Error::from)?;
         sign_in.wait(&cancel)?;
-        self.finish(&kryv, sign_in, None)
+        self.finish(&kryv, sign_in, None, turn)
     }
 
     /// Stops waiting for the browser, or forgets an account that the user signed in to but does not
@@ -118,18 +127,36 @@ impl App {
     /// Takes a device out of the account to make room for this one.
     pub fn replace_device(&self, device: &str) -> Result<NextView> {
         let device = parse_device_id(device)?;
-        let (kryv, sign_in) = {
+        let (kryv, sign_in, turn) = {
             let mut inner = self.inner();
             let sign_in = inner.account.full.take().ok_or_else(Failure::stale)?;
-            (Arc::clone(&inner.kryv), sign_in)
+            (Arc::clone(&inner.kryv), sign_in, inner.account.turn)
         };
-        self.finish(&kryv, sign_in, Some(&device))
+        self.finish(&kryv, sign_in, Some(&device), turn)
     }
 
-    fn finish(&self, kryv: &Kryv, sign_in: SignIn, replace: Option<&[u8; 16]>) -> Result<NextView> {
+    /// Changes the state of the account, unless the user cancelled or locked the vault since `turn`.
+    fn keep(&self, turn: u64, change: impl FnOnce(&mut AccountState)) -> Result<()> {
+        // What `change` holds uses the network when it is dropped, and by then nothing is locked.
+        let mut inner = self.inner();
+        if inner.account.turn != turn {
+            drop(inner);
+            return Err(Error::Sync(SyncError::Cancelled).into());
+        }
+        change(&mut inner.account);
+        Ok(())
+    }
+
+    fn finish(
+        &self,
+        kryv: &Kryv,
+        sign_in: SignIn,
+        replace: Option<&[u8; 16]>,
+        turn: u64,
+    ) -> Result<NextView> {
         let access = match sign_in.finish(replace) {
             Err(Error::Sync(SyncError::TooManyDevices { most, devices })) => {
-                self.inner().account.full = Some(sign_in);
+                self.keep(turn, |account| account.full = Some(sign_in))?;
                 return Ok(NextView::full(most, devices));
             }
             access => access?,
@@ -138,20 +165,21 @@ impl App {
         let (server, login) = (access.server().to_owned(), access.login().to_owned());
         match step {
             NextStep::Reconnect => {
+                self.keep(turn, |_| ())?;
                 let mut workspace = self.open(&self.inner())?;
                 kryv.reconnect(&mut workspace, access)?;
                 self.sync_soon();
                 Ok(NextView::Connected)
             }
             NextStep::TurnOn => {
-                self.inner().account.access = Some(access);
+                self.keep(turn, |account| account.access = Some(access))?;
                 Ok(NextView::TurnOn { server, login })
             }
             NextStep::Join {
                 needs_secret_key,
                 replaces,
             } => {
-                self.inner().account.access = Some(access);
+                self.keep(turn, |account| account.access = Some(access))?;
                 Ok(NextView::Join {
                     server,
                     login,
@@ -168,23 +196,28 @@ impl App {
         password: &SecretString,
         uses_secret_key: bool,
     ) -> Result<Option<SecretString>> {
-        let (kryv, mut workspace, mut access) = {
+        let (kryv, mut workspace, mut access, turn) = {
             let mut inner = self.inner();
             let workspace = self.open(&inner)?;
             let access = inner.account.access.take().ok_or_else(Failure::stale)?;
-            (Arc::clone(&inner.kryv), workspace, access)
+            (
+                Arc::clone(&inner.kryv),
+                workspace,
+                access,
+                inner.account.turn,
+            )
         };
         let turned_on = kryv.turn_on(&mut workspace, &mut access, password, uses_secret_key);
-        let mut inner = self.inner();
         match turned_on {
             Ok(key) => {
-                inner.account.keep_key(&access, key.as_ref());
+                // It is already the key of the account, so the user has to see it in any case.
+                let _ = self.keep(turn, |account| account.keep_key(&access, key.as_ref()));
                 self.sync_soon();
                 Ok(key)
             }
             Err(error) => {
                 // A wrong password does not mean going through the browser again.
-                inner.account.access = Some(access);
+                let _ = self.keep(turn, |account| account.access = Some(access));
                 Err(error.into())
             }
         }
@@ -196,6 +229,7 @@ impl App {
             JoinProof::Password {
                 password,
                 secret_key,
+                is_without_secret_key,
             } => AccountProof::Password {
                 password: password.0,
                 // A typo is a wrong key like any other.
@@ -203,6 +237,7 @@ impl App {
                     .map(|text| SecretKey::parse(text.0.expose_secret()))
                     .transpose()
                     .map_err(|_| Error::WrongAccountSecret)?,
+                is_without_secret_key,
             },
             JoinProof::Recovery {
                 recovery,
@@ -212,14 +247,34 @@ impl App {
                 new_password: new_password.0,
             },
         };
+        let (kryv, mut access, turn) = {
+            let mut inner = self.inner();
+            let access = inner.account.access.take().ok_or_else(Failure::stale)?;
+            (Arc::clone(&inner.kryv), access, inner.account.turn)
+        };
+        // Meanwhile, the user can lock the vault that is here.
+        let arrival = match kryv.prepare_join(&mut access, &proof, replace) {
+            Ok(arrival) => arrival,
+            Err(error) => {
+                let _ = self.keep(turn, |account| account.access = Some(access));
+                return Err(error.into());
+            }
+        };
         let mut inner = self.inner();
-        let mut access = inner.account.access.take().ok_or_else(Failure::stale)?;
+        let is_cancelled = inner.account.turn != turn;
+        // Once the account changed there is no way back, and the user needs the new key.
+        if is_cancelled && arrival.is_new() && !arrival.has_new_key() {
+            drop(inner);
+            return Err(Error::Sync(SyncError::Cancelled).into());
+        }
         // Nothing else may have the vault open while another one takes its place.
         inner.watcher = None;
-        let joined = match inner.kryv.join(&mut access, &proof, replace) {
+        let joined = match kryv.finish_join(&mut access, arrival) {
             Ok(joined) => joined,
             Err(error) => {
-                inner.account.access = Some(access);
+                if !is_cancelled {
+                    inner.account.access = Some(access);
+                }
                 if inner.kryv.peek().is_ok() {
                     self.watch(&mut inner)?;
                 }
@@ -227,6 +282,10 @@ impl App {
             }
         };
         self.forget(&mut inner);
+        if is_cancelled {
+            kryv.lock()?;
+            return Ok(JoinedView::new(joined));
+        }
         inner.account.keep_key(&access, joined.secret_key.as_ref());
         self.auto_lock.start(inner.kryv.session_length());
         self.sync_soon();
@@ -237,6 +296,7 @@ impl App {
     /// Saves what the user needs in another computer, while the Secret Key is on the screen.
     pub fn save_kit(&self, target: &Path) -> Result<()> {
         let inner = self.inner();
+        self.peek(&inner)?;
         let new_key = inner.account.new_key.as_ref();
         let NewKey { server, login, key } = new_key.ok_or_else(Failure::stale)?;
         save_recovery_kit(target, server, login, key).map_err(Error::from)?;
@@ -254,17 +314,21 @@ impl App {
         password: &SecretString,
         is_used: bool,
     ) -> Result<Option<SecretString>> {
+        let turn = self.inner().account.turn;
         let (kryv, mut workspace) = self.connection()?;
         let status = workspace.account_status()?.ok_or(Error::NotSignedIn)?;
         let key = kryv.change_secret_key(&mut workspace, password, is_used)?;
-        let mut inner = self.inner();
-        if let Some(report) = &mut inner.account.report {
-            report.is_password_elsewhere = false;
-        }
-        inner.account.new_key = key.clone().map(|key| NewKey {
+        let new_key = key.clone().map(|key| NewKey {
             server: status.server,
             login: status.login,
             key,
+        });
+        // The user has to see the new key in any case.
+        let _ = self.keep(turn, |account| {
+            if let Some(report) = &mut account.report {
+                report.is_password_elsewhere = false;
+            }
+            account.new_key = new_key;
         });
         Ok(key)
     }
@@ -309,6 +373,7 @@ impl App {
                 // The server only says it once, and the user has to do something about it.
                 report.is_password_elsewhere |=
                     previous.is_some_and(|previous| previous.is_password_elsewhere);
+                report.replaced += previous.map_or(0, |previous| previous.replaced);
                 inner.account.report = Some(report);
                 inner.account.problem = None;
             }

@@ -18,13 +18,14 @@ use crate::link::{Entry, Flags, Link, MAX_ENTRIES};
 use crate::repo::{Contents, env_file, project, variable};
 use crate::seal::{Keys, now_ms};
 use crate::{
-    EnvFile, EnvFileId, Error, ProjectData, ProjectId, Result, Variable, VariableData, VariableId,
-    Vault, VersionId,
+    Delivery, EnvFile, EnvFileId, Error, ProjectData, ProjectId, Result, Variable, VariableData,
+    VariableId, Vault, VersionId,
 };
 
 const ACCOUNT_TABLE: &str = "sync_account";
 const STATE_TABLE: &str = "sync_state";
 const CONFLICT_TABLE: &str = "sync_conflict";
+const SENDING_TABLE: &str = "sync_sending";
 const RECORD: &str = "sync_record";
 
 /// Contents are padded to a multiple of this, so that the size says little about a value.
@@ -67,8 +68,9 @@ pub struct Account {
     pub secret_key: Option<SecretString>,
     /// Version of that copy that this device knows. Zero if there is none yet.
     pub keys_version: u64,
-    /// A new copy that has not reached the server, after changing the password.
-    pub pending_keys: Option<Vec<u8>>,
+    /// A new copy that has not reached the server yet, or that this device does not know whether it
+    /// did.
+    pub pending_keys: Option<PendingKeys>,
     /// Number of the last link that this device has.
     pub seq: u64,
     /// Hash of that link.
@@ -81,6 +83,25 @@ pub struct Account {
     pub excluded: Vec<ProjectId>,
     /// What the server said that the plan includes.
     pub limits: Option<Limits>,
+}
+
+/// A copy of the vault key that is on its way to the server.
+#[derive(Debug, Clone)]
+pub struct PendingKeys {
+    /// The copy, wrapped.
+    pub contents: Vec<u8>,
+    /// The Secret Key that it needs, if any. It is the one of the account once the server has it.
+    pub secret_key: Option<SecretString>,
+}
+
+impl Account {
+    /// The Secret Key that the user needs from now on, even if the server does not know yet.
+    pub fn next_secret_key(&self) -> Option<&SecretString> {
+        match &self.pending_keys {
+            Some(pending) => pending.secret_key.as_ref(),
+            None => self.secret_key.as_ref(),
+        }
+    }
 }
 
 /// What a device needs to talk to the server.
@@ -162,6 +183,8 @@ pub struct Incoming {
     first: u64,
     seq: u64,
     head: [u8; 32],
+    /// Hashes of every link that was received.
+    heads: HashSet<[u8; 32]>,
     entries: HashMap<[u8; 16], Entry>,
     records: HashMap<[u8; 16], Vec<u8>>,
     last_change: Option<(i64, [u8; 16])>,
@@ -181,6 +204,8 @@ pub struct Received {
     pub changed: usize,
     /// Variables that both this device and another one had changed.
     pub conflicts: usize,
+    /// Names, paths or settings that both had changed, where the ones of this device were replaced.
+    pub replaced: usize,
 }
 
 /// A group of changes, ready to send.
@@ -312,6 +337,7 @@ impl Vault {
     pub fn set_sync_account(&mut self, account: &Account) -> Result<()> {
         let (tx, keys) = self.write()?;
         tx.execute("DELETE FROM sync_state", [])?;
+        tx.execute("DELETE FROM sync_sending", [])?;
         save_account(&tx, keys, account)?;
         tx.commit()
     }
@@ -330,6 +356,7 @@ impl Vault {
     pub fn forget_sync(&mut self) -> Result<()> {
         let (tx, _) = self.write()?;
         tx.execute("DELETE FROM sync_state", [])?;
+        tx.execute("DELETE FROM sync_sending", [])?;
         tx.execute("DELETE FROM sync_account", [])?;
         tx.commit()
     }
@@ -393,13 +420,17 @@ pub(crate) fn change_password(
     let Some(mut account) = load_account(tx, keys)? else {
         return Ok(());
     };
-    let secret_key = account.secret_key.as_ref();
-    let secret_key = secret_key
+    let text = account.next_secret_key().cloned();
+    let secret_key = text
+        .as_ref()
         .map(|key| SecretKey::parse(key.expose_secret()))
         .transpose()?;
     let params = params.with_new_salt()?;
     let wrapped = wrap_for_server(tx, keys, password, secret_key.as_ref(), params, &account.id)?;
-    account.pending_keys = Some(wrapped.to_bytes());
+    account.pending_keys = Some(PendingKeys {
+        contents: wrapped.to_bytes(),
+        secret_key: text,
+    });
     save_account(tx, keys, &account)
 }
 
@@ -442,6 +473,8 @@ fn save_account(tx: &Connection, keys: &Keys, account: &Account) -> Result<()> {
         bytes.extend_from_slice(limits.plan.as_bytes());
         bytes
     });
+    let pending = account.pending_keys.as_ref();
+    let pending_secret_key = pending.and_then(|it| it.secret_key.as_ref());
     let payload = keys.seal(
         &account_aad(),
         [
@@ -458,13 +491,14 @@ fn save_account(tx: &Connection, keys: &Keys, account: &Account) -> Result<()> {
                 .as_ref()
                 .map(|key| key.expose_secret().as_bytes()),
             Some(&keys_version),
-            account.pending_keys.as_deref(),
+            pending.map(|it| it.contents.as_slice()),
             Some(&seq),
             Some(&account.head),
             last_sync.as_ref().map(<[u8; 8]>::as_slice),
             last_change.as_deref(),
             Some(&excluded),
             limits.as_deref(),
+            pending_secret_key.map(|key| key.expose_secret().as_bytes()),
         ],
     )?;
     tx.execute(
@@ -475,7 +509,7 @@ fn save_account(tx: &Connection, keys: &Keys, account: &Account) -> Result<()> {
     Ok(())
 }
 
-fn read_account(fields: [Option<&[u8]>; 17]) -> Result<Account, Malformed> {
+fn read_account(fields: [Option<&[u8]>; 18]) -> Result<Account, Malformed> {
     let [
         server,
         id,
@@ -494,7 +528,12 @@ fn read_account(fields: [Option<&[u8]>; 17]) -> Result<Account, Malformed> {
         last_change,
         excluded,
         limits,
+        pending_secret_key,
     ] = fields;
+    let secret = |key: Option<&[u8]>| {
+        let key = key.map(|key| codec::text(Some(key)).map(SecretString::from));
+        key.transpose()
+    };
     let session = match device {
         None => None,
         Some(_) => Some(Session {
@@ -532,11 +571,15 @@ fn read_account(fields: [Option<&[u8]>; 17]) -> Result<Account, Malformed> {
         id: array(id)?,
         login: codec::text(login)?.to_owned(),
         session,
-        secret_key: secret_key
-            .map(|key| codec::text(Some(key)).map(SecretString::from))
-            .transpose()?,
+        secret_key: secret(secret_key)?,
         keys_version: u64::from_le_bytes(array(keys_version)?),
-        pending_keys: pending_keys.map(<[u8]>::to_vec),
+        pending_keys: match pending_keys {
+            Some(contents) => Some(PendingKeys {
+                contents: contents.to_vec(),
+                secret_key: secret(pending_secret_key)?,
+            }),
+            None => None,
+        },
         seq: u64::from_le_bytes(array(seq)?),
         head: array(head)?,
         last_sync: last_sync
@@ -605,6 +648,61 @@ fn save_state(tx: &Connection, keys: &Keys, state: &State) -> Result<()> {
 
 fn state_aad(kind: Kind, id: &[u8; 16]) -> Aad {
     Aad::new(STATE_TABLE, id, 1).bytes(&[kind as u8])
+}
+
+/// Length of a state inside the group that is being sent.
+const STATE: usize = 1 + 16 + 16 + 8 + 4;
+
+fn sending_aad() -> Aad {
+    Aad::new(SENDING_TABLE, &[1], 1)
+}
+
+fn save_sending(tx: &Connection, keys: &Keys, batch: &Batch) -> Result<()> {
+    let mut states = Vec::with_capacity(batch.sent.len() * STATE);
+    for state in &batch.sent {
+        states.push(state.kind as u8);
+        states.extend_from_slice(&state.id);
+        states.extend_from_slice(state.project.as_bytes());
+        states.extend_from_slice(&state.server_rev.to_le_bytes());
+        states.extend_from_slice(&state.synced_rev.to_le_bytes());
+    }
+    let head = batch.head();
+    let payload = keys.seal(&sending_aad(), [Some(head.as_slice()), Some(&states)])?;
+    tx.execute(
+        "INSERT INTO sync_sending (id, payload) VALUES (1, ?1)
+         ON CONFLICT (id) DO UPDATE SET payload = excluded.payload",
+        [payload],
+    )?;
+    Ok(())
+}
+
+/// The hash of the link that was being sent, and what the server has if it accepted it.
+fn load_sending(conn: &Connection, keys: &Keys) -> Result<Option<([u8; 32], Vec<State>)>> {
+    let payload: Option<Vec<u8>> = conn
+        .query_row("SELECT payload FROM sync_sending WHERE id = 1", [], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    payload
+        .map(|payload| {
+            keys.open(SENDING_TABLE, &sending_aad(), &payload, |[head, states]| {
+                let (states, rest) = states.ok_or(Malformed)?.as_chunks::<STATE>();
+                if !rest.is_empty() {
+                    return Err(Malformed);
+                }
+                let states = states.iter().map(|bytes| {
+                    Ok(State {
+                        kind: Kind::from_byte(bytes[0]).ok_or(Malformed)?,
+                        id: array(bytes.get(1..17))?,
+                        project: ProjectId::from_bytes(array(bytes.get(17..33))?),
+                        server_rev: u64::from_le_bytes(array(bytes.get(33..41))?),
+                        synced_rev: u32::from_le_bytes(array(bytes.get(41..45))?),
+                    })
+                });
+                Ok((array(head)?, states.collect::<Result<_, _>>()?))
+            })
+        })
+        .transpose()
 }
 
 // Sending.
@@ -680,6 +778,13 @@ impl Vault {
         }))
     }
 
+    /// Remembers a group before sending it, to recognize it if the answer gets lost.
+    pub fn begin_sending(&mut self, batch: &Batch) -> Result<()> {
+        let (tx, keys) = self.write()?;
+        save_sending(&tx, keys, batch)?;
+        tx.commit()
+    }
+
     /// Remembers that the server accepted a group. Whatever changed while it was being sent is sent
     /// the next time.
     pub fn confirm_batch(&mut self, batch: Batch) -> Result<()> {
@@ -696,6 +801,7 @@ impl Vault {
         account.head = batch.head();
         account.last_change = Some(batch.change);
         save_account(&tx, keys, &account)?;
+        tx.execute("DELETE FROM sync_sending", [])?;
         tx.commit()
     }
 
@@ -878,8 +984,8 @@ fn record_aad(account: &[u8; 16], entry: &Entry) -> Aad {
         .bytes(&[entry.flags.bits()])
 }
 
-/// The records that the server does not have as they are here, parents first.
-fn changed(conn: &Connection, states: &States) -> Result<Vec<Local>> {
+/// Every record of the vault, parents first.
+fn all(conn: &Connection) -> Result<Vec<Local>> {
     let mut found = Vec::new();
     for (kind, sql) in [
         (
@@ -912,19 +1018,21 @@ fn changed(conn: &Connection, states: &States) -> Result<Vec<Local>> {
             })
         })?;
         for row in rows {
-            let local = row?;
-            let is_known = match states.get(&(kind, local.id)) {
-                // Previous values never change, and the server does not take back one that it
-                // forgot.
-                Some(_) if kind == Kind::Version => true,
-                Some(state) => state.synced_rev == local.rev,
-                None => false,
-            };
-            if !is_known {
-                found.push(local);
-            }
+            found.push(row?);
         }
     }
+    Ok(found)
+}
+
+/// The records that the server does not have as they are here, parents first.
+fn changed(conn: &Connection, states: &States) -> Result<Vec<Local>> {
+    let mut found = all(conn)?;
+    found.retain(|local| match states.get(&(local.kind, local.id)) {
+        // Previous values never change, and the server does not take back one that it forgot.
+        Some(_) if local.kind == Kind::Version => false,
+        Some(state) => state.synced_rev != local.rev,
+        None => true,
+    });
     // A project that was created and deleted without ever being sent concerns nobody else.
     let mut statement = conn.prepare("SELECT id FROM project WHERE deleted <> 0")?;
     let deleted = statement.query_map([], |row| row.get::<_, ProjectId>(0))?;
@@ -1008,6 +1116,7 @@ impl Vault {
             first: account.seq,
             seq: account.seq,
             head: account.head,
+            heads: HashSet::new(),
             entries: HashMap::new(),
             records: HashMap::new(),
             last_change: account.last_change,
@@ -1048,6 +1157,7 @@ impl Vault {
             }
             incoming.seq = link.seq;
             incoming.head = head;
+            incoming.heads.insert(head);
             incoming.last_change = Some((link.at, link.device));
         }
         for record in page.records {
@@ -1099,13 +1209,25 @@ impl Vault {
             excluded: account.excluded.iter().copied().collect(),
             files: HashSet::new(),
             projects: HashSet::new(),
+            replaced: Vec::new(),
             received: Received::default(),
         };
+        if let Some((head, sent)) = load_sending(&tx, keys)?
+            && incoming.heads.contains(&head)
+        {
+            for state in sent {
+                merge.set_state(state)?;
+            }
+        }
+        merge.recognize(&sync, &incoming)?;
         if !purged.is_empty() {
             merge.purge(&sync, &incoming.entries, &purged)?;
         }
         for remote in remotes {
             merge.apply(remote)?;
+        }
+        for replaced in std::mem::take(&mut merge.replaced) {
+            variable::keep_replaced(&tx, keys, &replaced)?;
         }
         merge.join_files()?;
         merge.join_variables()?;
@@ -1233,6 +1355,8 @@ struct Merge<'a> {
     files: HashSet<EnvFileId>,
     /// Projects whose env files changed.
     projects: HashSet<ProjectId>,
+    /// Values of this device that another one replaced.
+    replaced: Vec<variable::Replaced>,
     received: Received,
 }
 
@@ -1281,6 +1405,41 @@ impl Merge<'_> {
         Ok(project == Some(remote.project))
     }
 
+    /// The server has records without contents, because it forgot them or because somebody stopped
+    /// synchronizing them. If this vault has them and does not know that, as after restoring a
+    /// backup, it would try to add them again and the server would never accept it.
+    fn recognize(&mut self, sync: &SyncKeys, incoming: &Incoming) -> Result<()> {
+        let mut empty: HashMap<[u8; 16], &Entry> = incoming
+            .entries
+            .iter()
+            .filter(|(id, _)| !incoming.records.contains_key(*id))
+            .map(|(id, entry)| (*id, entry))
+            .collect();
+        for state in self.states.values() {
+            if empty.is_empty() {
+                return Ok(());
+            }
+            empty.remove(&sync.public_id(state.kind as u8, &state.id));
+        }
+        if empty.is_empty() {
+            return Ok(());
+        }
+        for local in all(self.tx)? {
+            let Some(entry) = empty.get(&sync.public_id(local.kind as u8, &local.id)) else {
+                continue;
+            };
+            self.set_state(State {
+                kind: local.kind,
+                id: local.id,
+                project: local.project,
+                // The ones that were removed are looked at next.
+                server_rev: if entry.flags.is_purged { 0 } else { entry.rev },
+                synced_rev: 0,
+            })?;
+        }
+        Ok(())
+    }
+
     /// Another device stopped synchronizing something. It stays here, and is not sent again.
     fn purge(
         &mut self,
@@ -1291,7 +1450,8 @@ impl Merge<'_> {
         let states: Vec<State> = self.states.values().copied().collect();
         for state in states {
             let id = sync.public_id(state.kind as u8, &state.id);
-            if !purged.contains(&id) {
+            // This device can have been the one that did it.
+            if !purged.contains(&id) || state.server_rev >= entries[&id].rev {
                 continue;
             }
             if state.kind == Kind::Project {
@@ -1308,6 +1468,10 @@ impl Merge<'_> {
 
     fn apply(&mut self, remote: Remote) -> Result<()> {
         let state = self.states.get(&(remote.kind, remote.id)).copied();
+        if state.is_some_and(|state| state.server_rev >= remote.server_rev) {
+            // This device sent it, and has changed it since then or not.
+            return Ok(());
+        }
         let mut next = State {
             kind: remote.kind,
             id: remote.id,
@@ -1352,7 +1516,14 @@ impl Merge<'_> {
                 return self.set_state(next);
             }
             (false, false) if is_changed => self.combine(&remote, rev, &local)?,
-            _ => self.put(&remote, rev + 1)?,
+            _ => {
+                if remote.kind == Kind::Variable {
+                    let id = VariableId::from_bytes(remote.id);
+                    let replaced = variable::before_replacing(self.tx, self.keys, id)?;
+                    self.replaced.extend(replaced);
+                }
+                self.put(&remote, rev + 1)?;
+            }
         }
         // Unless combining them made something that the server does not have.
         let (current, stored) = contents(self.tx, self.keys, remote.kind, remote.id)?
@@ -1377,9 +1548,19 @@ impl Merge<'_> {
                 let theirs = project::decode(&remote.contents).map_err(forged)?;
                 let mine = project::decode(local).map_err(malformed)?;
                 self.put(remote, rev + 1)?;
+                let mut data = theirs.clone();
                 if let Some(notes) = join_notes(&theirs, &mine) {
-                    let notes = Some(notes);
-                    let data = ProjectData { notes, ..theirs };
+                    data.notes = Some(notes);
+                }
+                // Between writing the values to a file and not doing it, the safe one.
+                if mine.delivery == Delivery::Run {
+                    data.delivery = Delivery::Run;
+                }
+                let is_replaced = mine.name != data.name
+                    || mine.delivery != data.delivery
+                    || (&mine.remote, &mine.root_commit) != (&data.remote, &data.root_commit);
+                self.received.replaced += usize::from(is_replaced);
+                if data != theirs {
                     project::replace(self.tx, self.keys, id, data)?;
                 }
             }
@@ -1390,8 +1571,16 @@ impl Merge<'_> {
                 self.put(remote, rev + 1)?;
                 self.keep_both(id, &theirs, &mine)?;
             }
-            // Its layout is written again from the file the next time that it is stored.
-            Kind::EnvFile | Kind::Version => self.put(remote, rev + 1)?,
+            Kind::EnvFile => {
+                let theirs = env_file::decode(&remote.contents).map_err(forged)?;
+                let mine = env_file::decode(local).map_err(malformed)?;
+                // The layout is written again from the file the next time that it is stored.
+                let is_replaced =
+                    (&mine.path, &mine.environment) != (&theirs.path, &theirs.environment);
+                self.received.replaced += usize::from(is_replaced);
+                self.put(remote, rev + 1)?;
+            }
+            Kind::Version => self.put(remote, rev + 1)?,
         }
         Ok(())
     }
@@ -1497,7 +1686,7 @@ impl Merge<'_> {
              WHERE p.deleted <> 0 AND (f.deleted = 0 OR v.deleted = 0)",
         )?;
         for id in projects {
-            project::revive(self.tx, self.keys, ProjectId::from_bytes(id))?;
+            project::revive(self.tx, self.keys, ProjectId::from_bytes(id), true)?;
         }
         let files = self.ids(
             "SELECT DISTINCT f.id FROM env_file f JOIN variable v ON v.env_file_id = f.id
@@ -1556,6 +1745,7 @@ fn open_conflict(
 pub(crate) fn verify(conn: &Connection, keys: &Keys) -> Result<()> {
     load_account(conn, keys)?;
     load_states(conn, keys)?;
+    load_sending(conn, keys)?;
     Ok(())
 }
 

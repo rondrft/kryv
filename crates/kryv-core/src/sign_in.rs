@@ -1,14 +1,15 @@
 //! Signing in to an account, and what to do with the vault then: send it for the first time,
 //! continue where it was, or bring it to a computer that does not have it.
 
+use std::fs::File;
 use std::path::PathBuf;
 
 use kryv_crypto::{DeviceKey, RecoveryKey, SecretKey, ServerKeys};
 use kryv_sync::{AccountInfo, Cancel, Login, Provider, Server, SignedIn};
-use kryv_vault::{Account, Distrust, LockedVault, Session, Vault};
+use kryv_vault::{Account, Distrust, LockedVault, PendingKeys, Session, Vault};
 use secrecy::SecretString;
 
-use crate::account::{limits, new_secret_key, read_keys, unix_ms};
+use crate::account::{Put, limits, new_secret_key, read_keys, unix_ms};
 use crate::home::{remove_vault, replace_vault};
 use crate::{Error, Kryv, Result, Workspace, check_password};
 
@@ -56,6 +57,9 @@ pub enum AccountProof {
         password: SecretString,
         /// The Secret Key, if the account uses one.
         secret_key: Option<SecretKey>,
+        /// The user says that the account has none. Otherwise a server could say it, give a vault of
+        /// its own that opens with a password that it guessed, and read whatever is added to it.
+        is_without_secret_key: bool,
     },
     /// When the user lost the password or the Secret Key. The account gets new ones.
     Recovery {
@@ -64,6 +68,37 @@ pub enum AccountProof {
         /// The password from now on.
         new_password: SecretString,
     },
+}
+
+/// The vault of an account, ready to take its place in this computer. Forgetting it leaves everything
+/// as it was.
+#[derive(Debug)]
+pub struct Arrival {
+    /// The new vault, unless the one that is here is the same.
+    incoming: Option<PathBuf>,
+    password: SecretString,
+    secret_key: Option<SecretString>,
+    _lock: File,
+}
+
+impl Arrival {
+    /// Whether another vault takes the place of the one that is here, or of none.
+    pub fn is_new(&self) -> bool {
+        self.incoming.is_some()
+    }
+
+    /// Whether the account got a new Secret Key, which only this has.
+    pub fn has_new_key(&self) -> bool {
+        self.secret_key.is_some()
+    }
+}
+
+impl Drop for Arrival {
+    fn drop(&mut self) {
+        if let Some(incoming) = &self.incoming {
+            remove_vault(incoming);
+        }
+    }
 }
 
 /// The result of joining an account.
@@ -292,10 +327,34 @@ impl Kryv {
         let keys = workspace
             .vault
             .server_keys(password, secret_key.as_ref(), &access.info.id)?;
-        let version = access.signed_in()?.client.put_keys(0, &keys.to_bytes())?;
         let text = secret_key.map(|key| key.to_display());
-        let account = access.account(self, text.clone(), version)?;
+        let contents = keys.to_bytes();
+        // Before sending it. If this ends halfway, the vault still knows the key.
+        let mut account = access.account(self, text.clone(), 0)?;
+        account.pending_keys = Some(PendingKeys {
+            contents: contents.clone(),
+            secret_key: text.clone(),
+        });
         workspace.vault.set_sync_account(&account)?;
+        let client = &access.signed_in()?.client;
+        let put = match client.put_keys(0, &contents) {
+            Ok(version) => Ok(Put::Done(version)),
+            Err(error) => Put::after(error.into(), client.keys().map_err(Error::from), &contents),
+        };
+        match put {
+            Ok(Put::Done(version)) => {
+                workspace.vault.update_sync_account(|account| {
+                    account.keys_version = version;
+                    account.pending_keys = None;
+                })?;
+            }
+            // The next synchronization sends it.
+            Ok(Put::Unknown(_)) => {}
+            Err(error) => {
+                workspace.vault.forget_sync()?;
+                return Err(error);
+            }
+        }
         access.keep();
         Ok(text)
     }
@@ -304,13 +363,34 @@ impl Kryv {
     /// vault here, it needs `replace`, and keeps that one aside. The projects arrive with the first
     /// synchronization. If it fails, the same access can be used to try again.
     pub fn join(&self, access: &mut Access, proof: &AccountProof, replace: bool) -> Result<Joined> {
+        let arrival = self.prepare_join(access, proof, replace)?;
+        self.finish_join(access, arrival)
+    }
+
+    /// The part of [`join`](Self::join) that takes time, which does not touch the vault that is here
+    /// if it is another one.
+    pub fn prepare_join(
+        &self,
+        access: &mut Access,
+        proof: &AccountProof,
+        replace: bool,
+    ) -> Result<Arrival> {
         let id = access.info.id;
         let (version, keys) = access.keys.as_ref().ok_or(Error::EmptyAccount)?;
         let version = *version;
+        if let AccountProof::Password {
+            is_without_secret_key: false,
+            ..
+        } = proof
+            && !keys.needs_secret_key()
+        {
+            return Err(Error::UnexpectedlyNoSecretKey);
+        }
         let key = match proof {
             AccountProof::Password {
                 password,
                 secret_key,
+                ..
             } => keys.open(password, secret_key.as_ref(), &id),
             AccountProof::Recovery {
                 recovery,
@@ -346,7 +426,16 @@ impl Kryv {
                 LockedVault::create_with_key(&incoming, password, key, keys.by_recovery())?
             }
         };
-        let _lock = self.lock_account()?;
+        let lock = match self.lock_account() {
+            Ok(lock) => lock,
+            Err(error) => {
+                drop(vault);
+                if !is_current {
+                    remove_vault(&incoming);
+                }
+                return Err(error);
+            }
+        };
         let joined = self.fill(access, &mut vault, proof, version);
         let secret_key = match joined {
             Ok(secret_key) => secret_key,
@@ -358,26 +447,37 @@ impl Kryv {
                 return Err(error);
             }
         };
-        if is_current {
+        drop(vault);
+        Ok(Arrival {
+            incoming: (!is_current).then_some(incoming),
+            password: password.clone(),
+            secret_key,
+            _lock: lock,
+        })
+    }
+
+    /// Puts the vault of the account in its place. Nothing else may have the other one open.
+    pub fn finish_join(&self, access: &mut Access, mut arrival: Arrival) -> Result<Joined> {
+        let secret_key = arrival.secret_key.take();
+        let Some(incoming) = arrival.incoming.clone() else {
             access.keep();
             return Ok(Joined {
                 previous: None,
                 secret_key,
             });
-        }
-        drop(vault);
-        let previous = exists.then(|| self.home().join(format!("replaced-{}.db", unix_ms())));
+        };
+        let previous = self
+            .exists()?
+            .then(|| self.home().join(format!("replaced-{}.db", unix_ms())));
         if previous.is_some() {
             self.lock()?;
             // Opening and closing it folds the write-ahead log into the file.
             drop(self.open_locked());
         }
-        if let Err(error) = replace_vault(&self.vault_path(), &incoming, previous.as_deref()) {
-            remove_vault(&incoming);
-            return Err(error);
-        }
+        replace_vault(&self.vault_path(), &incoming, previous.as_deref())?;
+        arrival.incoming = None;
         access.keep();
-        self.unlock(crate::Credential::Password(password))?;
+        self.unlock(crate::Credential::Password(&arrival.password))?;
         Ok(Joined {
             previous,
             secret_key,
@@ -404,7 +504,24 @@ impl Kryv {
                 let id = access.info.id;
                 let keys = vault.server_keys(new_password, Some(&secret_key), &id)?;
                 let client = &access.signed_in()?.client;
-                let version = client.put_keys(version, &keys.to_bytes())?;
+                let contents = keys.to_bytes();
+                let put = match client.put_keys(version, &contents) {
+                    Ok(version) => Ok(Put::Done(version)),
+                    Err(error) => {
+                        Put::after(error.into(), client.keys().map_err(Error::from), &contents)
+                    }
+                };
+                let version = match put {
+                    Ok(Put::Done(version)) => version,
+                    Ok(Put::Unknown(error)) | Err(error) => {
+                        // To try again on top of what there is now.
+                        if let Ok(Some(stored)) = client.keys() {
+                            access.keys = Some((stored.version, read_keys(&stored)?));
+                        }
+                        return Err(error);
+                    }
+                };
+                access.keys = Some((version, keys));
                 (Some(secret_key.to_display()), version, true)
             }
         };

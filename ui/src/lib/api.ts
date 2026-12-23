@@ -179,6 +179,7 @@ export interface Account {
   pending: number;
   conflicts: number;
   leftOut: string[];
+  replaced: number;
   isFull: boolean;
   tooLarge: { project: string; what: string }[];
   problem: string | null;
@@ -211,7 +212,7 @@ export type Next =
   | { kind: "join"; server: string; login: string; needsSecretKey: boolean; replaces: boolean };
 
 export type JoinProof =
-  | { kind: "password"; password: string; secretKey: string | null }
+  | { kind: "password"; password: string; secretKey: string | null; isWithoutSecretKey: boolean }
   | { kind: "recovery"; recovery: string; newPassword: string };
 
 export interface Conflict {

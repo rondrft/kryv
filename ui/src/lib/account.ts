@@ -52,6 +52,10 @@ export function warnings(account: Account): string[] {
       `Your plan has no room for ${list(account.leftOut)}, so ${them} only on this PC. Turn off another project to make room.`,
     );
   }
+  if (account.replaced > 0) {
+    const them = account.replaced === 1 ? "1 name or setting" : `${account.replaced} names or settings`;
+    texts.push(`${them} changed here and on another computer. What the other computer wrote stays.`);
+  }
   if (account.isFull) {
     texts.push("The account has no space left, so some changes stay only on this PC.");
   }

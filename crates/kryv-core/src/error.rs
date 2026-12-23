@@ -105,6 +105,9 @@ pub enum Error {
     /// The password, the Secret Key or the recovery key does not open the copy of the server.
     #[error("the password or the Secret Key is not the one of the account")]
     WrongAccountSecret,
+    /// The server says that the account has no Secret Key, and the user did not say so.
+    #[error("the server says that this account has no Secret Key")]
+    UnexpectedlyNoSecretKey,
     /// The password would have to hold on its own.
     #[error("this password is not strong enough to protect the account without a Secret Key")]
     NeedsSecretKey,

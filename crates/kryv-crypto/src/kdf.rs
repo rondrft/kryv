@@ -115,6 +115,12 @@ impl KdfParams {
         Ok(Self { cost, salt })
     }
 
+    /// Whether [`calibrate`](Self::calibrate) could have chosen this memory. A server cannot ask for
+    /// more, although a file can.
+    pub(crate) fn is_usual(&self) -> bool {
+        self.cost.memory_kib <= CALIBRATION_MAX_MEMORY_KIB
+    }
+
     pub(crate) fn derive_kek(&self, password: &SecretString) -> Result<Key> {
         derive(password, self.cost, &self.salt)
     }

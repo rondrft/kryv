@@ -11,6 +11,7 @@ use kryv_vault::{DeviceId, LockedVault, OldKey, UnlockError, Vault};
 use secrecy::{ExposeSecret, SecretString};
 use zeroize::Zeroizing;
 
+use crate::account::STRONG_ALONE;
 use crate::{Error, Result, Workspace};
 
 /// How long the vault stays unlocked without being used.
@@ -166,6 +167,13 @@ impl Kryv {
         check_password(new)?;
         let was_unlocked = self.peek().is_ok();
         let mut vault = current.unlock(self.open_locked()?)?;
+        // It also becomes the one of the account.
+        let is_alone = vault
+            .sync_account()?
+            .is_some_and(|account| account.next_secret_key().is_none());
+        if is_alone && password_strength(new).score < STRONG_ALONE {
+            return Err(Error::NeedsSecretKey);
+        }
         let old_key = vault.change_password(new)?;
         // The change ended the old session, which is tied to the wrapped key.
         if was_unlocked {

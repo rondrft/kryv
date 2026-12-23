@@ -74,6 +74,7 @@ fields in increasing tag order. Unknown tags are an error, so a newer field need
 | `sync_account` | No | The account, its session, the Secret Key and the last link, all encrypted |
 | `sync_state` | No | Revision of each record that the server has |
 | `sync_conflict` | No | The value of this device for a variable that another one changed too |
+| `sync_sending` | No | The group that was being sent: the hash of its link and the revision of each record |
 
 Ids are random 16-byte values, and timestamps are Unix milliseconds. A backup is written with
 `VACUUM INTO`, emptied of the device tables and switched to `journal_mode=DELETE`, so that it is one
@@ -95,7 +96,9 @@ Only with an account. Integers are little-endian, and hashes are SHA-256.
 **Wrapped keys**, 178 bytes: version `1`, a byte that says whether a Secret Key is needed, `kdf_params` with
 its own salt, the vault key under the server key, and the copy under the recovery key. The associated data of
 the first one is `kryv/v1/wrap/server`, that byte, `kdf_params`, the other copy and the id of the account. So a
-server cannot lower the cost, say that no Secret Key is needed or mix copies: it only makes them fail.
+server cannot change the cost, that byte or mix copies: it only makes them fail. It can wrap a vault of its own
+under a password that it guessed, which is why the user has to confirm that no Secret Key is needed. A cost above
+what Kryv itself chooses, 256 MiB, is refused.
 
 **Record.** The plaintext has the fields of any other record: type, id, project, parent, date, contents, and
 zeros up to a multiple of 256 bytes. The contents are those of the local record. The associated data is

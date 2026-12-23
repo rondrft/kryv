@@ -154,7 +154,8 @@ fn removed_projects_can_be_restored() {
     let result = workspace.project_at(&folder);
     assert!(matches!(result, Err(Error::NotLinked(..))));
 
-    let restored = workspace.restore_project("shop").unwrap();
+    let (restored, unsure) = workspace.restore_project("shop").unwrap();
+    assert!(unsure.is_empty());
     assert_eq!(restored.id, project.id);
     assert_eq!(workspace.project_at(&folder).unwrap().1, restored);
     assert_eq!(workspace.variables(project.id, &[]).unwrap().len(), 1);

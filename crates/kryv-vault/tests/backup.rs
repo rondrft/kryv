@@ -119,7 +119,8 @@ fn restoring_a_project_undoes_only_its_own_deletion() {
         test.vault.projects().restore(project.id, 1),
         Err(Error::Conflict { .. })
     ));
-    let restored = test.vault.projects().restore(project.id, 2).unwrap();
+    let (restored, unsure) = test.vault.projects().restore(project.id, 2).unwrap();
+    assert!(unsure.is_empty());
 
     assert_eq!((restored.rev, &restored.data), (3, &project.data));
     assert!(test.vault.projects().list_deleted().unwrap().is_empty());
@@ -135,7 +136,7 @@ fn restoring_a_project_undoes_only_its_own_deletion() {
     test.vault.verify().unwrap();
 
     test.vault.projects().delete(project.id, 3).unwrap();
-    test.vault.projects().restore(project.id, 4).unwrap();
+    let _ = test.vault.projects().restore(project.id, 4).unwrap();
     assert_eq!(
         values(&mut test.vault, project.id),
         [("KEPT".into(), "b".into())]
@@ -221,6 +222,7 @@ fn vaults_from_before_delivery_modes_still_open() {
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute_batch(
         "DROP TABLE sync_account; DROP TABLE sync_state; DROP TABLE sync_conflict;
+         DROP TABLE sync_sending;
          PRAGMA user_version = 1",
     )
     .unwrap();

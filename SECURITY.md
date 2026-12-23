@@ -90,9 +90,11 @@ everything that it stores, and answer anything.
   Without a Secret Key, which the user has to choose, only the password protects it. Names, paths, remotes and
   values are never sent in clear.
 - **A server that lies.** Forged, changed, swapped, repeated, reordered or missing changes, and an older state
-  than the one already seen, stop the synchronization without touching the vault. A lower password cost or a
-  copy that claims to need no Secret Key does not open. Its answers have a limit of size and time, and it
+  than the one already seen, stop the synchronization without touching the vault. A changed
+  password cost does not open. Its answers have a limit of size and time, and it
   cannot send the program to another address.
+- **A server that offers a vault of its own.** It can only do it with a password that it guessed and without a
+  Secret Key, which it cannot guess. A new computer accepts an account without one only if the user says so.
 - **Stolen tokens.** Each request is signed with a key that Windows protects for the user, so a token alone is
   worth nothing. Copying the data folder to another computer does not copy the device.
 - **Signing in.** It happens in the browser of the system, returns only to `127.0.0.1`, and what returns is
@@ -106,7 +108,8 @@ What remains:
 - **Revoked devices keep what they had**, including the vault key. Values that they could read have to be
   changed where they are used.
 - **A new computer cannot know that it was given an old state.** It shows the date of the last change.
-- **Previous values can be hidden by the server**, because it forgets them after the time of the plan.
+- **Previous values can be hidden by the server**, because it forgets them after the time of the plan. No value
+  that a computer already had is lost, and restoring says which ones may be out of date.
 - **Metadata.** The server sees the user name and id of GitHub, the names of the computers, how many projects
   and records there are, their sizes, when they change and the address of each connection.
 - **The recovery kit and the Secret Key** are readable by whoever opens the file or sees the screen. The

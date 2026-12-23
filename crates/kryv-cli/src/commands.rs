@@ -287,8 +287,15 @@ impl Context<'_> {
                 Ok(())
             }
             ProjectCommand::Restore { project } => {
-                let project = self.kryv.open()?.restore_project(&project)?;
+                let (project, unsure) = self.kryv.open()?.restore_project(&project)?;
                 self.say(&format!("Restored {}.", label(&project)));
+                if !unsure.is_empty() {
+                    self.note(&format!(
+                        "The last value of {} did not reach this computer before the server \
+                         forgot it. Check them: they have an older value, or none.",
+                        unsure.join(", ")
+                    ));
+                }
                 Ok(())
             }
             ProjectCommand::Scan { root, depth } => self.scan(root.as_deref(), depth),

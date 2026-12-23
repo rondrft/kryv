@@ -180,8 +180,9 @@ impl Workspace {
         Ok(self.vault.projects().delete(project.id, project.rev)?)
     }
 
-    /// Undoes the deletion of a project, found by name or id.
-    pub fn restore_project(&mut self, query: &str) -> Result<Project> {
+    /// Undoes the deletion of a project, found by name or id. Also returns the variables whose last
+    /// value is not in this computer, because a server had forgotten it.
+    pub fn restore_project(&mut self, query: &str) -> Result<(Project, Vec<String>)> {
         let deleted = self.vault.projects().list_deleted()?;
         let project = pick(query, deleted)?;
         Ok(self.vault.projects().restore(project.id, project.rev)?)

@@ -97,6 +97,8 @@ fn two_computers_share_an_account() {
     assert_eq!(account["projects"][0]["state"], "synced");
     assert_eq!(account["problem"], json!(null));
 
+    cancel_while_joining(&user, secret_key.expose_secret());
+
     let two = online(&user);
     let next = sign_in(&two);
     assert_eq!(next["kind"], "join");
@@ -153,6 +155,22 @@ fn two_computers_share_an_account() {
     assert_eq!(value(&one), "two");
 }
 
+/// The user cancels, or the vault is locked, while the password is being checked.
+fn cancel_while_joining(user: &str, secret_key: &str) {
+    let machine = online(user);
+    assert_eq!(sign_in(&machine)["kind"], "join");
+    let app = Arc::clone(&machine.app);
+    let proof = proof(PASSWORD, Some(secret_key));
+    let joining = thread::spawn(move || app.join_account(proof, false));
+    thread::sleep(Duration::from_millis(20));
+    machine.app.cancel_sign_in();
+    let kind = joining.join().unwrap().err().unwrap().kind;
+    assert!(matches!(kind, Kind::Cancelled | Kind::Stale));
+    assert!(!machine.app.vault_state().unwrap().exists);
+    // The place in the account is given back in another thread.
+    thread::sleep(Duration::from_secs(2));
+}
+
 fn online(user: &str) -> Machine {
     let user = user.to_owned();
     let browse = move |url: &str| {
@@ -176,6 +194,7 @@ fn proof(password: &str, secret_key: Option<&str>) -> JoinProof {
     JoinProof::Password {
         password: Secret(password.into()),
         secret_key: secret_key.map(|key| Secret(key.into())),
+        is_without_secret_key: false,
     }
 }
 

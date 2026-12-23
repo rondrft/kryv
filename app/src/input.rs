@@ -118,6 +118,8 @@ pub enum JoinProof {
         password: Secret,
         /// The Secret Key, if the account uses one.
         secret_key: Option<Secret>,
+        /// The user says that the account has none.
+        is_without_secret_key: bool,
     },
     /// When the user lost one of them.
     Recovery {

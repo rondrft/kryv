@@ -233,7 +233,7 @@ pub struct LoginOptions {
     /// Put aside the vault of this computer if the account has another one
     #[arg(long)]
     pub replace_vault: bool,
-    /// Protect the account with the password alone, which has to be very strong
+    /// The account has no Secret Key, or it will not have one: only a very strong password protects it
     #[arg(long)]
     pub no_secret_key: bool,
     /// Save the Secret Key, if a new one is created, to this file, NOT encrypted

@@ -153,7 +153,10 @@ impl ServerKeys {
         let (by_password, by_recovery) = wrapped.split_at(Self::WRAPPED_LEN);
         Ok(Self {
             has_secret_key,
-            params: KdfParams::from_bytes(params).map_err(|_| malformed)?,
+            params: KdfParams::from_bytes(params)
+                .ok()
+                .filter(KdfParams::is_usual)
+                .ok_or(malformed)?,
             by_password: WrappedKey::from_bytes(by_password).map_err(|_| malformed)?,
             by_recovery: WrappedKey::from_bytes(by_recovery).map_err(|_| malformed)?,
         })

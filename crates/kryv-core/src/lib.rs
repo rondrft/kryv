@@ -55,7 +55,7 @@ pub use leaks::{Leak, LeakReport, LeakSearch};
 pub use panics::hide_panic_messages;
 pub use plan::{Entitlements, Limit, Plan};
 pub use projects::{Candidates, Found};
-pub use sign_in::{Access, AccountProof, Joined, NextStep, SignIn};
+pub use sign_in::{Access, AccountProof, Arrival, Joined, NextStep, SignIn};
 pub use sync::{Drift, FilePlan, FileState, PullReport, Pulled, PushPlan, Review};
 pub use text::display_text;
 pub use views::{Detail, FileDetail, Status, Suggestion, Summary, VariableDetail};

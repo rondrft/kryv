@@ -141,17 +141,19 @@ impl Projects<'_> {
     }
 
     /// Brings back a deleted project with the env files and variables that were deleted along
-    /// with it. What had been deleted earlier stays deleted.
-    pub fn restore(&mut self, id: ProjectId, expected_rev: u32) -> Result<Project> {
+    /// with it. What had been deleted earlier stays deleted. Also returns the names of the variables
+    /// whose last value is missing, because a server had forgotten it, and that got an older one or
+    /// stay deleted.
+    pub fn restore(&mut self, id: ProjectId, expected_rev: u32) -> Result<(Project, Vec<String>)> {
         let (tx, keys) = self.vault.write()?;
         let (project, deletion) = load_any(&tx, keys, id)?;
         if deletion.is_none() {
             return Err(Error::NotFound);
         }
         check_rev(expected_rev, project.rev)?;
-        let project = revive(&tx, keys, id)?;
+        let restored = revive(&tx, keys, id, false)?;
         tx.commit()?;
-        Ok(project)
+        Ok(restored)
     }
 
     fn find(&self, filter: &str, field: IndexField, value: &str) -> Result<Vec<Project>> {
@@ -319,15 +321,20 @@ pub(crate) fn replace(
 }
 
 /// Brings back a deleted project with everything that was deleted along with it.
-pub(crate) fn revive(tx: &Connection, keys: &Keys, id: ProjectId) -> Result<Project> {
+pub(crate) fn revive(
+    tx: &Connection,
+    keys: &Keys,
+    id: ProjectId,
+    only_sure: bool,
+) -> Result<(Project, Vec<String>)> {
     let (mut project, deletion) = load_any(tx, keys, id)?;
     let deletion = deletion.ok_or(Error::NotFound)?;
     project.rev += 1;
     project.updated_at = now_ms();
     save(tx, keys, &project, None)?;
-    env_file::restore_all(tx, keys, id, deletion)?;
+    let unsure = env_file::restore_all(tx, keys, id, deletion, only_sure)?;
     audit::record(tx, keys, AuditAction::Restored, AuditObject::Project(id))?;
-    Ok(project)
+    Ok((project, unsure))
 }
 
 fn load_any(

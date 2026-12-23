@@ -8,8 +8,8 @@ use common::server::Server;
 use common::{env_file, password, project, variable};
 use kryv_crypto::KdfParams;
 use kryv_vault::{
-    Account, Distrust, EnvFileId, Error, LockedVault, Page, ProjectId, ProjectSync, Received,
-    Result, Session, VariableId, Vault,
+    Account, Delivery, Distrust, EnvFileId, Error, LockedVault, Page, ProjectData, ProjectId,
+    ProjectSync, Received, Result, Session, VariableId, Vault,
 };
 use proptest::prelude::*;
 use secrecy::{ExposeSecret, SecretString};
@@ -80,6 +80,7 @@ impl Device {
     fn sync(&mut self, server: &mut Server) -> Received {
         let received = self.pull(|after| server.page(after)).unwrap();
         while let Some(batch) = self.vault.next_batch(&HashSet::new()).unwrap() {
+            self.vault.begin_sending(&batch).unwrap();
             assert!(server.push(&batch));
             self.vault.confirm_batch(batch).unwrap();
         }
@@ -391,6 +392,112 @@ fn a_lost_answer_does_not_duplicate_anything() {
     assert_eq!(two.content(), one.content());
 }
 
+/// And the user went on working before the next synchronization.
+#[test]
+fn a_lost_answer_does_not_undo_what_was_done_after_it() {
+    let [mut one, mut two] = devices();
+    let mut server = Server::default();
+    let (_, file) = one.project("Carrito");
+    let id = one.add(file, "KEY", "v1");
+    let gone = one.add(file, "GONE", "x");
+    let batch = one.vault.next_batch(&HashSet::new()).unwrap().unwrap();
+    one.vault.begin_sending(&batch).unwrap();
+    assert!(server.push(&batch));
+    drop(batch);
+    one.set(id, "KEY", "v2");
+    one.vault.variables().delete(gone, 1).unwrap();
+    assert_eq!(one.sync(&mut server), Received::default());
+    assert_eq!(one.content(), ["Carrito .env KEY=v2"]);
+    two.sync(&mut server);
+    assert_eq!(two.content(), one.content());
+}
+
+/// A server that says that it forgot the previous values must not be a way to lose the ones that this
+/// device had, nor to bring back others as if they were the last ones.
+#[test]
+fn a_server_without_history_does_not_lose_values() {
+    let [mut one, mut two] = devices();
+    let mut server = Server::default();
+    let (project, file) = one.project("Carrito");
+    let id = one.add(file, "KEY", "v1");
+    one.add(file, "ONLY", "x1");
+    one.sync(&mut server);
+    one.set(id, "KEY", "v2");
+    one.sync(&mut server);
+    two.sync(&mut server);
+    // Long enough not to be the same moment.
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    one.vault.projects().delete(project, 1).unwrap();
+    one.sync(&mut server);
+    for record in server.records.values_mut().filter(|it| it.is_history) {
+        record.payload = None;
+    }
+    two.sync(&mut server);
+    assert_eq!(two.history(id)[0], "v2");
+    let rev = two.vault.projects().list_deleted().unwrap()[0].rev;
+    let (_, mut unsure) = two.vault.projects().restore(project, rev).unwrap();
+    unsure.sort();
+    assert_eq!(unsure, ["KEY", "ONLY"]);
+    assert_eq!(
+        two.content(),
+        ["Carrito .env KEY=v2", "Carrito .env ONLY=x1"]
+    );
+}
+
+/// Restoring a backup forgets what the server has.
+#[test]
+fn a_vault_that_forgot_the_server_can_continue() {
+    let [mut one] = devices();
+    let mut server = Server::default();
+    let (kept, file) = one.project("Carrito");
+    let id = one.add(file, "KEY", "old");
+    let (left, other) = one.project("Blog");
+    one.add(other, "KEY", "value");
+    one.sync(&mut server);
+    one.set(id, "KEY", "new");
+    one.vault.set_project_synced(left, false).unwrap();
+    one.sync(&mut server);
+    for record in server.records.values_mut().filter(|it| it.is_history) {
+        record.payload = None;
+    }
+    let before = one.content();
+    one.vault.set_sync_account(&account(0)).unwrap();
+    one.sync(&mut server);
+    assert_eq!(one.content(), before);
+    let projects = one.vault.sync_overview().unwrap().projects;
+    assert_eq!(
+        projects,
+        [(kept, ProjectSync::Synced), (left, ProjectSync::Excluded)]
+    );
+}
+
+#[test]
+fn a_replaced_name_is_reported_and_values_are_not_written_to_files() {
+    let [mut one, mut two] = devices();
+    let mut server = Server::default();
+    let (id, _) = one.project("Carrito");
+    settle(&mut [&mut one, &mut two], &mut server);
+    for (device, name, delivery) in [
+        (&mut one, "Cart", Delivery::Files),
+        (&mut two, "Basket", Delivery::Run),
+    ] {
+        let data = device.vault.projects().get(id).unwrap().data;
+        let data = ProjectData {
+            name: name.into(),
+            delivery,
+            ..data
+        };
+        device.vault.projects().update(id, 1, data).unwrap();
+    }
+    one.sync(&mut server);
+    assert_eq!(two.sync(&mut server).replaced, 1);
+    settle(&mut [&mut one, &mut two], &mut server);
+    for device in [&mut one, &mut two] {
+        let data = device.vault.projects().get(id).unwrap().data;
+        assert_eq!((data.name.as_str(), data.delivery), ("Cart", Delivery::Run));
+    }
+}
+
 fn assert_distrust(result: Result<Received>, expected: &[Distrust], case: &str) {
     match result {
         Err(Error::Untrusted(found)) => {
@@ -627,7 +734,8 @@ fn the_account_is_kept_and_forgotten() {
     let changed = SecretString::from("another-fake-password");
     let _ = one.vault.change_password(&changed).unwrap();
     let account = one.vault.sync_account().unwrap().unwrap();
-    let keys = kryv_crypto::ServerKeys::from_bytes(&account.pending_keys.unwrap()).unwrap();
+    let keys =
+        kryv_crypto::ServerKeys::from_bytes(&account.pending_keys.unwrap().contents).unwrap();
     assert!(!keys.needs_secret_key());
     let key = keys.open(&changed, None, &[1; 16]).unwrap();
     assert!(one.vault.has_key(&key));
