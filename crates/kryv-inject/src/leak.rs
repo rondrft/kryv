@@ -31,6 +31,9 @@ pub struct Scanner {
 struct Needle {
     number: usize,
     length: usize,
+    /// Rolling hash of the whole value, and the base raised to its length.
+    whole: u64,
+    power: u64,
     digest: [u8; 32],
 }
 
@@ -77,12 +80,20 @@ impl Scanner {
             return found;
         }
         let mut hash = self.hash(&content[..WINDOW]);
+        // Everybody knows how a private key starts, and a file could repeat that everywhere. With the
+        // hash of each start of the file, ruling out a place costs the same however long the value is.
+        let mut starts = Vec::new();
         for start in 0.. {
             if self.may_have(hash) {
                 let needles = self.needles.get(&hash).into_iter().flatten();
                 for needle in needles {
+                    if starts.is_empty() {
+                        starts = self.starts(content);
+                    }
                     if let Some(text) = content.get(start..start + needle.length)
                         && !found.contains(&needle.number)
+                        && starts[start + needle.length]
+                            == add(multiply(starts[start], needle.power), needle.whole)
                         && self.digest(text) == needle.digest
                     {
                         found.insert(needle.number);
@@ -105,6 +116,8 @@ impl Scanner {
         let needle = Needle {
             number,
             length: value.len(),
+            whole: self.hash(value),
+            power: value.iter().fold(1, |power, _| multiply(power, self.base)),
             digest: self.digest(value),
         };
         self.needles.entry(hash).or_default().push(needle);
@@ -114,10 +127,24 @@ impl Scanner {
         self.filter[slot(hash)] & (1 << (hash % 64)) != 0
     }
 
-    fn hash(&self, window: &[u8]) -> u64 {
-        window.iter().fold(0, |hash, byte| {
-            add(multiply(hash, self.base), u64::from(*byte) + 1)
-        })
+    fn hash(&self, text: &[u8]) -> u64 {
+        text.iter().fold(0, |hash, byte| self.push(hash, *byte))
+    }
+
+    fn push(&self, hash: u64, byte: u8) -> u64 {
+        add(multiply(hash, self.base), u64::from(byte) + 1)
+    }
+
+    /// The hash of the first bytes of a text, for every length.
+    fn starts(&self, text: &[u8]) -> Vec<u64> {
+        let mut starts = Vec::with_capacity(text.len() + 1);
+        let mut hash = 0;
+        starts.push(hash);
+        for byte in text {
+            hash = self.push(hash, *byte);
+            starts.push(hash);
+        }
+        starts
     }
 
     fn digest(&self, text: &[u8]) -> [u8; 32] {
@@ -213,6 +240,19 @@ mod tests {
         assert_eq!(scanner.add(&SecretString::from(value)), Some(0));
         assert_eq!(scanner.find(value.as_bytes()).len(), 1);
         assert!(scanner.find(b"a\\nb#1 and more").is_empty());
+    }
+
+    #[test]
+    fn a_file_that_repeats_the_start_of_a_value_is_not_slow() {
+        let mut scanner = Scanner::new().unwrap();
+        let value = format!("-----BEGIN FAKE KEY-----\n{}", "Qx7z".repeat(8_000));
+        scanner.add(&SecretString::from(value.as_str())).unwrap();
+        let mut content = b"-----BEG".repeat(1 << 17);
+        let start = std::time::Instant::now();
+        assert!(scanner.find(&content).is_empty());
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        content.extend_from_slice(value.as_bytes());
+        assert_eq!(scanner.find(&content).len(), 1);
     }
 
     proptest! {
