@@ -135,7 +135,7 @@ pub(crate) enum Put {
     Done(u64),
     /// The server has one that this one replaced, as this version, so it can be sent again.
     Earlier(u64),
-    /// The server does not answer, so it can have it or not.
+    /// The server does not say, so it can have it now, later or never.
     Unknown(Error),
 }
 
@@ -145,6 +145,7 @@ impl Put {
     pub(crate) fn after(
         error: Error,
         stored: Result<Option<StoredKeys>>,
+        base: u64,
         keys: &PendingKeys,
     ) -> Result<Self> {
         let is_unsure = matches!(
@@ -168,6 +169,14 @@ impl Put {
             }
             Err(_) if is_unsure => Ok(Self::Unknown(error)),
             Err(question) if is_conflict => Ok(Self::Unknown(question)),
+            // Nothing has replaced what there was. What was sent can still be on its way, and a refusal
+            // without other keys explains nothing.
+            Ok(stored)
+                if (is_unsure || is_conflict)
+                    && stored.as_ref().is_none_or(|stored| stored.version <= base) =>
+            {
+                Ok(Self::Unknown(error))
+            }
             _ => Err(error),
         }
     }
@@ -494,7 +503,7 @@ impl Online<'_> {
     fn put_keys(&mut self, base: u64, keys: &PendingKeys) -> Result<Put> {
         match self.call(|client| client.put_keys(base, &keys.contents)) {
             Ok(version) => Ok(Put::Done(version)),
-            Err(error) => Put::after(error, self.call(Client::keys), keys),
+            Err(error) => Put::after(error, self.call(Client::keys), base, keys),
         }
     }
 

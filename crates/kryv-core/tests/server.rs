@@ -36,6 +36,8 @@ struct Spy {
     sent: Mutex<Vec<Request>>,
     tamper: Mutex<Option<Tamper>>,
     cut: Mutex<Option<Cut>>,
+    /// The server does not get new keys, but `tamper` still answers.
+    refuse: Mutex<bool>,
 }
 
 impl Transport for Spy {
@@ -46,7 +48,13 @@ impl Transport for Spy {
         {
             return Err(SyncError::Unreachable(std::io::ErrorKind::TimedOut.into()));
         }
-        let mut response = self.real.send(request)?;
+        let mut response = match *self.refuse.lock().unwrap() && is_keys(request, "PUT") {
+            true => Response {
+                status: 409,
+                body: Vec::new(),
+            },
+            false => self.real.send(request)?,
+        };
         if let Some(tamper) = &mut *self.tamper.lock().unwrap() {
             tamper(request, &mut response);
         }
@@ -1133,6 +1141,130 @@ fn a_recovery_whose_answer_is_lost_still_gives_the_new_key() {
     two.spy.be_honest();
     two.sync();
     assert!(opens_the_account(&user, &new, &joined.secret_key.unwrap()));
+}
+
+/// The server only accepts the new keys after this computer has asked what it has.
+///
+/// `questions` is how many come before sending them.
+fn delay_the_keys(spy: &Spy, questions: usize) {
+    let held: Arc<Mutex<Option<Request>>> = Arc::default();
+    let late = held.clone();
+    spy.cut(move |request| {
+        let is_late = is_keys(request, "PUT");
+        if is_late {
+            *held.lock().unwrap() = Some(request.clone());
+        }
+        is_late
+    });
+    let mut asked = 0;
+    spy.tamper(move |request, _| {
+        if is_keys(request, "GET") {
+            asked += 1;
+            if asked > questions
+                && let Some(late) = late.lock().unwrap().take()
+            {
+                assert_eq!(HttpTransport::default().send(&late).unwrap().status, 200);
+            }
+        }
+    });
+}
+
+/// Otherwise the account needs a key that nobody has seen.
+#[test]
+#[ignore = "needs a server"]
+fn keys_that_arrive_late_are_the_ones_of_a_new_account() {
+    let user = new_user();
+    let (one, _) = Pc::with_vault();
+    let mut access = one.sign_in(&user);
+    delay_the_keys(&one.spy, 0);
+    let turned_on = one
+        .kryv
+        .turn_on(&mut one.open(), &mut access, &password(), true);
+    let key = turned_on.unwrap().unwrap();
+    one.spy.be_honest();
+    one.sync();
+    assert!(opens_the_account(&user, &password(), &key));
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn a_secret_key_that_arrives_late_is_the_one_of_the_account() {
+    let user = new_user();
+    let (one, _) = Pc::with_vault();
+    one.turn_on(&user);
+    one.sync();
+    delay_the_keys(&one.spy, 1);
+    let changed = one
+        .kryv
+        .change_secret_key(&mut one.open(), &password(), true);
+    let key = changed.unwrap().unwrap();
+    one.spy.be_honest();
+    assert!(!one.sync().is_password_elsewhere);
+    assert!(opens_the_account(&user, &password(), &key));
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn a_recovery_that_arrives_late_still_gives_the_new_key() {
+    let user = new_user();
+    let (one, recovery) = Pc::with_vault();
+    one.turn_on(&user);
+    one.sync();
+    let two = Pc::new();
+    let mut access = two.sign_in(&user);
+    delay_the_keys(&two.spy, 0);
+    let new = SecretString::from("another fake tractor umbrella");
+    let by_recovery = AccountProof::Recovery {
+        recovery,
+        new_password: new.clone(),
+    };
+    let joined = two.kryv.join(&mut access, &by_recovery, false).unwrap();
+    two.spy.be_honest();
+    assert!(!two.sync().is_password_elsewhere);
+    assert!(opens_the_account(&user, &new, &joined.secret_key.unwrap()));
+}
+
+/// A refusal that does not agree with what the server has is a lie or a defect, not another computer.
+#[test]
+#[ignore = "needs a server"]
+fn a_conflict_that_the_server_contradicts_drops_nothing() {
+    for (is_new, status) in [(true, 404), (false, 200), (false, 404)] {
+        let user = new_user();
+        let (one, _) = Pc::with_vault();
+        let mut access = one.sign_in(&user);
+        if is_new {
+            one.spy.cut(|request| request.url.ends_with("/v1/keys"));
+        }
+        let turned_on = one
+            .kryv
+            .turn_on(&mut one.open(), &mut access, &password(), true);
+        let key = turned_on.unwrap().unwrap();
+        let mut last = password();
+        if !is_new {
+            last = SecretString::from("another fake tractor umbrella");
+            let _ = one
+                .kryv
+                .change_password(Credential::Password(&password()), &last)
+                .unwrap();
+        }
+        one.spy.be_honest();
+        one.spy.tamper(move |request, response| {
+            if is_keys(request, "PUT") {
+                response.status = 409;
+                response.body = br#"{"error":"conflict","version":1}"#.to_vec();
+            } else if is_keys(request, "GET") {
+                response.status = status;
+            }
+        });
+        // It does not even look at the new ones.
+        *one.spy.refuse.lock().unwrap() = true;
+        let result = one.kryv.sync(&mut one.open());
+        *one.spy.refuse.lock().unwrap() = false;
+        one.spy.be_honest();
+        assert!(result.is_err(), "{is_new} {status}: {result:?}");
+        assert!(!one.sync().is_password_elsewhere);
+        assert!(opens_the_account(&user, &last, &key), "{is_new} {status}");
+    }
 }
 
 /// The computer can lose power, or lock itself, between storing a new key and showing it.

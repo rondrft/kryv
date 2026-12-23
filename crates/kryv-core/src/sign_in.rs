@@ -348,7 +348,12 @@ impl Kryv {
         let client = &access.signed_in()?.client;
         let put = match client.put_keys(0, &pending.contents) {
             Ok(version) => Ok(Put::Done(version)),
-            Err(error) => Put::after(error.into(), client.keys().map_err(Error::from), &pending),
+            Err(error) => Put::after(
+                error.into(),
+                client.keys().map_err(Error::from),
+                0,
+                &pending,
+            ),
         };
         match put {
             Ok(Put::Done(version)) => {
@@ -522,7 +527,8 @@ impl Kryv {
                 let put = match client.put_keys(version, &pending.contents) {
                     Ok(version) => Ok(Put::Done(version)),
                     Err(error) => {
-                        Put::after(error.into(), client.keys().map_err(Error::from), &pending)
+                        let stored = client.keys().map_err(Error::from);
+                        Put::after(error.into(), stored, version, &pending)
                     }
                 };
                 let (version, pending) = match put {
