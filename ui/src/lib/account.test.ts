@@ -66,6 +66,8 @@ test("nothing that stays only here goes unnoticed", () => {
   const tooLarge = [{ project: "shop", what: "CERT" }];
   const all = warnings({ ...account, isFull: true, tooLarge, isPasswordElsewhere: true, isPasswordPending: true });
   expect(all).toHaveLength(4);
+  // The kit that the user has just saved would not open anything.
+  expect(all.join()).toContain("a Secret Key that you have just created here does not work");
 });
 
 test("an account that does not open explains why, and other failures are left alone", () => {

@@ -495,7 +495,8 @@
     {:else if asked.kind === "remove"}
       <p>
         It stops synchronizing at once, but it keeps the copy of the vault that it had. If it was
-        stolen, change the values of your variables too.
+        stolen, change the values of your variables too, look for passkeys that are not yours, and
+        create new recovery codes.
       </p>
     {:else if asked.kind === "addPasskey"}
       <p>Your browser creates it, in this PC, a phone or a security key.</p>

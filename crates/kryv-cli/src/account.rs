@@ -308,8 +308,9 @@ impl Context<'_> {
         if report.is_password_elsewhere {
             self.note(
                 "Another computer changed the password or the Secret Key of the account first. The \
-                 new password of this computer only opens the vault here. To use it for the account \
-                 too, run `kryv account secret-key`.",
+                 new password of this computer only opens the vault here, and a Secret Key that you \
+                 have just created here does not work. To use the password for the account too, run \
+                 `kryv account secret-key`, which gives you another key.",
             );
         }
     }
@@ -381,7 +382,9 @@ impl Context<'_> {
                 })?;
                 self.say(&format!(
                     "Removed {}. It cannot synchronize any more, but it keeps the copy of the vault \
-                     that it had. If it was stolen, change the values of your variables.",
+                     that it had. If it was stolen, change the values of your variables, look for \
+                     passkeys that are not yours with `kryv account sign-in`, and create new recovery \
+                     codes.",
                     device.name
                 ));
             }

@@ -64,7 +64,7 @@ export function warnings(account: Account): string[] {
   }
   if (account.isPasswordElsewhere) {
     texts.push(
-      "Another computer changed the password or the Secret Key of the account first, so your new password only opens the vault here. To use it for the account too, create a new Secret Key.",
+      "Another computer changed the password or the Secret Key of the account first, so your new password only opens the vault here, and a Secret Key that you have just created here does not work. To use the password for the account too, create a new Secret Key.",
     );
   } else if (account.isPasswordPending) {
     texts.push("Your new password has not reached the server yet. Until then, the account opens with the old one.");
