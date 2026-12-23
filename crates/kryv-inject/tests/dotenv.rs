@@ -252,3 +252,12 @@ fn a_file_of_many_keys_is_read_quickly() {
     // Far above what it takes, and far below what a search per key would.
     assert!(start.elapsed() < Duration::from_secs(5));
 }
+
+#[test]
+fn a_carriage_return_does_not_start_another_variable() {
+    let mut document = parse("KEY=old\nLAST=x\n").unwrap();
+    let value = SecretString::from("a\rEVIL=1");
+    document.set("KEY", &value, None).unwrap();
+    let text = document.render();
+    assert_eq!(text.expose_secret(), "KEY=\"a\\rEVIL=1\"\nLAST=x\n");
+}

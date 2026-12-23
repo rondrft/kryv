@@ -429,7 +429,11 @@ fn assign(entry: &mut Entry, value: &SecretString) -> Result<()> {
     if candidate.suffix.starts_with('#') {
         candidate.suffix.insert(0, ' ');
     }
-    for quote in [entry.quote].into_iter().chain(preferred_quotes(text)) {
+    // Several parsers take a lone carriage return for the end of the line, so without quotes what
+    // follows it would be another variable for them.
+    let is_split = entry.quote == Quote::None && text.contains('\r');
+    let current = (!is_split).then_some(entry.quote);
+    for quote in current.into_iter().chain(preferred_quotes(text)) {
         candidate.quote = quote;
         candidate.raw = write_value(text, quote);
         // Parsing it back is the only check that cannot disagree with the parser.
