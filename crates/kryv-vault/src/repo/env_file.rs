@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use zeroize::Zeroizing;
 
 use super::audit::{self, AuditAction, AuditObject};
-use super::{check_rev, project, variable};
+use super::{Contents, check_rev, project, variable};
 use crate::codec;
 use crate::id::DeletionId;
 use crate::seal::{Keys, now_ms};
@@ -154,19 +154,9 @@ impl Sealed {
     }
 
     fn open(self, keys: &Keys) -> Result<(EnvFile, Option<DeletionId>)> {
-        let (data, deletion) = keys.open(
-            TABLE,
-            &self.aad(),
-            &self.payload,
-            |[path, environment, layout, deletion]| {
-                let data = EnvFileData {
-                    path: codec::text(path)?.to_owned(),
-                    environment: codec::text(environment)?.to_owned(),
-                    layout: codec::optional_text(layout)?.map(Zeroizing::new),
-                };
-                Ok((data, codec::deletion(self.deleted, deletion)?))
-            },
-        )?;
+        let (data, deletion) = keys.open(TABLE, &self.aad(), &self.payload, |fields| {
+            read(self.deleted, fields)
+        })?;
         let file = EnvFile {
             id: self.id,
             project_id: self.project_id,
@@ -178,16 +168,93 @@ impl Sealed {
     }
 }
 
-pub(super) fn load(conn: &Connection, keys: &Keys, id: EnvFileId) -> Result<EnvFile> {
-    let sealed = conn
+fn read(
+    deleted: i64,
+    [path, environment, layout, deletion]: [Option<&[u8]>; 4],
+) -> Result<(EnvFileData, Option<DeletionId>), codec::Malformed> {
+    let data = EnvFileData {
+        path: codec::text(path)?.to_owned(),
+        environment: codec::text(environment)?.to_owned(),
+        layout: codec::optional_text(layout)?.map(Zeroizing::new),
+    };
+    Ok((data, codec::deletion(deleted, deletion)?))
+}
+
+/// Returns an env file as another device needs it, with its local revision.
+pub(crate) fn contents(
+    conn: &Connection,
+    keys: &Keys,
+    id: EnvFileId,
+) -> Result<Option<(u32, Contents)>> {
+    let row = conn
         .query_row(
             &format!("SELECT {COLUMNS} FROM env_file WHERE id = ?1"),
             [id],
             Sealed::from_row,
         )
-        .optional()?
-        .ok_or(Error::NotFound)?;
-    match sealed.open(keys)? {
+        .optional()?;
+    row.map(|row| {
+        let contents = Contents {
+            parent: Some(*row.project_id.as_bytes()),
+            updated_at: row.updated_at,
+            is_deleted: row.deleted != 0,
+            body: keys.open_raw(TABLE, &row.aad(), &row.payload)?,
+        };
+        Ok((row.rev, contents))
+    })
+    .transpose()
+}
+
+/// Reads what another device sent.
+pub(crate) fn decode(contents: &Contents) -> Result<EnvFileData, codec::Malformed> {
+    Ok(read(contents.is_deleted.into(), codec::decode(&contents.body)?)?.0)
+}
+
+/// Stores an env file as another device sent it.
+pub(crate) fn put(
+    tx: &Connection,
+    keys: &Keys,
+    id: EnvFileId,
+    rev: u32,
+    contents: &Contents,
+) -> Result<()> {
+    let malformed = || Error::Integrity { table: TABLE };
+    let fields = codec::decode(&contents.body).map_err(|_| malformed())?;
+    let (data, deletion) = read(contents.is_deleted.into(), fields).map_err(|_| malformed())?;
+    let file = EnvFile {
+        id,
+        project_id: ProjectId::from_bytes(contents.parent.ok_or_else(malformed)?),
+        rev,
+        updated_at: contents.updated_at,
+        data,
+    };
+    save(tx, keys, &file, deletion)
+}
+
+/// Brings back one deleted env file with the variables that were deleted along with it.
+pub(crate) fn revive(tx: &Connection, keys: &Keys, id: EnvFileId) -> Result<()> {
+    let (file, deletion) = load_any(tx, keys, id)?;
+    let deletion = deletion.ok_or(Error::NotFound)?;
+    restore(tx, keys, file, deletion)
+}
+
+fn load_any(
+    conn: &Connection,
+    keys: &Keys,
+    id: EnvFileId,
+) -> Result<(EnvFile, Option<DeletionId>)> {
+    conn.query_row(
+        &format!("SELECT {COLUMNS} FROM env_file WHERE id = ?1"),
+        [id],
+        Sealed::from_row,
+    )
+    .optional()?
+    .ok_or(Error::NotFound)?
+    .open(keys)
+}
+
+pub(crate) fn load(conn: &Connection, keys: &Keys, id: EnvFileId) -> Result<EnvFile> {
+    match load_any(conn, keys, id)? {
         (file, None) => Ok(file),
         (_, Some(_)) => Err(Error::NotFound),
     }
@@ -213,21 +280,25 @@ pub(super) fn restore_all(
     project_id: ProjectId,
     deletion: DeletionId,
 ) -> Result<()> {
-    for (mut file, deleted_by) in list_any(tx, keys, project_id)? {
+    for (file, deleted_by) in list_any(tx, keys, project_id)? {
         if deleted_by == Some(deletion) {
-            file.rev += 1;
-            file.updated_at = now_ms();
-            save(tx, keys, &file, None)?;
-            variable::restore_all(tx, keys, file.id, deletion)?;
-            audit::record(
-                tx,
-                keys,
-                AuditAction::Restored,
-                AuditObject::EnvFile(file.id),
-            )?;
+            restore(tx, keys, file, deletion)?;
         }
     }
     Ok(())
+}
+
+fn restore(tx: &Connection, keys: &Keys, mut file: EnvFile, deletion: DeletionId) -> Result<()> {
+    file.rev += 1;
+    file.updated_at = now_ms();
+    save(tx, keys, &file, None)?;
+    variable::restore_all(tx, keys, file.id, deletion)?;
+    audit::record(
+        tx,
+        keys,
+        AuditAction::Restored,
+        AuditObject::EnvFile(file.id),
+    )
 }
 
 /// Decrypts every env file, deleted ones included.
@@ -239,7 +310,7 @@ pub(super) fn verify(conn: &Connection, keys: &Keys) -> Result<()> {
     Ok(())
 }
 
-fn list(conn: &Connection, keys: &Keys, project_id: ProjectId) -> Result<Vec<EnvFile>> {
+pub(crate) fn list(conn: &Connection, keys: &Keys, project_id: ProjectId) -> Result<Vec<EnvFile>> {
     Ok(list_any(conn, keys, project_id)?
         .into_iter()
         .filter_map(|(file, deletion)| deletion.is_none().then_some(file))
@@ -258,7 +329,12 @@ fn list_any(
     rows.map(|row| row?.open(keys)).collect()
 }
 
-fn delete(tx: &Connection, keys: &Keys, mut file: EnvFile, deletion: DeletionId) -> Result<()> {
+pub(crate) fn delete(
+    tx: &Connection,
+    keys: &Keys,
+    mut file: EnvFile,
+    deletion: DeletionId,
+) -> Result<()> {
     variable::delete_all(tx, keys, file.id, deletion)?;
     file.rev += 1;
     file.updated_at = now_ms();

@@ -69,6 +69,11 @@ impl KdfParams {
         Self::with_fresh_salt(cost)
     }
 
+    /// The same cost with another salt.
+    pub fn with_new_salt(&self) -> Result<Self> {
+        Self::with_fresh_salt(self.cost)
+    }
+
     fn with_fresh_salt(cost: Cost) -> Result<Self> {
         Ok(Self {
             cost,

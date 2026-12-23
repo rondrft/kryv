@@ -2,7 +2,7 @@ use kryv_crypto::{Aad, IndexField};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::audit::{self, AuditAction, AuditObject};
-use super::{check_rev, env_file};
+use super::{Contents, check_rev, env_file};
 use crate::codec;
 use crate::id::DeletionId;
 use crate::seal::{Keys, now_ms};
@@ -144,14 +144,12 @@ impl Projects<'_> {
     /// with it. What had been deleted earlier stays deleted.
     pub fn restore(&mut self, id: ProjectId, expected_rev: u32) -> Result<Project> {
         let (tx, keys) = self.vault.write()?;
-        let (mut project, deletion) = load_any(&tx, keys, id)?;
-        let deletion = deletion.ok_or(Error::NotFound)?;
+        let (project, deletion) = load_any(&tx, keys, id)?;
+        if deletion.is_none() {
+            return Err(Error::NotFound);
+        }
         check_rev(expected_rev, project.rev)?;
-        project.rev += 1;
-        project.updated_at = now_ms();
-        save(&tx, keys, &project, None)?;
-        env_file::restore_all(&tx, keys, id, deletion)?;
-        audit::record(&tx, keys, AuditAction::Restored, AuditObject::Project(id))?;
+        let project = revive(&tx, keys, id)?;
         tx.commit()?;
         Ok(project)
     }
@@ -218,25 +216,9 @@ impl Sealed {
     }
 
     fn open(self, keys: &Keys) -> Result<(Project, Option<DeletionId>)> {
-        let (data, deletion) = keys.open(
-            TABLE,
-            &self.aad(),
-            &self.payload,
-            |[name, remote, root_commit, notes, deletion, delivery]| {
-                let data = ProjectData {
-                    name: codec::text(name)?.to_owned(),
-                    remote: codec::optional_text(remote)?,
-                    root_commit: codec::optional_text(root_commit)?,
-                    notes: codec::optional_text(notes)?,
-                    delivery: match delivery {
-                        None => Delivery::Files,
-                        Some([1]) => Delivery::Run,
-                        Some(_) => return Err(codec::Malformed),
-                    },
-                };
-                Ok((data, codec::deletion(self.deleted, deletion)?))
-            },
-        )?;
+        let (data, deletion) = keys.open(TABLE, &self.aad(), &self.payload, |fields| {
+            read(self.deleted, fields)
+        })?;
         let project = Project {
             id: self.id,
             rev: self.rev,
@@ -245,6 +227,107 @@ impl Sealed {
         };
         Ok((project, deletion))
     }
+}
+
+fn read(
+    deleted: i64,
+    [name, remote, root_commit, notes, deletion, delivery]: [Option<&[u8]>; 6],
+) -> Result<(ProjectData, Option<DeletionId>), codec::Malformed> {
+    let data = ProjectData {
+        name: codec::text(name)?.to_owned(),
+        remote: codec::optional_text(remote)?,
+        root_commit: codec::optional_text(root_commit)?,
+        notes: codec::optional_text(notes)?,
+        delivery: match delivery {
+            None => Delivery::Files,
+            Some([1]) => Delivery::Run,
+            Some(_) => return Err(codec::Malformed),
+        },
+    };
+    Ok((data, codec::deletion(deleted, deletion)?))
+}
+
+/// Returns a project as another device needs it, with its local revision.
+pub(crate) fn contents(
+    conn: &Connection,
+    keys: &Keys,
+    id: ProjectId,
+) -> Result<Option<(u32, Contents)>> {
+    let row = conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM project WHERE id = ?1"),
+            [id],
+            Sealed::from_row,
+        )
+        .optional()?;
+    row.map(|row| {
+        let contents = Contents {
+            parent: None,
+            updated_at: row.updated_at,
+            is_deleted: row.deleted != 0,
+            body: keys.open_raw(TABLE, &row.aad(), &row.payload)?,
+        };
+        Ok((row.rev, contents))
+    })
+    .transpose()
+}
+
+/// Reads what another device sent.
+pub(crate) fn decode(contents: &Contents) -> Result<ProjectData, codec::Malformed> {
+    Ok(read(contents.is_deleted.into(), codec::decode(&contents.body)?)?.0)
+}
+
+/// Stores a project as another device sent it.
+pub(crate) fn put(
+    tx: &Connection,
+    keys: &Keys,
+    id: ProjectId,
+    rev: u32,
+    contents: &Contents,
+) -> Result<()> {
+    let malformed = |_| Error::Integrity { table: TABLE };
+    let fields = codec::decode(&contents.body).map_err(malformed)?;
+    let (data, deletion) = read(contents.is_deleted.into(), fields).map_err(malformed)?;
+    let project = Project {
+        id,
+        rev,
+        updated_at: contents.updated_at,
+        data,
+    };
+    save(tx, keys, &project, deletion)?;
+    if deletion.is_some() {
+        tx.execute("DELETE FROM project_location WHERE project_id = ?1", [id])?;
+    }
+    Ok(())
+}
+
+/// Changes a project, as part of a larger operation.
+pub(crate) fn replace(
+    tx: &Connection,
+    keys: &Keys,
+    id: ProjectId,
+    data: ProjectData,
+) -> Result<()> {
+    let current = load(tx, keys, id)?;
+    let project = Project {
+        id,
+        rev: current.rev + 1,
+        updated_at: now_ms(),
+        data,
+    };
+    save(tx, keys, &project, None)
+}
+
+/// Brings back a deleted project with everything that was deleted along with it.
+pub(crate) fn revive(tx: &Connection, keys: &Keys, id: ProjectId) -> Result<Project> {
+    let (mut project, deletion) = load_any(tx, keys, id)?;
+    let deletion = deletion.ok_or(Error::NotFound)?;
+    project.rev += 1;
+    project.updated_at = now_ms();
+    save(tx, keys, &project, None)?;
+    env_file::restore_all(tx, keys, id, deletion)?;
+    audit::record(tx, keys, AuditAction::Restored, AuditObject::Project(id))?;
+    Ok(project)
 }
 
 fn load_any(
@@ -271,7 +354,7 @@ pub(super) fn verify(conn: &Connection, keys: &Keys) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn load(conn: &Connection, keys: &Keys, id: ProjectId) -> Result<Project> {
+pub(crate) fn load(conn: &Connection, keys: &Keys, id: ProjectId) -> Result<Project> {
     match load_any(conn, keys, id)? {
         (project, None) => Ok(project),
         (_, Some(_)) => Err(Error::NotFound),

@@ -21,7 +21,7 @@ use crate::seal::{Keys, now_ms};
 use crate::{Error, Result, UnlockError};
 
 const FORMAT_VERSION: i64 = 1;
-const UNLOCK_TARGET: Duration = Duration::from_millis(500);
+pub(crate) const UNLOCK_TARGET: Duration = Duration::from_millis(500);
 
 /// A vault whose contents cannot be read.
 #[derive(Debug)]
@@ -76,20 +76,45 @@ impl LockedVault {
             wrapped_vk: vault_key.wrap_with_password(password, params)?.to_bytes(),
             recovery_wrapped_vk: vault_key.wrap_with_recovery(&recovery)?.to_bytes(),
         };
-        let keys = Keys::new(vault_key)?;
+        let vault = create_file(path, &header, Keys::new(vault_key)?)?;
+        Ok((vault, recovery))
+    }
 
-        kryv_platform::create_private(path)?;
-        match initialize(path, &header, &keys) {
-            Ok(conn) => Ok((Vault::new(conn, keys), recovery)),
-            Err(error) => {
-                remove_files(path);
-                Err(error)
-            }
-        }
+    /// Creates a vault at `path`, which must not exist, with the key of another one that is
+    /// synchronized. Its recovery key stays the same.
+    pub fn create_with_key(
+        path: &Path,
+        password: &SecretString,
+        key: VaultKey,
+        by_recovery: &WrappedKey,
+    ) -> Result<Vault> {
+        reject_empty(password)?;
+        let params = KdfParams::calibrate(UNLOCK_TARGET)?;
+        let header = Header {
+            kdf_params: params.to_bytes(),
+            wrapped_vk: key.wrap_with_password(password, &params)?.to_bytes(),
+            recovery_wrapped_vk: by_recovery.to_bytes(),
+        };
+        create_file(path, &header, Keys::new(key)?)
     }
 
     /// Opens an existing vault and upgrades its schema if needed.
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with(path, |_| Ok(()))
+    }
+
+    /// Like [`open`](Self::open), but if the schema has to be upgraded, first saves the vault as it
+    /// is in the file that `copy` names, given the number of the new format.
+    pub fn open_keeping_copy(path: &Path, copy: impl FnOnce(u32) -> PathBuf) -> Result<Self> {
+        Self::open_with(path, |conn| {
+            if schema::is_outdated(conn)? {
+                crate::backup::save_before_upgrade(conn, &copy(schema::LATEST))?;
+            }
+            Ok(())
+        })
+    }
+
+    fn open_with(path: &Path, before: impl FnOnce(&Connection) -> Result<()>) -> Result<Self> {
         let log = with_suffix(path, "-wal");
         let has_log = std::fs::metadata(&log).is_ok_and(|log| log.len() > 0);
         let kind = schema::check_file(path, has_log.then_some(log.as_path()))?;
@@ -121,6 +146,7 @@ impl LockedVault {
         // it was only there.
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         schema::configure(&conn)?;
+        before(&conn)?;
         schema::migrate(&mut conn)?;
         Ok(Self { conn })
     }
@@ -251,6 +277,7 @@ impl Vault {
             "UPDATE vault_header SET kdf_params = ?1, wrapped_vk = ?2 WHERE id = 1",
             params![params.to_bytes(), wrapped.to_bytes()],
         )?;
+        crate::sync::change_password(&tx, keys, new, &params)?;
         audit::record(&tx, keys, AuditAction::PasswordChanged, AuditObject::Vault)?;
         tx.commit()?;
         // The WAL may still hold the key wrapped under the old password. The password has already
@@ -356,6 +383,17 @@ fn reject_empty(password: &SecretString) -> Result<()> {
 pub(crate) fn connect(path: &Path) -> Result<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     Ok(Connection::open_with_flags(path, flags)?)
+}
+
+fn create_file(path: &Path, header: &Header, keys: Keys) -> Result<Vault> {
+    kryv_platform::create_private(path)?;
+    match initialize(path, header, &keys) {
+        Ok(conn) => Ok(Vault::new(conn, keys)),
+        Err(error) => {
+            remove_files(path);
+            Err(error)
+        }
+    }
 }
 
 fn initialize(path: &Path, header: &Header, keys: &Keys) -> Result<Connection> {

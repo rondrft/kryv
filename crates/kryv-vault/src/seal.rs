@@ -2,6 +2,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use kryv_crypto::{Aad, IndexKey, RecordKey, VaultKey};
 
+use zeroize::Zeroizing;
+
 use crate::codec::{self, Malformed};
 use crate::{Error, Result};
 
@@ -29,6 +31,18 @@ impl Keys {
     ) -> Result<Vec<u8>> {
         let payload = codec::encode(fields).map_err(|_| kryv_crypto::Error::Encrypt)?;
         Ok(self.records.seal(aad, &payload)?)
+    }
+
+    /// Decrypts a payload of `table` without looking at its fields.
+    pub(crate) fn open_raw(
+        &self,
+        table: &'static str,
+        aad: &Aad,
+        sealed: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>> {
+        self.records
+            .open(aad, sealed)
+            .map_err(|_| Error::Integrity { table })
     }
 
     /// Decrypts a payload of `table` and hands its fields to `read`.

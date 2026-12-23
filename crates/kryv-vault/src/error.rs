@@ -33,6 +33,15 @@ pub enum Error {
         /// Revision currently stored.
         current: u32,
     },
+    /// The vault has no account to synchronize with.
+    #[error("this vault is not signed in to any account")]
+    NotSynchronized,
+    /// Another program changed the vault at the same time.
+    #[error("the vault changed in the meantime")]
+    ChangedMeanwhile,
+    /// What the server returned cannot be true.
+    #[error("the server cannot be trusted: {0}")]
+    Untrusted(#[from] crate::Distrust),
     /// A stored record was modified or is corrupt.
     #[error("a record in `{table}` was modified or is corrupt")]
     Integrity {

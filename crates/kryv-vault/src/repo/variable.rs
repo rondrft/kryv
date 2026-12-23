@@ -3,7 +3,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use secrecy::{ExposeSecret, SecretString};
 
 use super::audit::{self, AuditAction, AuditObject};
-use super::{check_rev, env_file};
+use super::{Contents, check_rev, env_file};
 use crate::codec::{self, Malformed};
 use crate::id::DeletionId;
 use crate::seal::{Keys, now_ms};
@@ -103,10 +103,7 @@ impl Variables<'_> {
     /// Returns the variables of an env file in creation order.
     pub fn list(&self, env_file_id: EnvFileId) -> Result<Vec<Variable>> {
         let (conn, keys) = self.vault.read();
-        Ok(list(conn, keys, env_file_id)?
-            .into_iter()
-            .filter_map(|(variable, deleted)| deleted.is_none().then_some(variable))
-            .collect())
+        live(conn, keys, env_file_id)
     }
 
     /// Returns the deleted variables of an env file.
@@ -225,24 +222,9 @@ impl Sealed {
     }
 
     fn open(self, keys: &Keys) -> Result<(Variable, Option<DeletionId>)> {
-        let (data, deletion) = keys.open(
-            TABLE,
-            &self.aad(),
-            &self.payload,
-            |[key, value, description, is_secret, deletion]| {
-                let data = VariableData {
-                    key: codec::text(key)?.to_owned(),
-                    value: SecretString::from(codec::text(value)?),
-                    description: codec::optional_text(description)?,
-                    is_secret: match codec::byte(is_secret)? {
-                        0 => false,
-                        1 => true,
-                        _ => return Err(Malformed),
-                    },
-                };
-                Ok((data, codec::deletion(self.deleted, deletion)?))
-            },
-        )?;
+        let (data, deletion) = keys.open(TABLE, &self.aad(), &self.payload, |fields| {
+            read(self.deleted, fields)
+        })?;
         let variable = Variable {
             id: self.id,
             env_file_id: self.env_file_id,
@@ -252,6 +234,163 @@ impl Sealed {
         };
         Ok((variable, deletion))
     }
+}
+
+fn read(
+    deleted: i64,
+    [key, value, description, is_secret, deletion]: [Option<&[u8]>; 5],
+) -> Result<(VariableData, Option<DeletionId>), Malformed> {
+    let data = VariableData {
+        key: codec::text(key)?.to_owned(),
+        value: SecretString::from(codec::text(value)?),
+        description: codec::optional_text(description)?,
+        is_secret: match codec::byte(is_secret)? {
+            0 => false,
+            1 => true,
+            _ => return Err(Malformed),
+        },
+    };
+    Ok((data, codec::deletion(deleted, deletion)?))
+}
+
+/// Reads what another device sent, or what was kept of this one.
+pub(crate) fn decode(contents: &Contents) -> Result<VariableData, Malformed> {
+    Ok(read(contents.is_deleted.into(), codec::decode(&contents.body)?)?.0)
+}
+
+/// Returns a variable as another device needs it, with its local revision.
+pub(crate) fn contents(
+    conn: &Connection,
+    keys: &Keys,
+    id: VariableId,
+) -> Result<Option<(u32, Contents)>> {
+    let row = conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM variable WHERE id = ?1"),
+            [id],
+            Sealed::from_row,
+        )
+        .optional()?;
+    row.map(|row| {
+        let contents = Contents {
+            parent: Some(*row.env_file_id.as_bytes()),
+            updated_at: row.updated_at,
+            is_deleted: row.deleted != 0,
+            body: keys.open_raw(TABLE, &row.aad(), &row.payload)?,
+        };
+        Ok((row.rev, contents))
+    })
+    .transpose()
+}
+
+/// Stores a variable as another device sent it. Its previous value is not added to the history,
+/// because the other device sends that too.
+pub(crate) fn put(
+    tx: &Connection,
+    keys: &Keys,
+    id: VariableId,
+    rev: u32,
+    contents: &Contents,
+) -> Result<()> {
+    let malformed = || Error::Integrity { table: TABLE };
+    let fields = codec::decode(&contents.body).map_err(|_| malformed())?;
+    let (data, deletion) = read(contents.is_deleted.into(), fields).map_err(|_| malformed())?;
+    let variable = Variable {
+        id,
+        env_file_id: EnvFileId::from_bytes(contents.parent.ok_or_else(malformed)?),
+        rev,
+        updated_at: contents.updated_at,
+        data,
+    };
+    save(tx, keys, &variable, deletion)
+}
+
+/// Returns a previous value as another device needs it. It never changes, so it has no revision.
+pub(crate) fn version_contents(
+    conn: &Connection,
+    keys: &Keys,
+    id: VersionId,
+) -> Result<Option<Contents>> {
+    let row = conn
+        .query_row(
+            "SELECT variable_id, payload, changed_at FROM variable_version WHERE id = ?1",
+            [id],
+            |row| {
+                Ok((
+                    row.get::<_, VariableId>(0)?,
+                    row.get::<_, Vec<u8>>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    row.map(|(variable_id, payload, changed_at)| {
+        let aad = version_aad(id, variable_id, changed_at);
+        Ok(Contents {
+            parent: Some(*variable_id.as_bytes()),
+            updated_at: changed_at,
+            is_deleted: false,
+            body: keys.open_raw(VERSION_TABLE, &aad, &payload)?,
+        })
+    })
+    .transpose()
+}
+
+/// Stores a previous value as another device sent it.
+pub(crate) fn put_version(
+    tx: &Connection,
+    keys: &Keys,
+    id: VersionId,
+    contents: &Contents,
+) -> Result<()> {
+    let malformed = || Error::Integrity {
+        table: VERSION_TABLE,
+    };
+    let variable_id = VariableId::from_bytes(contents.parent.ok_or_else(malformed)?);
+    let [value] = codec::decode(&contents.body).map_err(|_| malformed())?;
+    codec::text(value).map_err(|_| malformed())?;
+    let aad = version_aad(id, variable_id, contents.updated_at);
+    let payload = keys.seal(&aad, [value])?;
+    tx.execute(
+        "INSERT INTO variable_version (id, variable_id, payload, changed_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![id, variable_id, payload, contents.updated_at],
+    )?;
+    Ok(())
+}
+
+/// Adds a variable that came from another file.
+pub(crate) fn insert(
+    tx: &Connection,
+    keys: &Keys,
+    env_file_id: EnvFileId,
+    data: VariableData,
+) -> Result<()> {
+    let variable = Variable {
+        id: VariableId::generate()?,
+        env_file_id,
+        rev: 1,
+        updated_at: now_ms(),
+        data,
+    };
+    save(tx, keys, &variable, None)
+}
+
+/// Marks a variable as deleted, on its own.
+pub(crate) fn delete_one(tx: &Connection, keys: &Keys, variable: Variable) -> Result<()> {
+    delete(tx, keys, variable, DeletionId::generate()?)
+}
+
+/// The variables of a file that are not deleted.
+pub(crate) fn live(
+    conn: &Connection,
+    keys: &Keys,
+    env_file_id: EnvFileId,
+) -> Result<Vec<Variable>> {
+    Ok(list(conn, keys, env_file_id)?
+        .into_iter()
+        .filter_map(|(variable, deleted)| deleted.is_none().then_some(variable))
+        .collect())
 }
 
 /// Marks every variable of an env file as deleted.
@@ -281,12 +420,10 @@ pub(super) fn restore_all(
             let id = variable.id;
             // Deleting a variable always archives its value, so the newest entry is that value.
             let last = history(tx, keys, id)?.into_iter().next();
+            // Unless it comes from a server that had already forgotten it.
+            let Some(last) = last else { continue };
             let data = VariableData {
-                value: last
-                    .ok_or(Error::Integrity {
-                        table: VERSION_TABLE,
-                    })?
-                    .value,
+                value: last.value,
                 ..variable.data.clone()
             };
             save(tx, keys, &next(variable, data), None)?;
@@ -306,7 +443,11 @@ pub(super) fn verify(conn: &Connection, keys: &Keys) -> Result<()> {
     Ok(())
 }
 
-fn load(conn: &Connection, keys: &Keys, id: VariableId) -> Result<(Variable, Option<DeletionId>)> {
+pub(crate) fn load(
+    conn: &Connection,
+    keys: &Keys,
+    id: VariableId,
+) -> Result<(Variable, Option<DeletionId>)> {
     conn.query_row(
         &format!("SELECT {COLUMNS} FROM variable WHERE id = ?1"),
         [id],
@@ -422,16 +563,32 @@ fn save(
 
 /// Adds the current value of a variable to its history.
 fn archive(tx: &Connection, keys: &Keys, variable: &Variable) -> Result<()> {
+    archive_value(tx, keys, variable.id, &variable.data.value)
+}
+
+/// Adds a value to the history of a variable, as its newest one. The clock of another device may be
+/// ahead, and restoring a deleted variable depends on which value is the last.
+pub(crate) fn archive_value(
+    tx: &Connection,
+    keys: &Keys,
+    variable_id: VariableId,
+    value: &SecretString,
+) -> Result<()> {
     let id = VersionId::generate()?;
-    let changed_at = now_ms();
+    let last: Option<i64> = tx.query_row(
+        "SELECT max(changed_at) FROM variable_version WHERE variable_id = ?1",
+        [variable_id],
+        |row| row.get(0),
+    )?;
+    let changed_at = now_ms().max(last.map_or(i64::MIN, |last| last.saturating_add(1)));
     let payload = keys.seal(
-        &version_aad(id, variable.id, changed_at),
-        [Some(variable.data.value.expose_secret().as_bytes())],
+        &version_aad(id, variable_id, changed_at),
+        [Some(value.expose_secret().as_bytes())],
     )?;
     tx.execute(
         "INSERT INTO variable_version (id, variable_id, payload, changed_at)
          VALUES (?1, ?2, ?3, ?4)",
-        params![id, variable.id, payload, changed_at],
+        params![id, variable_id, payload, changed_at],
     )?;
     Ok(())
 }
@@ -464,7 +621,7 @@ fn open_version(
 fn history(conn: &Connection, keys: &Keys, id: VariableId) -> Result<Vec<VariableVersion>> {
     let mut statement = conn.prepare(
         "SELECT id, payload, changed_at FROM variable_version
-         WHERE variable_id = ?1 ORDER BY rowid DESC",
+         WHERE variable_id = ?1 ORDER BY changed_at DESC, rowid DESC",
     )?;
     let rows = statement.query_map([id], |row| {
         Ok((row.get(0)?, row.get::<_, Vec<u8>>(1)?, row.get(2)?))

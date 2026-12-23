@@ -12,9 +12,11 @@ mod backup;
 mod codec;
 mod error;
 mod id;
+mod link;
 mod repo;
 mod schema;
 mod seal;
+mod sync;
 mod vault;
 
 pub use error::{Error, Result, UnlockError};
@@ -26,6 +28,12 @@ pub use repo::location::{Location, Locations};
 pub use repo::project::{Delivery, Project, ProjectData, Projects};
 pub use repo::scan_root::{ScanRoot, ScanRoots};
 pub use repo::variable::{DeletedVariable, Variable, VariableData, VariableVersion, Variables};
+#[cfg(fuzzing)]
+pub use sync::fuzz_link;
+pub use sync::{
+    Account, Batch, Distrust, Incoming, Limits, OutRecord, Overview, Page, ProjectSync, RawLink,
+    RawRecord, Received, Session, SyncConflict,
+};
 #[cfg(fuzzing)]
 pub use vault::fuzz_backup;
 pub use vault::{LockedVault, OldKey, Vault};

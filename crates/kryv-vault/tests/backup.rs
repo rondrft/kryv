@@ -219,7 +219,11 @@ fn vaults_from_before_delivery_modes_still_open() {
     drop(vault);
     // A project with the default mode is stored exactly as before the mode existed.
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.pragma_update(None, "user_version", 1).unwrap();
+    conn.execute_batch(
+        "DROP TABLE sync_account; DROP TABLE sync_state; DROP TABLE sync_conflict;
+         PRAGMA user_version = 1",
+    )
+    .unwrap();
     drop(conn);
 
     let mut vault = LockedVault::open(&path).unwrap().unlock(&password).unwrap();
