@@ -16,6 +16,12 @@ it when you set it.
 | `pnpm tauri dev`, in `ui` | Runs the application and reloads it on changes. It opens the default vault unless `KRYV_HOME` is set. |
 | `pnpm tauri build`, in `ui` | `target/release/kryv-app.exe` and `kryv.exe`, and their installer in `target/release/bundle/nsis` |
 
+### Nothing about the computer that builds
+
+Rust writes the path of each source file into the program, for the messages of a panic. `pnpm tauri build`
+replaces the folders of the repository, of cargo and of the toolchain with `/kryv`, `/cargo` and `/rust`.
+`cargo build --release` alone does not, so do not publish its result.
+
 ## Installer
 
 The installer is in `app/installer`. Its images come from the logo of the application; after changing
