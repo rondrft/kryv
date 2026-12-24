@@ -19,8 +19,17 @@ it when you set it.
 ### Nothing about the computer that builds
 
 Rust writes the path of each source file into the program, for the messages of a panic. `pnpm tauri build`
-replaces the folders of the repository, of cargo and of the toolchain with `/kryv`, `/cargo` and `/rust`.
-`cargo build --release` alone does not, so do not publish its result.
+replaces the folders of the repository, of cargo and of the toolchain with `/kryv`, `/cargo` and `/rust`,
+and then searches both programs and everything inside the installer. The build fails if it finds one of
+those folders, any home folder, or a word that you add to the settings of your clone:
+
+```sh
+git config --add kryv.forbiddenWord WORD
+```
+
+With such a word, it also refuses to build in a folder whose path has it. `node scripts/tauri.mjs --scan
+FOLDER`, in `ui`, searches a `target/release` that is already built. `cargo build --release` alone does
+none of this, so do not publish its result.
 
 ## Installer
 
