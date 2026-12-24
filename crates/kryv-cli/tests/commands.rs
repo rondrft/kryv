@@ -6,7 +6,8 @@ mod browser;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -58,7 +59,7 @@ impl SecretStore for MemoryStore {
 struct User {
     secrets: VecDeque<String>,
     answer: Option<bool>,
-    /// Numeric id and name in the simulated provider.
+    /// Numeric id and name in the simulated provider. Without one, the user refuses to sign in.
     account: String,
     is_screen: bool,
     output: String,
@@ -94,13 +95,32 @@ impl Terminal for User {
 
     fn browse(&mut self, url: &str) -> io::Result<()> {
         let (url, user) = (url.to_owned(), self.account.clone());
-        std::thread::spawn(move || browser::sign_in(&url, &user));
+        if user.is_empty() {
+            std::thread::spawn(move || refuse(&url));
+        } else {
+            std::thread::spawn(move || browser::sign_in(&url, &user));
+        }
         Ok(())
     }
 
     fn confirm(&mut self, _question: &str) -> io::Result<Option<bool>> {
         Ok(self.answer)
     }
+}
+
+/// Goes back to the program at once, as the server does when the user refuses.
+fn refuse(url: &str) {
+    let value = |name: &str| {
+        let start = url.find(name).unwrap() + name.len();
+        url[start..].split('&').next().unwrap()
+    };
+    let mut stream = TcpStream::connect(format!("127.0.0.1:{}", value("&port="))).unwrap();
+    let state = value("&state=");
+    write!(
+        stream,
+        "GET /callback?state={state}&error=refused HTTP/1.1\r\n\r\n"
+    )
+    .unwrap();
 }
 
 struct Setup {
@@ -789,6 +809,20 @@ fn account_commands_explain_what_is_missing() {
     assert_eq!(setup.ok(&["account", "conflicts"]), "No conflicts.\n");
     setup.ok(&["lock"]);
     setup.fails(&["login", "--server", "https://sync.example"], 3);
+}
+
+#[test]
+fn the_address_to_sign_in_has_a_clean_line() {
+    let mut setup = Setup::new();
+    // Nothing answers there, and nothing asks: the browser goes back at once.
+    setup.run_in("shop", &["login", "--server", "http://localhost:9"]);
+    let output = &setup.user.output;
+    let start = "  http://localhost:9/v1/auth/start?";
+    assert!(
+        output.lines().any(|line| line.starts_with(start)),
+        "{output}"
+    );
+    assert!(!output.contains('\u{fffd}'), "{output}");
 }
 
 /// The whole life of an account, with two computers. See `server.rs` in kryv-core.

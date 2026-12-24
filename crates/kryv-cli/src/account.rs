@@ -85,12 +85,7 @@ impl Context<'_> {
     /// Waits for the user in the browser, and makes room for this computer if there is none.
     fn finish_in_browser(&mut self, mut sign_in: SignIn) -> Result<Access> {
         let url = sign_in.url().to_owned();
-        self.say(
-            "Continue in your browser. If it does not open, go to this page in this computer:",
-        );
-        self.say(&format!("\n  {url}\n"));
-        // The address is already on the screen.
-        let _ = self.terminal.browse(&url);
+        self.browse(&url, " in this computer");
         sign_in.wait(&Cancel::default())?;
         match sign_in.finish(None) {
             Err(Error::Sync(SyncError::TooManyDevices { most, devices })) => {
@@ -99,6 +94,18 @@ impl Context<'_> {
             }
             result => Ok(result?),
         }
+    }
+
+    /// Opens a page. Its address has a line of its own, to copy it if the browser does not open.
+    fn browse(&mut self, url: &str, hint: &str) {
+        self.say(&format!(
+            "Continue in your browser. If it does not open, go to this page{hint}:"
+        ));
+        self.say("");
+        self.say(&format!("  {url}"));
+        self.say("");
+        // The address is already on the screen.
+        let _ = self.terminal.browse(url);
     }
 
     fn choose_device(&mut self, most: u32, mut devices: Vec<Device>) -> Result<[u8; 16]> {
@@ -546,12 +553,7 @@ impl Context<'_> {
                 let page = self.with_recent_sign_in(workspace, method, |context, workspace| {
                     context.kryv.add_passkey(workspace, &name)
                 })?;
-                self.say(&format!(
-                    "Continue in your browser. If it does not open, go to this page, which works \
-                     once:\n\n  {page}\n"
-                ));
-                // The address is already on the screen.
-                let _ = self.terminal.browse(&page);
+                self.browse(&page, ", which works once");
             }
             SignInCommand::RemovePasskey { passkey, method } => {
                 let wanted = passkey.to_lowercase();
