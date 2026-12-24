@@ -70,6 +70,10 @@ fn main() {
         // LOAD_LIBRARY_SEARCH_SYSTEM32, for the DLLs that load before `main` can restrict the
         // search.
         println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+        if std::env::var("PROFILE").is_ok_and(|profile| profile == "release") {
+            // Even with `strip`, the program would name the file with its debug symbols.
+            println!("cargo:rustc-link-arg-bins=/DEBUG:NONE");
+        }
     }
     let manifest = AppManifest::new().commands(COMMANDS);
     // Tauri would link the Universal CRT dynamically; `+crt-static` in `.cargo/config.toml` links
