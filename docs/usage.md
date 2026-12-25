@@ -198,8 +198,8 @@ chooses how: `github`, `passkey` or `recovery-code`. `KRYV_SERVER` saves writing
 
 ## Output for other programs
 
-In a terminal, long lines break between words at its width. Values, keys, addresses and paths stay whole, so
-that they can be copied. Another program gets every line whole, as UTF-8. Windows PowerShell 5.1 reads it with the code
+In a terminal, long lines break between words at its width. Values, keys, addresses and paths without
+spaces stay whole, so that they can be copied. Another program gets every line whole, as UTF-8. Windows PowerShell 5.1 reads it with the code
 page of the console; run `[Console]::OutputEncoding = [Text.Encoding]::UTF8` before if a name has other
 letters than English ones. The output has no colors, so `NO_COLOR` changes nothing.
 
