@@ -9,9 +9,11 @@ use windows_sys::Win32::Graphics::Dwm::{
 };
 use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GUI_INMOVESIZE, GUITHREADINFO, GetGUIThreadInfo, HCBT_ACTIVATE, HHOOK,
-    IsIconic, IsZoomed, SetWindowsHookExW, UnhookWindowsHookEx, WH_CBT,
+    IsIconic, IsZoomed, SM_CXFRAME, SM_CXPADDEDBORDER, SetWindowsHookExW, USER_DEFAULT_SCREEN_DPI,
+    UnhookWindowsHookEx, WH_CBT,
 };
 
 struct Pending {
@@ -79,6 +81,15 @@ pub fn window_shape(window: WindowHandle<'_>) -> Option<WindowShape> {
         (_, true) => WindowShape::Maximized,
         _ => WindowShape::Normal,
     })
+}
+
+/// Width of the invisible border on the sides of a window that can be resized, for a scale of the
+/// screen. The system rounds each part of it in its own way.
+pub fn side_border(scale: f64) -> i32 {
+    let dpi = (scale * f64::from(USER_DEFAULT_SCREEN_DPI)).round() as u32;
+    // SAFETY: takes numbers and only reads the metrics of the system.
+    let part = |metric| unsafe { GetSystemMetricsForDpi(metric, dpi) };
+    part(SM_CXFRAME) + part(SM_CXPADDEDBORDER)
 }
 
 /// Whether the user is moving or resizing a window of this thread.

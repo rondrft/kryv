@@ -143,7 +143,8 @@ function Send-Key([string] $keys) {
     $null = [Display]::SetForegroundWindow((Get-Handle))
     Start-Sleep -Milliseconds 200
     [Windows.Forms.SendKeys]::SendWait($keys)
-    Start-Sleep -Milliseconds 400
+    # A dialog gives the focus back after it closes.
+    Start-Sleep -Seconds 1
 }
 
 function Assert-Window([string] $when) {
@@ -256,6 +257,9 @@ function Test-FirstRun {
     Invoke-Kryv "$program\bin\kryv.exe" 'lock'
 }
 
+# A step that failed closed it.
+function Assert-Open { if (-not (Get-App)) { Start-Kryv 'Unlock' } }
+
 function Restart-Kryv { Close-App; Start-Kryv 'Unlock' }
 
 function Test-Window {
@@ -269,10 +273,13 @@ function Test-Window {
         $before = "$([Display]::Frame((Get-Handle)))"
         Restart-Kryv
         Start-Sleep 1
+        Restart-Kryv
+        Start-Sleep 1
         Assert ("$([Display]::Frame((Get-Handle)))" -eq $before) "it was at $before, and now at $([Display]::Frame((Get-Handle)))"
         $before
     }
     Test-Step 'it comes back maximized, and restores to its size' {
+        Assert-Open
         $before = "$([Display]::Frame((Get-Handle)))"
         $null = [Display]::ShowWindow((Get-Handle), 3)
         Start-Sleep 1
@@ -298,6 +305,7 @@ function Test-Window {
     $form = New-Object Windows.Forms.Form
     $null = $form.Handle
     Test-Step 'it leaves room for a bar on any edge' {
+        Assert-Open
         foreach ($edge in 0, 1, 2, 3) {
             [Display]::Dock($form.Handle, $edge, 300, $first.Right, [Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)
             Start-Sleep 2
@@ -312,7 +320,9 @@ function Test-Window {
             Start-Sleep 1
         }
     }
+    [Display]::Undock($form.Handle)
     Test-Step 'the screen and the scale change under it' {
+        Assert-Open
         $handle = Get-Handle
         $null = [Display]::SetWindowPos($handle, 0, $first.Right - 1700, $first.Bottom - 1100, 1700, 1100, 0x14)
         foreach ($next in '1024x768@100', '3840x2160@200', '3840x2160@175', '3840x2160@125', '1920x1080@150', '1366x768@100') {

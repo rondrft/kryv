@@ -2,7 +2,8 @@ use std::thread;
 use std::time::Duration;
 
 use kryv_platform::{
-    WindowShape, before_first_window, is_being_moved, show_through, watch_user_key, window_shape,
+    WindowShape, before_first_window, is_being_moved, show_through, side_border, watch_user_key,
+    window_shape,
 };
 use raw_window_handle::HasWindowHandle;
 use tauri::image::Image;
@@ -31,11 +32,10 @@ const TRAY: &str = "main";
 /// Registry key with the colors that the user chose for the system.
 const PERSONALIZATION: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
+const WINDOWS_11: u32 = 22_000;
+
 /// First Windows 11 build with documented window materials.
 const MATERIALS_BUILD: u32 = 22_523;
-
-/// Invisible border that Windows adds to the sides of the window, in logical pixels.
-const BORDER: f64 = 8.0;
 
 /// How long Windows takes to rearrange everything after the screens change.
 const REARRANGING: Duration = Duration::from_millis(400);
@@ -61,12 +61,13 @@ pub fn open<R: Runtime>(app: &TauriApp<R>, appearance: Appearance) -> tauri::Res
     let areas = areas(app.handle());
     let memory = app.state::<WindowMemory>();
     if let Some((bounds, scale, is_maximized)) = first_bounds(memory.last(), &areas) {
-        // Tauri wants the corner of the invisible border.
-        let border = (BORDER * scale).round() as i32;
+        // Tauri wants the corner of the border. One pixel of difference would move the window a bit
+        // more each time that it opens.
+        let (left, top) = (side_border(scale), top_line(scale));
         builder = builder
             .position(
-                f64::from(bounds.x - border) / scale,
-                f64::from(bounds.y) / scale,
+                f64::from(bounds.x - left) / scale,
+                f64::from(bounds.y - top) / scale,
             )
             .inner_size(
                 f64::from(bounds.width) / scale,
@@ -93,6 +94,16 @@ pub fn open<R: Runtime>(app: &TauriApp<R>, appearance: Appearance) -> tauri::Res
     Ok(())
 }
 
+/// Width of the line that Windows 11 draws around the window. The windowing library keeps it out of
+/// the page.
+fn top_line(scale: f64) -> i32 {
+    if OsVersion::current().build >= WINDOWS_11 {
+        scale.round() as i32
+    } else {
+        0
+    }
+}
+
 /// Bounds for the window that is about to open, their scale and whether to maximize it.
 fn first_bounds(saved: Option<Placement>, areas: &[Area]) -> Option<(Bounds, f64, bool)> {
     let is_maximized = saved.is_some_and(|saved| saved.is_maximized);
@@ -113,8 +124,7 @@ fn areas<R: Runtime>(app: &AppHandle<R>) -> Vec<Area> {
         let free = monitor.work_area();
         let scale = monitor.scale_factor();
         Area {
-            // Windows draws a thin line around the window, outside of its size.
-            bounds: bounds(free.position, free.size).inset(scale.ceil() as i32),
+            bounds: bounds(free.position, free.size).inset(top_line(scale)),
             scale,
         }
     };
