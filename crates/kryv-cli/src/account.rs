@@ -4,9 +4,9 @@ use std::env;
 use std::path::Path;
 
 use kryv_core::{
-    Access, AccountProof, AccountStatus, Cancel, Device, Error, Limit, NextStep, Plan, ProjectSync,
-    Provider, RecoveryKey, SecretKey, SignIn, SyncError, SyncReport, Workspace, check_recovery_kit,
-    save_recovery_kit,
+    Access, AccountProof, AccountStatus, Cancel, Device, Error, KeyChange, Limit, NextStep, Plan,
+    ProjectSync, Provider, RecoveryKey, SecretKey, SignIn, SyncError, SyncReport, Workspace,
+    check_recovery_kit, save_recovery_kit,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
@@ -170,15 +170,7 @@ impl Context<'_> {
              Without it, nobody who gets the copy of the server can even try passwords. It is not \
              shown again.",
         );
-        if let Some(kit) = kit {
-            let path = self.folder.join(kit);
-            save_recovery_kit(&path, server, login, key)?;
-            self.say(&format!(
-                "Recovery kit saved to {}. Print it or keep it somewhere else, and delete it from \
-                 this computer.",
-                path.display()
-            ));
-        }
+        self.save_kit(server, login, key, kit)?;
         let question = "Have you saved the Secret Key outside this computer?";
         if self.terminal.confirm(question).map_err(Failure::Console)? == Some(true) {
             self.kryv.open()?.secret_key_saved(key)?;
@@ -188,6 +180,106 @@ impl Context<'_> {
                  `kryv account secret-key` while you still have this computer.",
             );
         }
+        Ok(())
+    }
+
+    fn save_kit(
+        &mut self,
+        server: &str,
+        login: &str,
+        key: &SecretString,
+        kit: Option<&Path>,
+    ) -> Result<()> {
+        if let Some(kit) = kit {
+            let path = self.folder.join(kit);
+            save_recovery_kit(&path, server, login, key)?;
+            self.say(&format!(
+                "Recovery kit saved to {}. Print it or keep it somewhere else, and delete it from \
+                 this computer.",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
+
+    /// Continues from wherever the change of the vault key is.
+    fn new_key(
+        &mut self,
+        workspace: &mut Workspace,
+        is_without_secret_key: bool,
+        kit: Option<&Path>,
+        method: Method,
+    ) -> Result<()> {
+        let status = workspace.account_status()?.ok_or(Error::NotSignedIn)?;
+        if status.is_key_changed && status.key_change != Some(KeyChange::Sent) {
+            return self.accept_key(workspace, is_without_secret_key);
+        }
+        if matches!(status.key_change, None | Some(KeyChange::Prepared)) {
+            self.check_kit(kit)?;
+            self.terminal.print(
+                "Everything will be encrypted again with a new key. A computer that you removed keeps \
+                 what it had, and cannot read anything that comes later. Your password stays the same. \
+                 Your other computers will ask for it once, with the new Secret Key.",
+            );
+            let password = self.ask("Master password: ")?;
+            let secrets = self.kryv.prepare_new_key(workspace, &password)?;
+            self.terminal.print("\nYour new Secret Key is:\n");
+            self.terminal.verbatim(secrets.secret_key.expose_secret());
+            self.terminal.print("\nYour new recovery key is:\n");
+            self.terminal.verbatim(secrets.recovery_key.expose_secret());
+            self.terminal.print(
+                "\nThey take the place of the ones that you have when the change ends. Backups made \
+                 before keep opening with the previous recovery key.",
+            );
+            self.save_kit(&status.server, &status.login, &secrets.secret_key, kit)?;
+            let question = "Have you saved both outside this computer?";
+            if self.terminal.confirm(question).map_err(Failure::Console)? != Some(true) {
+                self.terminal.print(
+                    "Nothing has changed. Run `kryv account new-key` to see them again and continue, \
+                     or `kryv account new-key --cancel` to forget them.",
+                );
+                return Ok(());
+            }
+            self.kryv.new_key_saved(workspace)?;
+        }
+        let report = self.with_recent_sign_in(workspace, method, |context, workspace| {
+            context.kryv.finish_new_key(workspace)
+        })?;
+        self.terminal.print(
+            "The key was changed. Use the new Secret Key and the new recovery key from now on. In each \
+             of your other computers, run `kryv account new-key`. A backup made now is the first one \
+             that opens with the new recovery key.",
+        );
+        self.describe_sync(&report);
+        Ok(())
+    }
+
+    /// Receives the key that another computer put in the account.
+    fn accept_key(&mut self, workspace: &mut Workspace, is_without_secret_key: bool) -> Result<()> {
+        self.terminal.print(
+            "Another computer changed the key of the account. If it was not you, stop: somebody else \
+             may be using your account.",
+        );
+        let password = self.ask("Master password of the account: ")?;
+        let secret_key = match is_without_secret_key {
+            true => None,
+            false => {
+                let text = self.ask("New Secret Key: ")?;
+                let key = SecretKey::parse(text.expose_secret());
+                Some(key.map_err(|_| Error::WrongAccountSecret)?)
+            }
+        };
+        let report = self.kryv.accept_new_key(
+            workspace,
+            &password,
+            secret_key.as_ref(),
+            is_without_secret_key,
+        )?;
+        self.terminal.print(
+            "This computer has the new key. Its vault opens with the password of the account and with \
+             the new recovery key.",
+        );
+        self.describe_sync(&report);
         Ok(())
     }
 
@@ -327,6 +419,34 @@ impl Context<'_> {
         }
     }
 
+    fn note_rotation_due(&mut self) {
+        self.note(
+            "A computer that was removed still has the key of the vault. So that it cannot read \
+             anything new, not even with a copy of the server, change it with `kryv account new-key`.",
+        );
+    }
+
+    /// Says what is left to do about the vault key.
+    fn note_key(&mut self, status: &AccountStatus) {
+        if status.key_change == Some(KeyChange::Sent) {
+            self.note(
+                "The change of the key was cut before the server answered. `kryv sync` continues it.",
+            );
+        } else if status.is_key_changed {
+            self.note(
+                "Another computer changed the key of the account. To go on synchronizing, run `kryv \
+                 account new-key`, with your password and the new Secret Key.",
+            );
+        } else if status.key_change.is_some() {
+            self.note(
+                "A change of the key has not ended. Continue it with `kryv account new-key`, or forget \
+                 it with `kryv account new-key --cancel`.",
+            );
+        } else if status.is_rotation_due {
+            self.note_rotation_due();
+        }
+    }
+
     fn note_password_elsewhere(&mut self) {
         self.note(
             "Another computer changed the password or the Secret Key of the account first. The new \
@@ -337,6 +457,7 @@ impl Context<'_> {
     }
 
     fn warn_about(&mut self, status: &AccountStatus) {
+        self.note_key(status);
         for (project, what) in &status.too_large {
             self.note(&format!(
                 "{what} in {project} is too large to synchronize, so it stays only in this computer."
@@ -408,6 +529,7 @@ impl Context<'_> {
                      codes.",
                     device.name
                 ));
+                self.note_rotation_due();
             }
         }
         Ok(())
@@ -469,6 +591,23 @@ impl Context<'_> {
                     ),
                 }
             }
+            AccountCommand::NewKey { cancel: true, .. } => {
+                let status = workspace.account_status()?.ok_or(Error::NotSignedIn)?;
+                if status.key_change.is_none() {
+                    return Err(Failure::Usage("there is no change of the key to cancel"));
+                }
+                self.kryv.cancel_new_key(&mut workspace)?;
+                self.terminal.print(
+                    "Nothing has changed. The new Secret Key and the new recovery key are not valid, \
+                     so throw them away and keep the ones that you had.",
+                );
+            }
+            AccountCommand::NewKey {
+                no_secret_key,
+                kit,
+                method,
+                ..
+            } => self.new_key(&mut workspace, no_secret_key, kit.as_deref(), method)?,
             AccountCommand::Include { project } => {
                 let project = workspace.find_project(&project)?;
                 workspace.set_project_synced(project.id, true)?;
@@ -724,6 +863,13 @@ fn status_json(status: &AccountStatus) -> Value {
         "secretKey": status.has_secret_key,
         "secretKeyUnsaved": status.is_key_unsaved,
         "passwordChangedElsewhere": status.is_password_elsewhere,
+        "keyChangedElsewhere": status.is_key_changed,
+        "keyChangeDue": status.is_rotation_due,
+        "keyChange": status.key_change.map(|change| match change {
+            KeyChange::Prepared => "prepared",
+            KeyChange::Saved => "saved",
+            KeyChange::Sent => "sent",
+        }),
         "plan": plan_name(status.entitlements.plan),
         "limits": {
             "projects": limit(status.entitlements.projects),

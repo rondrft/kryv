@@ -185,7 +185,12 @@ kryv sync
   computers that have it; `include` sends it again. The plan limits how many the server keeps, never how many
   are in the vault.
 - **Computers.** `kryv devices` lists them and `kryv devices remove NAME` revokes one. It loses access at
-  once but keeps what it had, so change the values that it could read.
+  once but keeps what it had, so change the values that it could read. Then run `kryv account new-key`.
+- **Changing the key.** `kryv account new-key` encrypts everything again with another key, so a computer that was
+  removed cannot read anything new, not even with a copy of the server. It shows a new Secret Key and a new
+  recovery key, and changes nothing until you say that you saved both; `--cancel` forgets them. If it is cut, the
+  same command or `kryv sync` continues. Each of the other computers runs it once, with the master password and
+  the new Secret Key. The backups that you already had open with the previous recovery key.
 - **Password.** Changing it on one computer also changes the one that a new computer needs. The other
   computers keep theirs.
 - **Ways to sign in.** `kryv account sign-in` lists them, and adds passkeys and recovery codes. These codes

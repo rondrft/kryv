@@ -302,6 +302,22 @@ pub enum AccountCommand {
         #[arg(long, value_name = "FILE")]
         kit: Option<PathBuf>,
     },
+    /// Change the key that encrypts everything, so a computer that was removed reads nothing new. Also
+    /// continues a change that was cut, and accepts the one that another computer made
+    NewKey {
+        /// Forget a change that has not reached the server
+        #[arg(long, conflicts_with_all = ["kit", "no_secret_key"])]
+        cancel: bool,
+        /// Accept a key without a Secret Key, if you know that the account has none
+        #[arg(long)]
+        no_secret_key: bool,
+        /// Save the new Secret Key to this file, NOT encrypted
+        #[arg(long, value_name = "FILE")]
+        kit: Option<PathBuf>,
+        /// How to prove who you are, if the server asks
+        #[arg(long = "with", value_enum, default_value_t = Method::Github)]
+        method: Method,
+    },
     /// Synchronize a project that was excluded
     Include {
         /// Name of the project, or the start of its id

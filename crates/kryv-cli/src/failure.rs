@@ -67,8 +67,10 @@ impl Failure {
                 SyncError::SessionEnded
                 | SyncError::Revoked
                 | SyncError::SignInAgain
-                | SyncError::NotSignedIn,
+                | SyncError::NotSignedIn
+                | SyncError::Rotated,
             )
+            | Error::Vault(VaultError::KeyChanged)
             | Error::Vault(VaultError::InvalidCredentials) => code::CREDENTIALS,
             Error::NoVault
             | Error::EmptyAccount
@@ -155,6 +157,14 @@ fn hint(error: &Error) -> Option<String> {
         Error::NoVault => "create one with `kryv init`, or restore a backup with `kryv import`",
         Error::VaultExists => "to replace it with a backup, use `kryv import --replace`",
         Error::Locked | Error::SessionExpired => "unlock it with `kryv unlock`",
+        Error::Vault(VaultError::KeyChanged) => "unlock it with `kryv unlock`, and try again",
+        Error::Vault(VaultError::RotationPending) => {
+            "continue it with `kryv account new-key`, or forget it with `kryv account new-key --cancel`"
+        }
+        Error::Sync(SyncError::Rotated) => {
+            "run `kryv account new-key`, with your password and the new Secret Key. If you did not \
+             change it, somebody else may be using your account"
+        }
         Error::Vault(VaultError::UnsupportedVersion) => "update Kryv to open it",
         Error::Vault(VaultError::NotAVault) => {
             "if it is `vault.db`, put your vault back or replace it with `kryv import --replace`"

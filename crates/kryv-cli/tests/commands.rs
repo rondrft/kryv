@@ -825,6 +825,11 @@ fn the_address_to_sign_in_has_a_clean_line() {
     assert!(!output.contains('\u{fffd}'), "{output}");
 }
 
+fn new_secret_key(output: &str) -> String {
+    let (_, rest) = output.split_once("Your new Secret Key is:").unwrap();
+    rest.split_whitespace().next().unwrap().to_owned()
+}
+
 /// The whole life of an account, with two computers. See `server.rs` in kryv-core.
 #[test]
 #[ignore = "needs a server"]
@@ -897,9 +902,42 @@ fn an_account_is_used_from_two_computers() {
         .find(|it| it["current"] == false);
     let other = other.unwrap()["id"].as_str().unwrap();
     one.ok(&["devices", "remove", &other[..8], "--yes"]);
+    assert!(
+        one.user.errors.contains("kryv account new-key"),
+        "{}",
+        one.user.errors
+    );
     let errors = two.fails(&["sync"], 3);
     assert!(errors.contains("removed from the account"), "{errors}");
-    two.ok(&["login"]);
+
+    // Without saying that the secrets are saved, nothing changes.
+    one.user.answer = Some(false);
+    one.types(&[PASSWORD]);
+    let output = one.ok(&["account", "new-key"]);
+    assert!(output.contains("Nothing has changed"), "{output}");
+    let first = new_secret_key(&output);
+    one.ok(&["account", "new-key", "--cancel"]);
+    one.fails(&["account", "new-key", "--cancel"], 2);
+    one.user.answer = Some(true);
+    one.types(&[PASSWORD]);
+    let output = one.ok(&["account", "new-key"]);
+    assert!(output.contains("The key was changed"), "{output}");
+    let secret_key = new_secret_key(&output);
+    assert_ne!(first, secret_key);
+    one.write(".env", "KEY=fake-3\n");
+    one.ok(&["push", "--yes"]);
+    one.ok(&["sync"]);
+
+    let errors = two.fails(&["login"], 3);
+    assert!(errors.contains("kryv account new-key"), "{errors}");
+    two.types(&[PASSWORD, &first]);
+    two.fails(&["account", "new-key"], 3);
+    two.types(&[PASSWORD, &secret_key]);
+    let output = two.ok(&["account", "new-key"]);
+    assert!(!output.contains(&secret_key), "{output}");
+    two.ok(&["sync"]);
+    two.ok(&["pull", "--force"]);
+    assert_eq!(two.read(".env"), "KEY=fake-3\n");
 
     let output = one.ok(&["account", "sign-in", "recovery-codes"]);
     let codes = output.lines().filter(|line| line.contains('-'));
