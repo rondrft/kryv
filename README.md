@@ -55,10 +55,11 @@ pnpm install --frozen-lockfile
 pnpm tauri build
 ```
 
-This creates the Windows installer in `target/release/bundle/nsis`. It is not signed, needs no
-administrator rights, and downloads WebView2 from Microsoft if Windows lacks it. It installs the desktop
-application and the `kryv` command, and adds the folder of the command to the `PATH` of the user unless
-"Add kryv to PATH" is unticked. Open a new terminal afterwards.
+This creates the Windows installer in `target/release/bundle/nsis`. It is only signed if you
+[give it a certificate](docs/signing.md). It needs no administrator rights, and downloads WebView2 from
+Microsoft if Windows lacks it. It installs the desktop application and the `kryv` command, and adds the
+folder of the command to the `PATH` of the user unless "Add kryv to PATH" is unticked. Open a new terminal
+afterwards.
 
 **Command-line tool only**
 
