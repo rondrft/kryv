@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { Draft } from "../lib/draft.svelte";
+  import { secret } from "../lib/shield";
   import { vault } from "../lib/vault.svelte";
 
   interface Props {
@@ -70,6 +71,7 @@
       oninput={({ currentTarget }) => draft.input(currentTarget.value)}
       onkeydown={keydown}
       {@attach start}
+      {@attach secret}
     ></textarea>
   {:else}
     <p class="input masked">

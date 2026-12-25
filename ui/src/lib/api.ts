@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
+import { invokeSecret } from "./shield";
+
 export type Proof =
   | { kind: "password" | "recovery"; secret: string }
   | { kind: "recentRecovery" };
@@ -283,7 +285,7 @@ export const api = {
   setAppearance: (appearance: Appearance) => invoke<void>("set_appearance", { appearance }),
   vaultState: () => invoke<VaultState>("vault_state"),
   passwordStrength: (password: string) => invoke<Strength>("password_strength", { password }),
-  createVault: (password: string) => invoke<string>("create_vault", { password }),
+  createVault: (password: string) => invokeSecret<string>("create_vault", { password }),
   unlock: (proof: Proof) => invoke<void>("unlock", { proof }),
   lock: () => invoke<void>("lock"),
   touch: () => invoke<number>("touch"),
@@ -310,10 +312,10 @@ export const api = {
   deleteVariable: (variable: string, rev: number) =>
     invoke<void>("delete_variable", { variable, rev }),
   undoEdit: (project: string) => invoke<void>("undo_edit", { project }),
-  revealValue: (variable: string) => invoke<string>("reveal_value", { variable }),
+  revealValue: (variable: string) => invokeSecret<string>("reveal_value", { variable }),
   variableHistory: (variable: string) => invoke<Version[]>("variable_history", { variable }),
   revealVersion: (variable: string, version: string) =>
-    invoke<string>("reveal_version", { variable, version }),
+    invokeSecret<string>("reveal_version", { variable, version }),
   /** Whether the value was another one. */
   restoreVersion: (variable: string, rev: number, version: string) =>
     invoke<boolean>("restore_version", { variable, rev, version }),
@@ -336,6 +338,9 @@ export const api = {
   loadProjects: (choices: [string, number][]) => invoke<Loaded[]>("load_projects", { choices }),
   exportBackup: () => invoke<boolean>("export_backup"),
 
+  hidesSecrets: () => invoke<boolean>("hides_secrets"),
+  setHidesSecrets: (isOn: boolean) => invoke<void>("set_hides_secrets", { isOn }),
+
   /** Does not use the network. */
   updates: () => invoke<Updates>("updates"),
   checkUpdates: () => invoke<void>("check_updates"),
@@ -352,19 +357,19 @@ export const api = {
   replaceDevice: (device: string) => invoke<Next>("replace_device", { device }),
   /** Returns the Secret Key, if it uses one. */
   turnOnSync: (password: string, usesSecretKey: boolean) =>
-    invoke<string | null>("turn_on_sync", { password, usesSecretKey }),
+    invokeSecret<string | null>("turn_on_sync", { password, usesSecretKey }),
   joinAccount: (proof: JoinProof, replace: boolean) =>
-    invoke<{ previous: string | null; secretKey: string | null }>("join_account", {
+    invokeSecret<{ previous: string | null; secretKey: string | null }>("join_account", {
       proof,
       replace,
     }),
   saveKit: () => invoke<boolean>("save_kit"),
   forgetNewKey: () => invoke<void>("forget_new_key"),
   changeSecretKey: (password: string, isUsed: boolean) =>
-    invoke<string | null>("change_secret_key", { password, isUsed }),
+    invokeSecret<string | null>("change_secret_key", { password, isUsed }),
   /** Changes nothing until the user confirms that both are saved. */
   prepareNewKey: (password: string) =>
-    invoke<{ secretKey: string; recoveryKey: string }>("prepare_new_key", { password }),
+    invokeSecret<{ secretKey: string; recoveryKey: string }>("prepare_new_key", { password }),
   confirmNewKey: () => invoke<void>("confirm_new_key"),
   cancelNewKey: () => invoke<void>("cancel_new_key"),
   finishNewKey: () => invoke<void>("finish_new_key"),
@@ -378,7 +383,7 @@ export const api = {
   addPasskey: (name: string) => invoke<void>("add_passkey", { name }),
   removePasskey: (passkey: string) => invoke<void>("remove_passkey", { passkey }),
   /** They are not shown again. */
-  createRecoveryCodes: () => invoke<string[]>("create_recovery_codes"),
+  createRecoveryCodes: () => invokeSecret<string[]>("create_recovery_codes"),
   disconnectGithub: () => invoke<void>("disconnect_github"),
   /** Whether the server knows. */
   signOut: () => invoke<boolean>("sign_out"),
@@ -387,7 +392,7 @@ export const api = {
     invoke<void>("set_synchronized", { project, isSynced }),
   conflicts: () => invoke<Conflict[]>("conflicts"),
   revealConflict: (variable: string, isMine: boolean) =>
-    invoke<string>("reveal_conflict", { variable, isMine }),
+    invokeSecret<string>("reveal_conflict", { variable, isMine }),
   resolveConflict: (variable: string, keepMine: boolean) =>
     invoke<void>("resolve_conflict", { variable, keepMine }),
 };

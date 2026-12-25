@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { secret } from "../lib/shield";
+
   interface Props {
     label: string;
     placeholder: string;
@@ -39,6 +41,7 @@
       {oninput}
       bind:value
       {@attach start}
+      {@attach isVisible && secret}
     />
     {#if reveal}
       <button type="button" aria-pressed={isVisible} onclick={() => (isVisible = !isVisible)}>

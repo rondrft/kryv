@@ -169,3 +169,51 @@ fn files_that_others_can_open_are_told_apart() {
     assert!(!kryv_platform::is_private(&private).unwrap());
     assert!(kryv_platform::is_private(&dir.path().join("missing")).is_err());
 }
+
+#[cfg(feature = "window")]
+#[test]
+fn a_window_leaves_the_captures_and_comes_back() {
+    use kryv_platform::hide_from_capture;
+    use raw_window_handle::{RawWindowHandle, Win32WindowHandle, WindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+        WS_OVERLAPPEDWINDOW,
+    };
+
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    let none = std::ptr::null_mut();
+    // SAFETY: the class is of the system and ends in zero, and nothing else is passed. It is never shown.
+    let window = unsafe {
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            class.as_ptr(),
+            WS_OVERLAPPEDWINDOW,
+            0,
+            0,
+            9,
+            9,
+            none,
+            none,
+            none,
+            none,
+        )
+    };
+    let raw = RawWindowHandle::Win32(Win32WindowHandle::new(
+        (window as isize).try_into().unwrap(),
+    ));
+    // SAFETY: the window lives until the end of this test.
+    let handle = unsafe { WindowHandle::borrow_raw(raw) };
+    let affinity = || {
+        let mut value = 0;
+        // SAFETY: the window is open, and the number outlives the call.
+        assert_ne!(unsafe { GetWindowDisplayAffinity(window, &mut value) }, 0);
+        value
+    };
+    hide_from_capture(handle, true).unwrap();
+    assert_eq!(affinity(), WDA_EXCLUDEFROMCAPTURE);
+    hide_from_capture(handle, false).unwrap();
+    assert_eq!(affinity(), WDA_NONE);
+    // SAFETY: this thread created it, and nothing uses it after this.
+    unsafe { DestroyWindow(window) };
+}

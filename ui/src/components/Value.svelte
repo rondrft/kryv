@@ -4,6 +4,7 @@
   import { api } from "../lib/api";
   import { VISIBLE } from "../lib/draft.svelte";
   import { ease } from "../lib/motion";
+  import { secret } from "../lib/shield";
   import { vault } from "../lib/vault.svelte";
   import Icon from "./Icon.svelte";
 
@@ -68,7 +69,7 @@
         ••••••••••••
       </span>
     {:else}
-      <code in:fade={FADE} out:fade={leaving()}>
+      <code in:fade={FADE} out:fade={leaving()} {@attach secret}>
         {value === "" ? "(empty)" : value}
       </code>
     {/if}

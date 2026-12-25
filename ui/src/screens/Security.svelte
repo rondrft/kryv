@@ -19,6 +19,16 @@
   let isBusy = $state(false);
   let error = $state("");
 
+  let hidesSecrets = $state(true);
+  void vault.attempt(async () => {
+    hidesSecrets = await api.hidesSecrets();
+  });
+
+  async function chooseCapture(isOn: boolean) {
+    hidesSecrets = isOn;
+    await vault.attempt(() => api.setHidesSecrets(isOn));
+  }
+
   function clear() {
     secret = "";
     password = "";
@@ -163,6 +173,21 @@
   </section>
 
   <UpdatesCard />
+
+  <section class="card">
+    <h2>Screenshots</h2>
+    <div class="switch">
+      <Switch
+        label="Hide Kryv while a secret is shown"
+        checked={hidesSecrets}
+        onchange={chooseCapture}
+      />
+    </div>
+    <p class="muted">
+      While a value or a key is on the screen, the window is not in screenshots, recordings or shared
+      screens. Turn it off if you use this PC from another one and the window disappears.
+    </p>
+  </section>
 
   <section class="card">
     <h2>{LABELS.replayTitle}</h2>

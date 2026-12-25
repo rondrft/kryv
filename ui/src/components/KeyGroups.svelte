@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { secret } from "../lib/shield";
+
   let { label, value }: { label: string; value: string } = $props();
 </script>
 
-<div class="mono" role="group" aria-label={label}>
+<div class="mono" role="group" aria-label={label} {@attach secret}>
   {#each value.split("-") as group, index (index)}<span>{group}</span>{/each}
 </div>
 

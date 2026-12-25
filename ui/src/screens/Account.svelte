@@ -9,6 +9,7 @@
   import Value from "../components/Value.svelte";
   import { lastChange, openingError, projectState, syncStatus, usage, used, warnings } from "../lib/account";
   import { api, type Conflict, type Device, type Method, type WaysIn } from "../lib/api";
+  import { secret } from "../lib/shield";
   import { ago, count } from "../lib/text";
   import { vault } from "../lib/vault.svelte";
 
@@ -705,7 +706,7 @@
 {#if codes}
   <Dialog title="Your recovery codes" onclose={() => (codes = null)}>
     <p>Write them down or print them. They are not shown again.</p>
-    <ul class="codes mono">
+    <ul class="codes mono" {@attach secret}>
       {#each codes as code (code)}<li>{code}</li>{/each}
     </ul>
   </Dialog>

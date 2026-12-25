@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rfd::FileDialog;
 use tauri::ipc::Invoke;
-use tauri::{Runtime, State, WebviewWindow};
+use tauri::{Manager, Runtime, State, WebviewWindow};
 
 use crate::app::App;
 use crate::appearance::{Appearance, SavedAppearance};
@@ -18,6 +18,7 @@ use crate::output::{
     DeviceView, JoinedView, LeaksView, Loaded, MatchView, NewKeyView, NextView, ProjectView,
     Revealed, StrengthView, VaultState, VersionView, WaysInView,
 };
+use crate::shield::Shield;
 use crate::updates::{Updates, UpdatesView};
 use crate::window;
 
@@ -25,8 +26,11 @@ type Shared<'a> = State<'a, Arc<App>>;
 
 /// Returns the handler for every command.
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![
+    let run: fn(Invoke<R>) -> bool = tauri::generate_handler![
         set_appearance,
+        cover_screen,
+        hides_secrets,
+        set_hides_secrets,
         vault_state,
         password_strength,
         create_vault,
@@ -95,7 +99,14 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         check_updates,
         set_automatic_updates,
         install_update,
-    ]
+    ];
+    move |invoke| {
+        let webview = invoke.message.webview_ref();
+        if let Some(shield) = webview.try_state::<Shield>() {
+            shield.before(invoke.message.command(), &webview.window());
+        }
+        run(invoke)
+    }
 }
 
 #[tauri::command(async)]
@@ -127,6 +138,22 @@ fn set_automatic_updates(updates: State<'_, Arc<Updates>>, automatic: bool) -> R
 #[tauri::command(async)]
 fn install_update(updates: State<'_, Arc<Updates>>, version: &str) -> Result<()> {
     updates.install(version)
+}
+
+/// The page says whether there is a secret on the screen. Not `async`, so that it runs in the order of the page.
+#[tauri::command]
+fn cover_screen<R: Runtime>(window: WebviewWindow<R>, shield: State<'_, Shield>, has_secret: bool) {
+    shield.cover(&window, has_secret);
+}
+
+#[tauri::command(async)]
+fn hides_secrets(shield: State<'_, Shield>) -> bool {
+    shield.is_on()
+}
+
+#[tauri::command(async)]
+fn set_hides_secrets(shield: State<'_, Shield>, is_on: bool) -> Result<()> {
+    shield.set(is_on)
 }
 
 #[tauri::command(async)]

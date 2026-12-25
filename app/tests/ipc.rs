@@ -8,7 +8,7 @@ use std::fs;
 use std::time::Duration;
 
 use common::{Machine, PASSWORD, unlocked};
-use kryv_app::{Appearance, SavedAppearance, Updates, commands};
+use kryv_app::{Appearance, SavedAppearance, Shield, Updates, commands};
 use serde_json::{Value, json};
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
@@ -28,6 +28,9 @@ fn window() -> Window {
     let app = mock_builder()
         .invoke_handler(commands::handler())
         .manage(machine.app.clone())
+        .manage(Shield::load(
+            machine.dir.path().join("settings/shield.json"),
+        ))
         .manage(Updates::load(
             &machine.dir.path().join("settings"),
             "0.1.0",
@@ -682,6 +685,19 @@ fn comparisons_examples_and_leaks_have_no_values() {
     for response in [&detail, &comparison, &leaks] {
         assert!(!response.to_string().contains("fake-"), "{response}");
     }
+}
+
+#[test]
+fn the_page_can_show_secrets_in_captures_only_if_the_user_wants() {
+    let window = window();
+    assert_eq!(window.send("hides_secrets", json!({})).unwrap(), true);
+    window
+        .send("cover_screen", json!({ "hasSecret": true }))
+        .unwrap();
+    window
+        .send("set_hides_secrets", json!({ "isOn": false }))
+        .unwrap();
+    assert_eq!(window.send("hides_secrets", json!({})).unwrap(), false);
 }
 
 #[test]

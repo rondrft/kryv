@@ -229,6 +229,7 @@ export const answers: Answers = {
       { id: "e", name: "project-e" },
     ],
   },
+  hides_secrets: true,
   updates: {
     isSupported: true,
     isAutomatic: false,

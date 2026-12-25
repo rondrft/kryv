@@ -14,6 +14,7 @@ pub mod path;
 mod placement;
 mod quit;
 mod settings;
+mod shield;
 mod timer;
 mod tray_icon;
 mod updates;
@@ -29,6 +30,7 @@ pub use app::{App, Event};
 pub use appearance::{Appearance, Material, SavedAppearance, Theme};
 pub use error::{Failure, Kind};
 use memory::WindowMemory;
+pub use shield::Shield;
 pub use updates::{Updates, UpdatesView};
 
 const NO_WEBVIEW: &str = "Kryv needs Microsoft Edge WebView2 to show its window, and this computer does not \
@@ -63,6 +65,7 @@ pub fn run() -> tauri::Result<ExitCode> {
             app.manage(App::new(kryv, move |event| window::emit(&handle, &event)));
             let settings = app.path().app_local_data_dir()?;
             app.manage(WindowMemory::load(settings.join("window.json")));
+            app.manage(Shield::load(settings.join("shield.json")));
             let handle = app.handle().clone();
             let version = app.package_info().version.to_string();
             app.manage(Updates::load(&settings, &version, move || {

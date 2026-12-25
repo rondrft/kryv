@@ -3,10 +3,12 @@
 //! This is the only crate with unsafe code. It exposes a few safe operations and nothing else:
 //! creating a file that only the current user can open, keeping a secret for the current logon
 //! session, encrypting one for the current user, opening a page in the browser, leaving Ctrl+C to a child process, measuring the terminal, loading DLLs from System32 only, keeping the heap out
-//! of crash reports, preparing the window of the application, waiting for changes in a registry
+//! of crash reports, preparing the window of the application, keeping it out of screenshots, waiting for changes in a registry
 //! key, and asking the running application to close. The text of `PATH` is here too, because only
 //! Windows writes it like this.
 
+#[cfg(all(windows, feature = "window"))]
+mod capture;
 pub mod path_list;
 #[cfg(all(windows, feature = "window"))]
 mod registry;
@@ -30,6 +32,8 @@ use std::path::Path;
 
 use zeroize::Zeroizing;
 
+#[cfg(all(windows, feature = "window"))]
+pub use capture::hide_from_capture;
 #[cfg(all(windows, feature = "window"))]
 pub use registry::watch_user_key;
 #[cfg(all(windows, feature = "window"))]
