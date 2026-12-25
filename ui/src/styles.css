@@ -45,6 +45,7 @@
   --good: #36d399;
   --warning: #fdbd27;
   --link: #8ab0ff;
+  --switch: #7c7c84;
 }
 
 :root[data-theme="light"] {
@@ -75,6 +76,7 @@
   --warning: #a94703;
   --accent: #2f6df6;
   --link: #2458cf;
+  --switch: #7d7d86;
 }
 
 /* Windows draws the material behind the page, and these colors keep the text readable over it. */
@@ -204,7 +206,9 @@ code,
   flex: 1;
   min-width: 0;
   overflow: hidden auto;
-  padding: 32px 22px 32px 32px;
+  /* On a very wide screen, the lines would be too long to follow. */
+  --side: max(0px, (100vw - 1900px) / 2);
+  padding: clamp(14px, 4vh, 32px) calc(22px + var(--side)) 32px calc(32px + var(--side));
   scrollbar-gutter: stable;
   background:
     radial-gradient(640px 260px at 12% 0, var(--glow), transparent) no-repeat,
@@ -245,6 +249,7 @@ code,
   border-radius: 13px;
   font-weight: 600;
   white-space: nowrap;
+  max-width: 100%;
   transition:
     transform 120ms var(--ease),
     opacity 120ms var(--ease);
@@ -296,10 +301,7 @@ code,
   background: var(--chip);
   font-weight: 500;
   white-space: nowrap;
-}
-
-.notice .pill {
-  white-space: normal;
+  max-width: 100%;
 }
 
 .dot {
@@ -308,6 +310,7 @@ code,
   height: 8px;
   border-radius: 50%;
   background: var(--faint);
+  forced-color-adjust: none;
 }
 
 .dot.good {
@@ -328,10 +331,22 @@ code,
   background: var(--chip);
   color: var(--muted);
   font: 400 12px/18px var(--mono);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The focus that a screen receives when it opens, not a control. */
+h1:focus,
+main:focus {
+  outline: none;
 }
 
 .field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 10px;
   text-align: left;
 }
@@ -366,6 +381,46 @@ code,
 .error-text {
   color: var(--warning);
   font-size: 13.5px;
+}
+
+@media (max-width: 900px) {
+  body {
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .content {
+    padding-inline: 22px 12px;
+  }
+}
+
+@media (max-width: 640px), (max-height: 480px) {
+  body {
+    gap: 6px;
+    padding: 6px;
+  }
+
+  .panel {
+    border-radius: 18px;
+  }
+
+  h1 {
+    font-size: 26px;
+  }
+}
+
+@media (max-width: 640px) {
+  .content {
+    padding-inline: 14px 4px;
+  }
+}
+
+@media (max-width: 480px) {
+  .button {
+    padding: 6px 12px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }
 
 /* Every screen replaces the content of the main panel. */

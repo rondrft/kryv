@@ -294,7 +294,7 @@
                 <Value id={conflict.id} name="{conflict.key} of {place}" side={isMine ? "mine" : "theirs"} />
                 <button
                   class="button"
-                  aria-label="Keep the value of {place} for {conflict.key}"
+                  aria-label="Keep this: the value of {place} for {conflict.key}"
                   disabled={isBusy}
                   onclick={() => resolve(conflict, isMine)}
                 >
@@ -597,6 +597,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 12px;
     margin-bottom: 22px;
   }
 
@@ -622,7 +623,8 @@
   }
 
   .card {
-    padding: 22px;
+    min-width: 0;
+    padding: clamp(14px, 3vw, 22px);
   }
 
   .sync,
@@ -632,8 +634,13 @@
     gap: 14px;
   }
 
+  .sync {
+    flex-wrap: wrap;
+  }
+
   .warning.card {
-    padding: 14px 22px;
+    padding: 14px clamp(14px, 3vw, 22px);
+    overflow-wrap: anywhere;
     line-height: 1.5;
   }
 
@@ -652,6 +659,8 @@
 
   .stack {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
     gap: 16px;
   }
 
@@ -665,7 +674,7 @@
   }
 
   .about {
-    flex: 1;
+    flex: 1 1 130px;
     min-width: 0;
     overflow-wrap: anywhere;
   }
@@ -681,6 +690,7 @@
 
   li {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 14px;
     min-height: 56px;
@@ -706,6 +716,7 @@
 
   .conflict {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
     padding: 14px 0;
   }
@@ -744,6 +755,17 @@
   .error-text:empty,
   form:empty {
     display: none;
+  }
+
+  @media (max-width: 640px) {
+    .side {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .side > :global(div) {
+      grid-row: 2;
+      grid-column: 1 / -1;
+    }
   }
 
   @media (max-width: 1080px) {

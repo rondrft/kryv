@@ -42,7 +42,7 @@
     height: 23px;
     margin: 0;
     border-radius: 12px;
-    background: var(--outline);
+    background: var(--switch);
     appearance: none;
   }
 
@@ -67,5 +67,16 @@
 
   input:checked::after {
     transform: translateX(17px);
+  }
+
+  @media (forced-colors: active) {
+    input {
+      background: GrayText;
+      forced-color-adjust: none;
+    }
+
+    input:checked {
+      background: Highlight;
+    }
   }
 </style>

@@ -32,11 +32,13 @@
   main {
     display: flex;
     flex-direction: column;
-    padding: 16px 15px 32px 25px;
+    padding: 16px 15px clamp(12px, 4vh, 32px) 25px;
   }
 
   header {
     display: flex;
+    flex: none;
+    margin-bottom: 10px;
     align-items: center;
     justify-content: space-between;
   }
@@ -52,10 +54,31 @@
     justify-items: center;
     max-width: 100%;
     margin: auto;
-    padding: 35px 32px 34px;
+    padding: clamp(18px, 4.5vh, 35px) clamp(14px, 5vw, 32px);
     border-radius: 26px;
     text-align: center;
     animation: enter 200ms var(--ease);
+  }
+
+  section > :global(*) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  @media (max-width: 640px) {
+    main {
+      padding-inline: 12px 4px;
+    }
+  }
+
+  @media (max-height: 560px) {
+    section > :global(svg) {
+      display: none;
+    }
+
+    h1 {
+      margin-top: 0;
+    }
   }
 
   h1 {

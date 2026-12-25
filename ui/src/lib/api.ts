@@ -22,7 +22,8 @@ export type Theme = "dark" | "light";
 export type Material = "acrylic" | "mica";
 
 export interface Appearance {
-  theme: Theme;
+  /** `null` follows the system. */
+  theme: Theme | null;
   translucent: boolean;
   material: Material;
 }

@@ -8,9 +8,12 @@ mod clipboard;
 pub mod commands;
 mod error;
 pub mod input;
+mod memory;
 mod output;
 pub mod path;
+mod placement;
 mod quit;
+mod settings;
 mod timer;
 mod tray_icon;
 mod window;
@@ -24,6 +27,10 @@ use tauri::{Manager, RunEvent, WindowEvent};
 pub use app::{App, Event};
 pub use appearance::{Appearance, Material, SavedAppearance, Theme};
 pub use error::{Failure, Kind};
+use memory::WindowMemory;
+
+const NO_WEBVIEW: &str = "Kryv needs Microsoft Edge WebView2 to show its window, and this computer does not \
+    have it.\n\nRun the installer of Kryv again to add it. Your vault was not touched.";
 
 pub(crate) type SharedApp = Arc<App>;
 
@@ -37,6 +44,11 @@ pub fn run() -> tauri::Result<ExitCode> {
     if quit::is_requested(std::env::args_os().skip(1)) {
         return Ok(quit::request(&context.config().identifier));
     }
+    if tauri::webview_version().is_err() {
+        // Without it there is no window where the error could be.
+        kryv_platform::show_error("Kryv", NO_WEBVIEW);
+        return Ok(ExitCode::FAILURE);
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             window::show(app);
@@ -47,8 +59,9 @@ pub fn run() -> tauri::Result<ExitCode> {
             let handle = app.handle().clone();
             let kryv = Kryv::new(home, Box::new(SystemStore));
             app.manage(App::new(kryv, move |event| window::emit(&handle, &event)));
-            let settings = app.path().app_local_data_dir()?.join("appearance.json");
-            let saved = SavedAppearance::load(settings);
+            let settings = app.path().app_local_data_dir()?;
+            app.manage(WindowMemory::load(settings.join("window.json")));
+            let saved = SavedAppearance::load(settings.join("appearance.json"));
             let appearance = saved.get();
             app.manage(saved);
             window::open(app, appearance)?;
@@ -62,15 +75,28 @@ pub fn run() -> tauri::Result<ExitCode> {
                 api.prevent_close();
                 window::hide(window.app_handle());
             }
+            WindowEvent::Moved(_) => window::remember(window.app_handle()),
             // One of them follows whenever the window is minimized or restored.
-            WindowEvent::Resized(_) | WindowEvent::Focused(_) => {
+            WindowEvent::Resized(_) | WindowEvent::Focused(true) => {
+                window::remember(window.app_handle());
                 window::sync_page(window.app_handle());
+                window::follow_screens(window.app_handle(), false);
             }
+            WindowEvent::Focused(false) => {
+                window::sync_page(window.app_handle());
+                // Windows may end the application without a word when the user signs out.
+                window.state::<WindowMemory>().save();
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                window::follow_screens(window.app_handle(), true);
+            }
+            WindowEvent::ThemeChanged(_) => window::follow_theme(window.app_handle()),
             _ => {}
         })
         .build(context)?;
     app.run(|app, event| {
         if let RunEvent::Exit = event {
+            app.state::<WindowMemory>().save();
             app.state::<SharedApp>().close();
         }
     });

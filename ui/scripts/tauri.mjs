@@ -12,7 +12,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
 import { contents, search } from "./scan.mjs";
-import { certificate, sign, signatures, verify } from "./sign.mjs";
+import { certificate, sign, signatures, verify, verifyWebview } from "./sign.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const cargoHome = process.env.CARGO_HOME ?? join(homedir(), ".cargo");
@@ -86,8 +86,9 @@ function scan(folder, since = 0) {
 function check(folder, since = 0) {
   const { programs, installers } = results(folder, since);
   const using = certificate();
+  const read = (paths) => paths.map((path) => [path, readFileSync(path)]);
+  for (const installer of read(installers)) verifyWebview(installer);
   if (using) {
-    const read = (paths) => paths.map((path) => [path, readFileSync(path)]);
     verify(read(programs), read(installers), using);
     return;
   }
@@ -95,7 +96,7 @@ function check(folder, since = 0) {
   if (signatures(paths).some(({ status }) => status !== "NotSigned")) {
     throw new Error("no certificate is configured, but a part of this build is signed; build it again");
   }
-  console.log("\n*** UNSIGNED: no certificate is configured, so nothing in this build is signed. ***");
+  console.log("\n*** UNSIGNED: no certificate is configured, so nothing of Kryv in this build is signed. ***");
   for (const path of paths) console.log(`UNSIGNED ${path}`);
 }
 

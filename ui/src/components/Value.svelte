@@ -104,7 +104,11 @@
   }
 
   .dots {
+    max-width: 100%;
     margin-right: 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 11px;
     letter-spacing: 1.5px;
   }

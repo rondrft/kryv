@@ -25,7 +25,10 @@ use windows_sys::Win32::Security::{
     INHERIT_ONLY_ACE, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};
-use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
+use windows_sys::Win32::System::Console::{
+    CONSOLE_SCREEN_BUFFER_INFO, CTRL_BREAK_EVENT, CTRL_C_EVENT, GetConsoleScreenBufferInfo,
+    GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler,
+};
 use windows_sys::Win32::System::ErrorReporting::{WER_FAULT_REPORTING_FLAG_NOHEAP, WerSetFlags};
 use windows_sys::Win32::System::LibraryLoader::{
     LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
@@ -33,7 +36,9 @@ use windows_sys::Win32::System::LibraryLoader::{
 use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW, SW_SHOWNORMAL,
+};
 use windows_sys::core::BOOL;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -336,6 +341,32 @@ pub(crate) fn open_in_browser(url: &str) -> io::Result<()> {
         return Err(io::Error::from_raw_os_error(result as i32));
     }
     Ok(())
+}
+
+pub(crate) fn show_error(title: &str, text: &str) {
+    let (Ok(title), Ok(text)) = (wide(OsStr::new(title)), wide(OsStr::new(text))) else {
+        return;
+    };
+    let style = MB_OK | MB_ICONERROR | MB_SETFOREGROUND;
+    // SAFETY: both texts are NUL-terminated and outlive the call, and there is no owner window.
+    unsafe { MessageBoxW(ptr::null_mut(), text.as_ptr(), title.as_ptr(), style) };
+}
+
+pub(crate) fn terminal_width(output: crate::Output) -> Option<usize> {
+    let name = match output {
+        crate::Output::Standard => STD_OUTPUT_HANDLE,
+        crate::Output::Error => STD_ERROR_HANDLE,
+    };
+    // SAFETY: takes a constant. The handle belongs to the process and is not closed here.
+    let handle = unsafe { GetStdHandle(name) };
+    let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
+    // SAFETY: the structure outlives the call, which fails with anything that is not a console.
+    if unsafe { GetConsoleScreenBufferInfo(handle, &mut info) } == 0 {
+        return None;
+    }
+    // What is seen: the buffer of the classic console can be wider than its window.
+    let window = info.srWindow;
+    usize::try_from(i32::from(window.Right) - i32::from(window.Left) + 1).ok()
 }
 
 pub(crate) fn leave_ctrl_c_to_children() -> io::Result<()> {

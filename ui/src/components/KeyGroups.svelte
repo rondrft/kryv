@@ -9,7 +9,7 @@
 <style>
   div {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(max(64px, 21%), 1fr));
     gap: 10px 8px;
     width: 100%;
     margin-bottom: 22px;

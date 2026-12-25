@@ -1,11 +1,10 @@
-use std::fs;
-use std::io;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Failure, Kind, Result};
+use crate::settings;
 
 /// Colors of the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,7 +31,7 @@ pub enum Material {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Appearance {
-    /// Nothing until the user chooses one, which follows the system.
+    /// Nothing to follow the system.
     pub theme: Option<Theme>,
     /// Whether to use the material, where the system has it.
     pub translucent: bool,
@@ -60,10 +59,10 @@ pub struct SavedAppearance {
 impl SavedAppearance {
     /// Reads the file. A missing or damaged one means the default appearance.
     pub fn load(path: PathBuf) -> Self {
-        let text = fs::read(&path).unwrap_or_default();
+        let current = settings::read(&path).unwrap_or_default();
         Self {
             path,
-            current: Mutex::new(serde_json::from_slice(&text).unwrap_or_default()),
+            current: Mutex::new(current),
         }
     }
 
@@ -76,20 +75,11 @@ impl SavedAppearance {
     pub fn set(&self, appearance: Appearance) -> Result<()> {
         let mut current = self.current();
         *current = appearance;
-        self.save(appearance).map_err(|error| Failure {
+        settings::write(&self.path, &appearance).map_err(|error| Failure {
             kind: Kind::Other,
             message: format!("the appearance could not be saved: {error}"),
             details: Vec::new(),
         })
-    }
-
-    fn save(&self, appearance: Appearance) -> io::Result<()> {
-        if let Some(folder) = self.path.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let temporary = self.path.with_extension("tmp");
-        fs::write(&temporary, serde_json::to_vec(&appearance)?)?;
-        fs::rename(temporary, &self.path)
     }
 
     fn current(&self) -> MutexGuard<'_, Appearance> {

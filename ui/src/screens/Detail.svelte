@@ -28,6 +28,7 @@
   let isSearching = $state(false);
   let opener: HTMLElement | undefined;
   let addButton = $state<HTMLButtonElement>();
+  const tableId = $props.id();
 
   const [send, receive] = slider();
 
@@ -166,6 +167,24 @@
     void undo();
   }
 
+  /** The arrow keys move between the files, and Tab leaves them. */
+  function moveTab(event: KeyboardEvent) {
+    const names = detail?.files.map(({ name }) => name) ?? [];
+    const at = names.indexOf(file?.name ?? "");
+    const next = {
+      ArrowRight: (at + 1) % names.length,
+      ArrowLeft: (at - 1 + names.length) % names.length,
+      Home: 0,
+      End: names.length - 1,
+    }[event.key];
+    const name = next === undefined ? undefined : names[next];
+    if (name === undefined) return;
+    event.preventDefault();
+    selected = name;
+    const tabs = (event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("[role=tab]");
+    tabs[next ?? 0]?.focus();
+  }
+
   function setMode(mode: Mode) {
     if (project && project.delivery !== mode) void act(() => api.setDelivery(id, mode));
   }
@@ -176,7 +195,7 @@
 <header data-tauri-drag-region>
   <p class="path">
     <button onclick={() => (vault.screen = { name: "projects" })}>Projects</button>
-    <span class="muted">/ {project?.name}</span>
+    <span class="muted" title={project?.name}>/ {project?.name}</span>
   </p>
   <ThemeToggle />
 </header>
@@ -186,10 +205,10 @@
     <Folder size={85} />
     <div class="about">
       {#if detail.stack}<span class="stack">{detail.stack}</span>{/if}
-      <h1>{project.name}</h1>
-      <p class="mono muted">{project.remote ?? "No remote"}</p>
+      <h1 title={project.name}>{project.name}</h1>
+      <p class="mono muted" title={project.remote}>{project.remote ?? "No remote"}</p>
       <p class="where">
-        <span class="mono muted">{project.folder ?? "No folder on this PC"}</span>
+        <span class="mono muted" title={project.folder}>{project.folder ?? "No folder on this PC"}</span>
         {#if project.folder}
           <span class="matched">
             <Icon name="check" size={14} />
@@ -198,26 +217,37 @@
         {/if}
       </p>
     </div>
-    <div class="stat"><strong>{detail.files.length}</strong> files</div>
-    <div class="stat"><strong>{project.variables}</strong> variables</div>
+    <div class="stats">
+      <div class="stat"><strong>{detail.files.length}</strong> files</div>
+      <div class="stat"><strong>{project.variables}</strong> variables</div>
+    </div>
   </section>
 
   <div class="columns">
     <div class="left">
       {#if file}
         <div class="bar">
-          <div class="tabs" role="tablist">
+          <div
+            class="tabs"
+            role="tablist"
+            tabindex="-1"
+            aria-label="Files"
+            onkeydown={moveTab}
+          >
             {#each detail.files as { name, state } (name)}
               <button
                 role="tab"
                 class="mono"
                 aria-selected={name === file.name}
+                aria-controls={tableId}
+                tabindex={name === file.name ? 0 : -1}
+                title={name}
                 onclick={() => (selected = name)}
               >
                 {#if name === file.name}
                   <i in:receive={{ key: "tab" }} out:send={{ key: "tab" }}></i>
                 {/if}
-                <span>{name}</span>
+                <span class="file">{name}</span>
                 {#if state && state !== "same"}
                   <span class="dot warning"><span class="hidden-text">, differs from the vault</span></span>
                 {/if}
@@ -246,7 +276,8 @@
             </button>
           </div>
         </div>
-        <div class="table card" role="table">
+        <div id={tableId} role="tabpanel" aria-label="Variables of {file.name}">
+        <div class="table card" role="table" aria-label="Variables of {file.name}">
           <div class="row head" role="row">
             <span role="columnheader">Variable</span><span role="columnheader">Value</span>
           </div>
@@ -284,6 +315,7 @@
               In .env.example but not here: {list(project.affected)}
             </p>
           {/if}
+        </div>
         </div>
       {:else}
         <div class="table card">
@@ -497,10 +529,26 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin: -6px 0 20px;
+    gap: 12px;
+    margin: -6px 0 clamp(8px, 2.5vh, 20px);
+  }
+
+  .path {
+    display: flex;
+    gap: 0.4em;
+    min-width: 0;
+  }
+
+  .path span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .path button {
+    flex: none;
+    min-height: 24px;
+    margin-block: -2px;
     padding: 0;
     font-weight: 500;
   }
@@ -511,28 +559,40 @@
 
   .hero {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 12px;
     margin-bottom: 20px;
-    padding: 24px 29px;
+    padding: clamp(12px, 3vh, 24px) clamp(14px, 3vw, 29px);
     border-radius: 24px;
   }
 
   .about {
-    flex: 1;
+    flex: 1 1 260px;
     min-width: 0;
-    margin-left: 12px;
+    margin-left: clamp(0px, 1vw, 12px);
     overflow-wrap: anywhere;
   }
 
   .about .mono {
+    display: -webkit-box;
+    overflow: hidden;
     font-size: 13.5px;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
 
   h1 {
+    display: -webkit-box;
     margin: 4px 0 2px;
-    font-size: 48px;
-    letter-spacing: -0.045em;
+    padding-bottom: 0.08em;
+    overflow: hidden;
+    font-size: clamp(26px, 4vw, 48px);
+    letter-spacing: -0.04em;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
 
   .stack,
@@ -540,7 +600,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 22px;
+    min-height: 22px;
     padding: 0 11px;
     border-radius: 11px;
     background: var(--chip);
@@ -564,6 +624,11 @@
     margin-top: 8px;
   }
 
+  .stats {
+    display: flex;
+    gap: 12px;
+  }
+
   .stat {
     display: grid;
     gap: 2px;
@@ -580,6 +645,10 @@
     color: var(--text);
     font-size: 27px;
     font-weight: 650;
+  }
+
+  .left {
+    min-width: 0;
   }
 
   .columns {
@@ -601,6 +670,7 @@
   .tabs,
   .tools {
     display: flex;
+    min-width: 0;
     flex-wrap: wrap;
     gap: 8px;
   }
@@ -643,9 +713,16 @@
     border-radius: 9px;
   }
 
+  .file {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .tabs button {
     position: relative;
     display: flex;
+    max-width: 100%;
     align-items: center;
     gap: 8px;
     height: 35px;
@@ -740,6 +817,7 @@
 
   .none {
     padding: 22px;
+    overflow-wrap: anywhere;
   }
 
   .unsaved {
@@ -763,11 +841,14 @@
 
   aside {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
 
   .side {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
     gap: 13px;
     padding: 20px;
     overflow-wrap: anywhere;
@@ -817,7 +898,31 @@
 
   @media (max-width: 1080px) {
     .columns {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    aside {
+      grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+    }
+  }
+
+  @media (max-width: 640px) {
+    .row {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+      padding-inline: 14px;
+    }
+
+    .stat {
+      padding: 6px 14px;
+    }
+
+    .stat strong {
+      font-size: 20px;
+    }
+
+    .hero > :global(img) {
+      display: none;
     }
   }
 </style>

@@ -14,7 +14,7 @@ declare global {
 const initial = window.kryvAppearance;
 
 let current = $state.raw<Appearance>({
-  theme: initial?.theme ?? "dark",
+  theme: initial?.theme ?? null,
   translucent: initial?.translucent ?? false,
   material: initial?.material ?? "acrylic",
 });
@@ -22,12 +22,19 @@ let current = $state.raw<Appearance>({
 const NO_TRANSPARENCY = "(prefers-reduced-transparency: reduce)";
 const noTransparency = new MediaQuery(NO_TRANSPARENCY, false);
 
+const prefersDark = new MediaQuery("(prefers-color-scheme: dark)", true);
+
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyAppearance);
 // The page learns that the system setting changed, and the window does not.
 matchMedia(NO_TRANSPARENCY).addEventListener("change", () => save(current));
 
 export const appearance = {
   get current() {
     return current;
+  },
+  /** Whether the text is light, which the system decides if the user did not. */
+  get isDark(): boolean {
+    return current.theme === null ? prefersDark.current : current.theme === "dark";
   },
   /** Why the window cannot be translucent, if it cannot. */
   get obstacle(): "system" | "setting" | null {
@@ -38,7 +45,7 @@ export const appearance = {
 
 export function applyAppearance() {
   const root = document.documentElement;
-  root.dataset.theme = current.theme;
+  root.dataset.theme = appearance.isDark ? "dark" : "light";
   root.classList.toggle("glass", current.translucent && initial?.isSupported === true);
 }
 

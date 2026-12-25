@@ -2,7 +2,7 @@
   import { appearance, setAppearance } from "../lib/appearance.svelte";
 
   function toggle() {
-    setAppearance({ theme: appearance.current.theme === "dark" ? "light" : "dark" });
+    setAppearance({ theme: appearance.isDark ? "light" : "dark" });
   }
 </script>
 

@@ -101,6 +101,31 @@ export function problem({ status, signer, stamped }, { thumbprint, untrusted = f
   return undefined;
 }
 
+/** The installer of WebView2, which only counts if Windows trusts that Microsoft signed it as it is. */
+export const isMicrosoft = ({ status, subject }) =>
+  status === "Valid" && /(?:^|, )O=Microsoft Corporation(?:,|$)/.test(subject ?? "");
+
+/** Checks that an installer carries the one of WebView2, which it runs, and that Microsoft signed it. */
+export function verifyWebview(installer) {
+  const [path, bytes] = installer;
+  const work = mkdtempSync(join(tmpdir(), "kryv-verify-"));
+  try {
+    const files = unpack(bytes)
+      .flatMap(([, data]) => embedded(data))
+      .filter(({ name }) => name === "program")
+      .map(({ bytes: program }, i) => {
+        const copy = join(work, `${i}.exe`);
+        writeFileSync(copy, program);
+        return copy;
+      });
+    const count = files.length ? signatures(files).filter(isMicrosoft).length : 0;
+    if (count !== 1) throw new Error(`${basename(path)} has ${count} programs signed by Microsoft, and not the one of WebView2`);
+    console.log(`${basename(path)}: the installer of WebView2 in it is signed by Microsoft`);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
 /**
  * Checks the given programs, and every program inside the installers, with the uninstaller. Throws if
  * one is not signed as it should.
@@ -122,12 +147,14 @@ export function verify(programs, installers, using = certificate(), untrusted = 
     const thumbprint = using?.thumbprint ?? found[0].signer;
     let failed = 0;
     files.forEach(([name], i) => {
-      const wrong = problem(found[i], { thumbprint, untrusted });
+      // Only one is allowed; see `verifyWebview`.
+      const isWebview = name.includes(" > program of ") && isMicrosoft(found[i]);
+      const wrong = isWebview ? undefined : problem(found[i], { thumbprint, untrusted });
       if (wrong) failed++;
       console.log(`${wrong ? "FAIL" : "ok  "} ${name} ${wrong ?? `is signed and timestamped (${found[i].status})`}`);
     });
     if (failed) throw new Error(`${failed} of ${files.length} programs are not signed as they should`);
-    console.log(`All ${files.length} programs are signed by ${found[0].subject}.`);
+    console.log(`All ${files.length} programs are signed, by ${found[0].subject} or, the installer of WebView2, by Microsoft.`);
     if (found.some(({ status }) => status !== "Valid")) {
       console.log("Windows does not trust this certificate, so this build is only a test. Do not publish it.");
     }

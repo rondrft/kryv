@@ -42,14 +42,7 @@ SetCompressorDictSize 32
 !define ESTIMATEDSIZE "{{estimated_size}}"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCTNAME}"
 !define MANUKEY "Software\${MANUFACTURER}"
-; Read by the WebView2 section of Tauri
-!define INSTALLMODE "currentUser"
-!define ARCH "{{arch}}"
-!define INSTALLWEBVIEW2MODE "{{install_webview2_mode}}"
-!define WEBVIEW2INSTALLERARGS "{{webview2_installer_args}}"
 !define WEBVIEW2BOOTSTRAPPERPATH "{{webview2_bootstrapper_path}}"
-!define WEBVIEW2INSTALLERPATH "{{webview2_installer_path}}"
-!define MINIMUMWEBVIEW2VERSION "{{minimum_webview2_version}}"
 
 ; Where the application keeps the vault and its settings. Installers before this one also put the
 ; program in the first folder.
@@ -58,8 +51,6 @@ SetCompressorDictSize 32
 
 ; Set by /P, which shows the progress and asks nothing. /S shows nothing at all.
 Var PassiveMode
-; Read by the WebView2 section of Tauri
-Var UpdateMode
 ; The installation that this one replaces, both empty if there is none
 Var PreviousDir
 Var PreviousVersion
@@ -188,9 +179,6 @@ UninstPage custom un.ShowChoice un.LeaveChoice
 !insertmacro MUI_UNPAGE_FINISH
 
 !insertmacro MUI_LANGUAGE "English"
-{{#each language_files}}
-!include "{{this}}"
-{{/each}}
 
 Function SkipIfPassive
   ${IfThen} $PassiveMode = 1 ${|} Abort ${|}
@@ -214,12 +202,15 @@ Function ShowFolder
   IntOp $0 $0 / 96
   IntOp $1 23 * $Dpi
   IntOp $1 $1 / 96
-  IntOp $2 340 * $Dpi
-  IntOp $2 $2 / 96
   IntOp $3 90 * $Dpi
   IntOp $3 $3 / 96
-  IntOp $4 $2 + $OptionMark
-  IntOp $5 $4 + $3
+  ; The size of the page follows its font, which does not grow exactly as the scale.
+  System::Call '*(i, i, i, i) p .r6'
+  System::Call 'user32::GetClientRect(p $StyledDialog, p $6)'
+  System::Call '*$6(i, i, i .r5)'
+  System::Free $6
+  IntOp $4 $5 - $3
+  IntOp $2 $4 - $OptionMark
   ; The text would cover it.
   System::Call 'user32::SetWindowPos(p $mui.DirectoryPage.Text, p 0, i 0, i 0, i $5, i $0, i 0x16)'
   System::Call 'user32::SetWindowPos(p $mui.DirectoryPage.Directory, p 0, i 0, i $0, i $2, i $1, i 0x14)'
@@ -307,7 +298,6 @@ FunctionEnd
 
 Function .onInit
   !insertmacro SetContext
-  StrCpy $UpdateMode 0
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/P" $1
@@ -374,7 +364,7 @@ Function ClosePrevious
   ${EndIf}
 FunctionEnd
 
-!include "webview2.nsh"
+!include "${TAURIDIR}\installer\webview.nsh"
 
 Section Install
   ${If} "$INSTDIR" == "${VAULTDIR}"

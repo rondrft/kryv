@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modal } from "../lib/focus.svelte";
   import { settle } from "../lib/motion";
   import { LABELS, moveFor, SLIDES, step, type Move } from "../lib/tour";
   import { welcome } from "../lib/welcome.svelte";
@@ -12,12 +13,9 @@
   const current = $derived(SLIDES[index] ?? SLIDES[0]);
 
   function open(dialog: HTMLDialogElement) {
-    const before = document.activeElement;
-    dialog.showModal();
+    const close = modal(dialog);
     nextButton?.focus();
-    return () => {
-      if (before instanceof HTMLElement && before.isConnected) before.focus();
-    };
+    return close;
   }
 
   function apply(move: Move) {
@@ -113,7 +111,7 @@
     max-width: none;
     height: 100vh;
     max-height: none;
-    padding: 40px 32px;
+    padding: clamp(8px, 5vh, 40px) clamp(8px, 4vw, 32px);
     border: 0;
     background: rgb(0 0 0 / 0.45);
     color: var(--text);
@@ -121,6 +119,7 @@
 
   dialog[open] {
     display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
   }
 
@@ -130,10 +129,12 @@
 
   .sheet {
     position: relative;
+    display: grid;
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
     width: min(560px, 100%);
     max-height: 100%;
-    overflow: hidden auto;
-    padding: 28px 0 22px;
+    overflow: hidden;
+    padding: clamp(12px, 4vh, 28px) 0 clamp(12px, 3vh, 22px);
     border: 1px solid var(--edge);
     border-radius: 24px;
     background:
@@ -156,7 +157,7 @@
   }
 
   .viewport {
-    overflow: hidden;
+    overflow: hidden auto;
   }
 
   .track {
@@ -170,13 +171,14 @@
     justify-items: center;
     align-content: start;
     gap: 10px;
-    min-height: 330px;
-    padding: 8px 40px 0;
+    min-height: min(330px, 60vh);
+    padding: 8px clamp(16px, 7vw, 40px) 0;
     text-align: center;
   }
 
   .slide :global(svg) {
-    margin-bottom: 14px;
+    max-height: 38vh;
+    margin-bottom: clamp(4px, 2vh, 14px);
   }
 
   h2 {
@@ -199,7 +201,7 @@
     grid-template-columns: 1fr auto 1fr;
     align-items: center;
     gap: 12px;
-    padding: 18px 28px 0;
+    padding: clamp(10px, 3vh, 18px) clamp(12px, 5vw, 28px) 0;
   }
 
   footer > :first-child {
@@ -211,6 +213,32 @@
     min-width: 116px;
   }
 
+  @media (max-height: 420px) {
+    .slide :global(svg) {
+      display: none;
+    }
+
+    .slide {
+      padding-top: 24px;
+    }
+  }
+
+  @media (max-width: 480px) {
+    footer {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .pips {
+      grid-row: 1;
+      grid-column: 1 / -1;
+      justify-self: center;
+    }
+
+    footer > :last-child {
+      min-width: 0;
+    }
+  }
+
   .pips {
     display: flex;
     gap: 4px;
@@ -219,9 +247,10 @@
   .pip {
     display: grid;
     place-items: center;
-    width: 22px;
-    height: 22px;
-    border-radius: 11px;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border-radius: 12px;
   }
 
   .pip::after {

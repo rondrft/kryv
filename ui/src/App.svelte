@@ -1,7 +1,8 @@
 <script lang="ts">
+  import Notice from "./components/Notice.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import Tour from "./components/Tour.svelte";
-  import { settle } from "./lib/motion";
+  import { dialogs, focusScreen } from "./lib/focus.svelte";
   import { vault } from "./lib/vault.svelte";
   import { welcome } from "./lib/welcome.svelte";
   import Account from "./screens/Account.svelte";
@@ -20,6 +21,9 @@
 
   $effect(() => {
     if (screen.name === "projects") welcome.showIfPending();
+  });
+  $effect(() => {
+    if (screen.name !== "loading") void focusScreen();
   });
 </script>
 
@@ -60,35 +64,4 @@
   {/if}
 {/if}
 
-<div class="notice" role="status">
-  {#if vault.notice}
-    <p
-      class={["pill", { error: vault.notice.isError }]}
-      in:settle={{ y: 8, duration: 200 }}
-      out:settle={{ y: 8, duration: 140 }}
-    >
-      <span class={["dot", vault.notice.isError ? "warning" : "good"]}></span>
-      {vault.notice.text}
-    </p>
-  {/if}
-</div>
-
-<style>
-  .notice {
-    position: fixed;
-    inset: auto 0 32px;
-    display: grid;
-    justify-items: center;
-    padding: 0 32px;
-    pointer-events: none;
-  }
-
-  .notice p {
-    max-width: 640px;
-    height: auto;
-    padding: 10px 16px;
-    background: var(--raised);
-    box-shadow: 0 12px 32px rgb(0 0 0 / 0.3);
-    overflow-wrap: anywhere;
-  }
-</style>
+<Notice isCovered={dialogs.open > 0} />

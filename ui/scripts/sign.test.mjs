@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 
 import { embedded } from "./nsis.mjs";
-import { certificate, problem, signArguments } from "./sign.mjs";
+import { certificate, isMicrosoft, problem, signArguments } from "./sign.mjs";
 
 const THUMBPRINT = "0123456789ABCDEF0123456789ABCDEF01234567";
 const here = fileURLToPath(import.meta.url);
@@ -67,4 +67,13 @@ test("finds the programs in the data of an installer", () => {
   };
   const data = Buffer.concat([Buffer.from("MZ in a text, "), program(0x22), Buffer.from("...."), program(0x2022)]);
   expect(embedded(data).map(({ name, bytes }) => [name, bytes.length])).toEqual([["program", 300], ["library", 300]]);
+});
+
+test("only takes a program of Microsoft with a valid signature", () => {
+  const subject = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US";
+  expect(isMicrosoft({ status: "Valid", subject })).toBe(true);
+  expect(isMicrosoft({ status: "HashMismatch", subject })).toBe(false);
+  expect(isMicrosoft({ status: "UnknownError", subject })).toBe(false);
+  expect(isMicrosoft({ status: "Valid", subject: "CN=O=Microsoft Corporation Tools, O=Somebody" })).toBe(false);
+  expect(isMicrosoft({ status: "NotSigned", subject: null })).toBe(false);
 });
