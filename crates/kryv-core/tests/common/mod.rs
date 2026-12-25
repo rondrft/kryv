@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used, dead_code, missing_docs)]
 
+pub mod browser;
+
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -35,6 +37,19 @@ impl SecretStore for MemoryStore {
     fn delete(&self, name: &str) -> io::Result<()> {
         self.0.lock().unwrap().remove(name);
         Ok(())
+    }
+
+    fn protect(&self, purpose: &str, secret: &[u8]) -> io::Result<Vec<u8>> {
+        let name = format!("{purpose} {}", self.0.lock().unwrap().len());
+        self.store(&name, secret)?;
+        Ok(name.into_bytes())
+    }
+
+    fn unprotect(&self, purpose: &str, protected: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
+        let name = String::from_utf8(protected.to_vec()).unwrap();
+        assert!(name.starts_with(purpose));
+        self.load(&name)?
+            .ok_or(io::ErrorKind::PermissionDenied.into())
     }
 }
 

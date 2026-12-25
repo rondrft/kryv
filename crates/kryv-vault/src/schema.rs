@@ -26,8 +26,9 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_initial.sql"),
     include_str!("migrations/0002_delivery_mode.sql"),
     include_str!("migrations/0003_missing_tables.sql"),
+    include_str!("migrations/0004_sync.sql"),
 ];
-const LATEST: u32 = MIGRATIONS.len() as u32;
+pub(crate) const LATEST: u32 = MIGRATIONS.len() as u32;
 
 pub(crate) fn configure(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -121,6 +122,12 @@ fn check_version(version: i64) -> Result<()> {
         return Err(Error::UnsupportedVersion);
     }
     Ok(())
+}
+
+/// Whether opening the vault would change its format.
+pub(crate) fn is_outdated(conn: &Connection) -> Result<bool> {
+    let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    Ok(version < LATEST)
 }
 
 pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {

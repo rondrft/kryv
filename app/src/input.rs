@@ -91,3 +91,41 @@ pub enum Mode {
     /// In memory, with `kryv run`.
     Run,
 }
+
+/// How the user signs in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Method {
+    /// With the GitHub account.
+    Github,
+    /// With a passkey that the user added to the account.
+    Passkey,
+    /// With one of the recovery codes of the account.
+    RecoveryCode,
+}
+
+/// What opens the vault of an account.
+#[derive(Debug, serde::Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind"
+)]
+pub enum JoinProof {
+    /// The usual way.
+    Password {
+        /// The master password of the account.
+        password: Secret,
+        /// The Secret Key, if the account uses one.
+        secret_key: Option<Secret>,
+        /// The user says that the account has none.
+        is_without_secret_key: bool,
+    },
+    /// When the user lost one of them.
+    Recovery {
+        /// The recovery key of the vault.
+        recovery: Secret,
+        /// The password from now on.
+        new_password: Secret,
+    },
+}

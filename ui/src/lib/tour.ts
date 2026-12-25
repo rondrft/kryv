@@ -23,7 +23,7 @@ export const SLIDES = [
   {
     art: "lock",
     title: "It locks itself",
-    text: "After 15 minutes without use, the vault locks. Nothing is ever uploaded: there is no account and no cloud.",
+    text: "After 15 minutes without use, the vault locks. Nothing leaves this PC unless you sign in to an account, and then only encrypted.",
   },
   {
     art: "ready",

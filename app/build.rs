@@ -40,6 +40,29 @@ const COMMANDS: &[&str] = &[
     "restore_matches",
     "load_projects",
     "export_backup",
+    "account",
+    "sign_in",
+    "cancel_sign_in",
+    "replace_device",
+    "turn_on_sync",
+    "join_account",
+    "save_kit",
+    "forget_new_key",
+    "change_secret_key",
+    "synchronize",
+    "devices",
+    "revoke_device",
+    "ways_in",
+    "add_passkey",
+    "remove_passkey",
+    "create_recovery_codes",
+    "disconnect_github",
+    "sign_out",
+    "delete_account",
+    "set_synchronized",
+    "conflicts",
+    "reveal_conflict",
+    "resolve_conflict",
 ];
 
 fn main() {
@@ -47,6 +70,10 @@ fn main() {
         // LOAD_LIBRARY_SEARCH_SYSTEM32, for the DLLs that load before `main` can restrict the
         // search.
         println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+        if std::env::var("PROFILE").is_ok_and(|profile| profile == "release") {
+            // Even with `strip`, the program would name the file with its debug symbols.
+            println!("cargo:rustc-link-arg-bins=/DEBUG:NONE");
+        }
     }
     let manifest = AppManifest::new().commands(COMMANDS);
     // Tauri would link the Universal CRT dynamically; `+crt-static` in `.cargo/config.toml` links

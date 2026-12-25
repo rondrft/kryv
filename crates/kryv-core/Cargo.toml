@@ -15,6 +15,7 @@ kryv-crypto.workspace = true
 kryv-inject.workspace = true
 kryv-platform.workspace = true
 kryv-project.workspace = true
+kryv-sync.workspace = true
 kryv-vault.workspace = true
 secrecy.workspace = true
 thiserror.workspace = true
@@ -22,7 +23,9 @@ zeroize.workspace = true
 zxcvbn.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 proptest.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

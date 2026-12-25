@@ -5,8 +5,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rfd::FileDialog;
-use secrecy::{ExposeSecret, SecretString};
-use serde::{Serialize, Serializer};
 use tauri::ipc::Invoke;
 use tauri::{Runtime, State, WebviewWindow};
 
@@ -14,23 +12,15 @@ use crate::app::App;
 use crate::appearance::{Appearance, SavedAppearance};
 use crate::clipboard::LIFETIME;
 use crate::error::Result;
-use crate::input::{Mode, Proof, Secret, Value};
+use crate::input::{JoinProof, Method, Mode, Proof, Secret, Value};
 use crate::output::{
-    Added, ChangeView, ComparisonView, DetailView, DetectionView, LeaksView, Loaded, MatchView,
-    ProjectView, StrengthView, VaultState, VersionView,
+    AccountView, Added, ChangeView, ComparisonView, ConflictView, DetailView, DetectionView,
+    DeviceView, JoinedView, LeaksView, Loaded, MatchView, NextView, ProjectView, Revealed,
+    StrengthView, VaultState, VersionView, WaysInView,
 };
 use crate::window;
 
 type Shared<'a> = State<'a, Arc<App>>;
-
-/// A secret on its way to the interface.
-pub struct Revealed(SecretString);
-
-impl Serialize for Revealed {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.0.expose_secret())
-    }
-}
 
 /// Returns the handler for every command.
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
@@ -72,6 +62,29 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         restore_matches,
         load_projects,
         export_backup,
+        account,
+        sign_in,
+        cancel_sign_in,
+        replace_device,
+        turn_on_sync,
+        join_account,
+        save_kit,
+        forget_new_key,
+        change_secret_key,
+        synchronize,
+        devices,
+        revoke_device,
+        ways_in,
+        add_passkey,
+        remove_passkey,
+        create_recovery_codes,
+        disconnect_github,
+        sign_out,
+        delete_account,
+        set_synchronized,
+        conflicts,
+        reveal_conflict,
+        resolve_conflict,
     ]
 }
 
@@ -322,6 +335,137 @@ fn export_backup<R: Runtime>(app: Shared<'_>, window: WebviewWindow<R>) -> Resul
     };
     app.export_backup(&target)?;
     Ok(true)
+}
+
+#[tauri::command(async)]
+fn account(app: Shared<'_>) -> Result<Option<AccountView>> {
+    app.account()
+}
+
+#[tauri::command(async)]
+fn sign_in(app: Shared<'_>, server: &str, method: Method, again: bool) -> Result<NextView> {
+    app.sign_in(server, method, again)
+}
+
+#[tauri::command(async)]
+fn cancel_sign_in(app: Shared<'_>) {
+    app.cancel_sign_in();
+}
+
+#[tauri::command(async)]
+fn replace_device(app: Shared<'_>, device: &str) -> Result<NextView> {
+    app.replace_device(device)
+}
+
+#[tauri::command(async)]
+fn turn_on_sync(
+    app: Shared<'_>,
+    password: Secret,
+    uses_secret_key: bool,
+) -> Result<Option<Revealed>> {
+    let key = app.turn_on_sync(&password.0, uses_secret_key)?;
+    Ok(key.map(Revealed))
+}
+
+#[tauri::command(async)]
+fn join_account(app: Shared<'_>, proof: JoinProof, replace: bool) -> Result<JoinedView> {
+    app.join_account(proof, replace)
+}
+
+#[tauri::command(async)]
+fn save_kit<R: Runtime>(app: Shared<'_>, window: WebviewWindow<R>) -> Result<bool> {
+    let dialog = FileDialog::new()
+        .set_parent(&window)
+        .set_title("Save the recovery kit")
+        .add_filter("Text", &["txt"])
+        .set_file_name("kryv-recovery-kit.txt");
+    let Some(target) = dialog.save_file() else {
+        return Ok(false);
+    };
+    app.save_kit(&target)?;
+    Ok(true)
+}
+
+#[tauri::command(async)]
+fn forget_new_key(app: Shared<'_>) {
+    app.forget_new_key();
+}
+
+#[tauri::command(async)]
+fn change_secret_key(app: Shared<'_>, password: Secret, is_used: bool) -> Result<Option<Revealed>> {
+    let key = app.change_secret_key(&password.0, is_used)?;
+    Ok(key.map(Revealed))
+}
+
+#[tauri::command(async)]
+fn synchronize(app: Shared<'_>) -> Result<()> {
+    app.synchronize()
+}
+
+#[tauri::command(async)]
+fn devices(app: Shared<'_>) -> Result<Vec<DeviceView>> {
+    app.devices()
+}
+
+#[tauri::command(async)]
+fn revoke_device(app: Shared<'_>, device: &str) -> Result<()> {
+    app.revoke_device(device)
+}
+
+#[tauri::command(async)]
+fn ways_in(app: Shared<'_>) -> Result<WaysInView> {
+    app.ways_in()
+}
+
+#[tauri::command(async)]
+fn add_passkey(app: Shared<'_>, name: &str) -> Result<()> {
+    app.add_passkey(name)
+}
+
+#[tauri::command(async)]
+fn remove_passkey(app: Shared<'_>, passkey: &str) -> Result<()> {
+    app.remove_passkey(passkey)
+}
+
+#[tauri::command(async)]
+fn create_recovery_codes(app: Shared<'_>) -> Result<Vec<Revealed>> {
+    let codes = app.create_recovery_codes()?;
+    Ok(codes.into_iter().map(Revealed).collect())
+}
+
+#[tauri::command(async)]
+fn disconnect_github(app: Shared<'_>) -> Result<()> {
+    app.disconnect_github()
+}
+
+#[tauri::command(async)]
+fn sign_out(app: Shared<'_>) -> Result<bool> {
+    app.sign_out()
+}
+
+#[tauri::command(async)]
+fn delete_account(app: Shared<'_>) -> Result<()> {
+    app.delete_account()
+}
+
+#[tauri::command(async)]
+fn set_synchronized(app: Shared<'_>, project: &str, is_synced: bool) -> Result<()> {
+    app.set_synchronized(project, is_synced)
+}
+
+#[tauri::command(async)]
+fn conflicts(app: Shared<'_>) -> Result<Vec<ConflictView>> {
+    app.conflicts()
+}
+
+#[tauri::command(async)]
+fn reveal_conflict(app: Shared<'_>, variable: &str, is_mine: bool) -> Result<Revealed> {
+    app.reveal_conflict(variable, is_mine).map(Revealed)
+}
+
+#[tauri::command(async)]
+fn resolve_conflict(app: Shared<'_>, variable: &str, keep_mine: bool) -> Result<()> {
+    app.resolve_conflict(variable, keep_mine)
 }
 
 fn choose_folder<R: Runtime>(window: &WebviewWindow<R>, title: &str) -> Option<PathBuf> {

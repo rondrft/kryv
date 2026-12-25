@@ -140,6 +140,12 @@ fn malformed_ids_are_rejected_by_every_command_that_takes_one() {
         ),
         ("delete_variable", "variable", json!({ "rev": 1 })),
         ("undo_edit", "project", json!({})),
+        ("revoke_device", "device", json!({})),
+        ("replace_device", "device", json!({})),
+        ("remove_passkey", "passkey", json!({})),
+        ("set_synchronized", "project", json!({ "isSynced": true })),
+        ("reveal_conflict", "variable", json!({ "isMine": true })),
+        ("resolve_conflict", "variable", json!({ "keepMine": true })),
     ];
     for (command, name, arguments) in commands {
         for value in &malformed {
@@ -671,4 +677,78 @@ fn comparisons_examples_and_leaks_have_no_values() {
     for response in [&detail, &comparison, &leaks] {
         assert!(!response.to_string().contains("fake-"), "{response}");
     }
+}
+
+#[test]
+fn without_an_account_its_commands_say_so_and_use_no_network() {
+    let window = window();
+    let id = window.save_project();
+    assert_eq!(window.send("account", json!({})).unwrap(), json!(null));
+    assert_eq!(window.send("conflicts", json!({})).unwrap(), json!([]));
+    window.send("cancel_sign_in", json!({})).unwrap();
+    window.send("forget_new_key", json!({})).unwrap();
+    let password = json!({ "kind": "password", "password": PASSWORD, "secretKey": null, "isWithoutSecretKey": false });
+    for (command, arguments, kind) in [
+        ("synchronize", json!({}), "signedOut"),
+        ("devices", json!({}), "signedOut"),
+        ("revoke_device", json!({ "device": id }), "signedOut"),
+        ("ways_in", json!({}), "signedOut"),
+        ("add_passkey", json!({ "name": "Fake key" }), "signedOut"),
+        ("add_passkey", json!({ "name": " " }), "invalid"),
+        ("create_recovery_codes", json!({}), "signedOut"),
+        ("disconnect_github", json!({}), "signedOut"),
+        ("sign_out", json!({}), "signedOut"),
+        ("delete_account", json!({}), "signedOut"),
+        (
+            "change_secret_key",
+            json!({ "password": PASSWORD, "isUsed": true }),
+            "signedOut",
+        ),
+        (
+            "set_synchronized",
+            json!({ "project": id, "isSynced": false }),
+            "signedOut",
+        ),
+        ("replace_device", json!({ "device": id }), "stale"),
+        (
+            "turn_on_sync",
+            json!({ "password": PASSWORD, "usesSecretKey": true }),
+            "stale",
+        ),
+        (
+            "join_account",
+            json!({ "proof": password, "replace": true }),
+            "stale",
+        ),
+        (
+            "reveal_conflict",
+            json!({ "variable": id, "isMine": true }),
+            "stale",
+        ),
+    ] {
+        let error = window.send(command, arguments).unwrap_err();
+        assert_eq!(error["kind"], kind, "{command}: {error}");
+        assert!(!error.to_string().contains(PASSWORD));
+    }
+}
+
+#[test]
+fn a_sign_in_needs_a_known_method_and_a_safe_server() {
+    let window = window();
+    for server in [
+        "",
+        "http://sync.example",
+        "https://user:fake@sync.example",
+        "file:///c:/windows",
+    ] {
+        let arguments = json!({ "server": server, "method": "github", "again": false });
+        let error = window.send("sign_in", arguments).unwrap_err();
+        assert_eq!(error["kind"], "other", "{server}: {error}");
+    }
+    let long = format!("https://{}.example", "a".repeat(600));
+    let arguments = json!({ "server": long, "method": "github", "again": false });
+    let error = window.send("sign_in", arguments).unwrap_err();
+    assert_eq!(error["kind"], "invalid");
+    let arguments = json!({ "server": "https://sync.example", "method": "email", "again": false });
+    assert!(window.send("sign_in", arguments).unwrap_err().is_string());
 }

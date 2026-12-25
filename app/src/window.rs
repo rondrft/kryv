@@ -223,6 +223,7 @@ pub fn emit<R: Runtime>(app: &AppHandle<R>, event: &Event) {
     // Fails only while the application is closing.
     let _ = match event {
         Event::Locked => app.emit("vault-locked", ()),
+        Event::Synchronized => app.emit("synchronized", ()),
         Event::Changed => app.emit("projects-changed", ()),
         Event::Detected(names) => {
             let text = format!("Kryv: variables ready for {}", names.join(", "));

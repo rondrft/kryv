@@ -4,13 +4,16 @@
   import { settle } from "./lib/motion";
   import { vault } from "./lib/vault.svelte";
   import { welcome } from "./lib/welcome.svelte";
+  import Account from "./screens/Account.svelte";
   import Create from "./screens/Create.svelte";
   import Detail from "./screens/Detail.svelte";
   import Projects from "./screens/Projects.svelte";
   import RecoveryKey from "./screens/RecoveryKey.svelte";
   import Refused from "./screens/Refused.svelte";
   import Restore from "./screens/Restore.svelte";
+  import SecretKey from "./screens/SecretKey.svelte";
   import Security from "./screens/Security.svelte";
+  import SignIn from "./screens/SignIn.svelte";
   import Unlock from "./screens/Unlock.svelte";
 
   const screen = $derived(vault.shown);
@@ -27,6 +30,10 @@
   <Create />
 {:else if screen.name === "recoveryKey"}
   <RecoveryKey recoveryKey={screen.key} />
+{:else if screen.name === "secretKey"}
+  <SecretKey secretKey={screen.key} next={screen.next} />
+{:else if screen.name === "signIn"}
+  <SignIn />
 {:else if screen.name === "unlock"}
   <Unlock />
 {:else if screen.name === "newerVault" || screen.name === "notAVault"}
@@ -42,6 +49,8 @@
       <Projects />
     {:else if screen.name === "detail"}
       {#key screen.project}<Detail id={screen.project} />{/key}
+    {:else if screen.name === "account"}
+      <Account />
     {:else}
       <Security />
     {/if}

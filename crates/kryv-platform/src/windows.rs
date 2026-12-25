@@ -17,6 +17,9 @@ use windows_sys::Win32::Security::Credentials::{
     CRED_PERSIST_SESSION, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
     CredWriteW,
 };
+use windows_sys::Win32::Security::Cryptography::{
+    CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+};
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce, GetTokenInformation,
     INHERIT_ONLY_ACE, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
@@ -29,6 +32,8 @@ use windows_sys::Win32::System::LibraryLoader::{
 };
 use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows_sys::core::BOOL;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -249,6 +254,88 @@ pub(crate) fn delete_secret(name: &str) -> io::Result<()> {
         Err(error) if is_not_found(&error) => Ok(()),
         result => result,
     }
+}
+
+pub(crate) fn protect(purpose: &str, secret: &[u8]) -> io::Result<Vec<u8>> {
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    // SAFETY: the inputs outlive the call, which does not write to them, and the output is a local.
+    check(unsafe {
+        CryptProtectData(
+            &blob(secret)?,
+            ptr::null(),
+            &blob(purpose.as_bytes())?,
+            ptr::null(),
+            ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    })?;
+    // SAFETY: the call succeeded, so the output is an allocation of this function.
+    Ok(unsafe { take(output) }.to_vec())
+}
+
+pub(crate) fn unprotect(purpose: &str, protected: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    // SAFETY: the inputs outlive the call, which does not write to them, and the output is a local.
+    check(unsafe {
+        CryptUnprotectData(
+            &blob(protected)?,
+            ptr::null_mut(),
+            &blob(purpose.as_bytes())?,
+            ptr::null(),
+            ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    })?;
+    // SAFETY: the call succeeded, so the output is an allocation of this function.
+    Ok(unsafe { take(output) })
+}
+
+/// The API takes mutable pointers, but documents that it only reads the inputs.
+fn blob(bytes: &[u8]) -> io::Result<CRYPT_INTEGER_BLOB> {
+    Ok(CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(bytes.len()).map_err(|_| io::ErrorKind::InvalidInput)?,
+        pbData: bytes.as_ptr().cast_mut(),
+    })
+}
+
+/// Copies what the data protection API returned, erases it and frees it.
+///
+/// # Safety
+///
+/// `output` has to come from a call that succeeded, and not be used afterwards.
+unsafe fn take(output: CRYPT_INTEGER_BLOB) -> Zeroizing<Vec<u8>> {
+    let memory = Local(output.pbData.cast());
+    if memory.0.is_null() || output.cbData == 0 {
+        return Zeroizing::default();
+    }
+    // SAFETY: the caller guarantees that this is an allocation of this size that nothing else uses.
+    let bytes = unsafe { std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize) };
+    let copy = Zeroizing::new(bytes.to_vec());
+    bytes.zeroize();
+    copy
+}
+
+pub(crate) fn open_in_browser(url: &str) -> io::Result<()> {
+    let verb = wide(OsStr::new("open"))?;
+    let url = wide(OsStr::new(url))?;
+    // SAFETY: both texts are NUL-terminated and outlive the call, and the rest may be null.
+    let result = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            verb.as_ptr(),
+            url.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Not a real handle: up to 32 it is an error code.
+    if result as usize <= 32 {
+        return Err(io::Error::from_raw_os_error(result as i32));
+    }
+    Ok(())
 }
 
 pub(crate) fn leave_ctrl_c_to_children() -> io::Result<()> {

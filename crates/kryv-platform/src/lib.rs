@@ -2,7 +2,7 @@
 //!
 //! This is the only crate with unsafe code. It exposes a few safe operations and nothing else:
 //! creating a file that only the current user can open, keeping a secret for the current logon
-//! session, leaving Ctrl+C to a child process, loading DLLs from System32 only, keeping the heap out
+//! session, encrypting one for the current user, opening a page in the browser, leaving Ctrl+C to a child process, loading DLLs from System32 only, keeping the heap out
 //! of crash reports, preparing the window of the application, waiting for changes in a registry
 //! key, and asking the running application to close. The text of `PATH` is here too, because only
 //! Windows writes it like this.
@@ -62,6 +62,30 @@ pub fn delete_secret(name: &str) -> io::Result<()> {
     imp::delete_secret(name)
 }
 
+/// Encrypts a secret so that only the current user of this computer can read it, even if somebody
+/// copies the result. `purpose` has to be the same to read it.
+pub fn protect(purpose: &str, secret: &[u8]) -> io::Result<Vec<u8>> {
+    imp::protect(purpose, secret)
+}
+
+/// Reads a secret encrypted by [`protect`].
+pub fn unprotect(purpose: &str, protected: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
+    imp::unprotect(purpose, protected)
+}
+
+/// Opens a page in the browser of the user. Refuses anything that is not a web address, because the
+/// system would run it.
+pub fn open_in_browser(url: &str) -> io::Result<()> {
+    let is_web = url.starts_with("https://") || url.starts_with("http://");
+    let is_plain = url
+        .bytes()
+        .all(|byte| byte.is_ascii_graphic() && byte != b'"');
+    if !is_web || !is_plain {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    imp::open_in_browser(url)
+}
+
 /// Makes this process survive Ctrl+C, which child processes still receive.
 pub fn leave_ctrl_c_to_children() -> io::Result<()> {
     imp::leave_ctrl_c_to_children()
@@ -78,4 +102,40 @@ pub fn restrict_dll_search() -> io::Result<()> {
 /// copies of the password and of revealed values can remain. Elsewhere there is nothing to change.
 pub fn keep_heap_out_of_crash_reports() -> io::Result<()> {
     imp::keep_heap_out_of_crash_reports()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    #[test]
+    fn only_web_pages_are_opened() {
+        for url in [
+            "file:///C:/Windows/System32/calc.exe",
+            "calc.exe",
+            "ms-settings:",
+            "https://kryv.example/\" --flag",
+            "https://kryv.example/a b",
+            "https://kryv.example/\r\n",
+            "",
+        ] {
+            assert!(super::open_in_browser(url).is_err(), "opened {url:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_protected_secret_is_only_for_its_purpose() {
+        let secret = b"not a real secret";
+        let protected = super::protect("test/one", secret).unwrap();
+        assert!(!protected.windows(6).any(|part| part == b"secret"));
+        assert_eq!(
+            super::unprotect("test/one", &protected).unwrap().as_slice(),
+            secret
+        );
+        assert!(super::unprotect("test/two", &protected).is_err());
+        let mut changed = protected.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        assert!(super::unprotect("test/one", &changed).is_err());
+        assert!(super::unprotect("test/one", b"").is_err());
+    }
 }

@@ -4,7 +4,6 @@
 
 mod app;
 mod appearance;
-mod auto_lock;
 mod clipboard;
 pub mod commands;
 mod error;
@@ -12,6 +11,7 @@ pub mod input;
 mod output;
 pub mod path;
 mod quit;
+mod timer;
 mod tray_icon;
 mod window;
 

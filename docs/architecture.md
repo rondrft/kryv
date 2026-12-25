@@ -1,11 +1,12 @@
 # Architecture
 
-What exists today, and the design of the next phase. The formats are in
+The parts of Kryv, and how accounts and synchronization work. The formats are in
 [Vault and backup format](format.md), and what is protected in the [threat model](../SECURITY.md).
 
-## Today
+## Parts
 
-Kryv is a Rust workspace with a page in Svelte. Nothing connects to the network.
+Kryv is a Rust workspace with a page in Svelte. Nothing connects to the network until the user signs in
+to an account.
 
 | Part | Does |
 | --- | --- |
@@ -14,84 +15,99 @@ Kryv is a Rust workspace with a page in Svelte. Nothing connects to the network.
 | `kryv-project` | Recognizes projects, reads git and watches folders. |
 | `kryv-inject` | Reads and writes env files, and starts programs with variables. |
 | `kryv-platform` | Calls to the operating system. The only crate with `unsafe`. |
+| `kryv-sync` | The client of the server, and the only crate that uses the network. It cannot decrypt anything. |
 | `kryv-core` | Use cases. The only crate that the programs use. |
 | `kryv-cli`, `app` and `ui` | The `kryv` command, and the desktop application with its page. |
 
 Values reach a program or the page only when the user asks for them, and the vault is opened for each
 operation and closed again.
 
-## Phase 4: accounts and synchronization
+## Accounts and synchronization
 
-**Status: design. None of it exists yet.** It ends when a formatted computer recovers every project after
-signing in and entering the master password.
+**Status: built, not reviewed by anybody else, and there is no public server.** The server is a Spring Boot
+service with PostgreSQL in its own repository, which has its API (OpenAPI), its threat model and its
+decisions.
 
 ### Principles
 
-1. Synchronization is optional. Without an account everything works as today.
-2. Who the user is and what can be decrypted are separate. Signing in gives access to ciphertext; only the
-   master password or the recovery key opens it, and neither leaves the computer in any form, not even as a
-   hash.
+1. Synchronization is optional. Without an account everything works, and no network code runs.
+2. Who the user is and what can be decrypted are separate. Signing in gives access to ciphertext. Only the
+   master password with the Secret Key, or the recovery key, opens it, and none of them leaves the computer in
+   any form, not even as a hash.
 3. The server is not trusted with contents, nor with being honest about them. It can refuse to serve, and
-   the clients have to notice if it does anything else.
-4. The local vault is the one that counts. The server is a meeting point for devices, not a backup:
-   `kryv export` is still the backup.
+   the clients notice if it does anything else, with the limits that are written below.
+4. The local vault is the one that counts, and works without network. The server is a meeting point for
+   devices, not a backup: `kryv export` is still the backup.
+5. A plan limits only what the server does. See [Plans](plans.md).
 
-A new crate, `kryv-sync`, holds the client and is the only one that uses the network. It receives records
-already encrypted from `kryv-core` and cannot decrypt them. The server is a Spring Boot service with
-PostgreSQL, in its own repository.
+### Signing in
 
-### Accounts
+There are no passwords of our own. A second password would be a second thing to steal, and people would use
+the master password for it. The user signs in with GitHub, with a passkey or, in an emergency, with a recovery
+code, always in the browser of the system: Kryv never shows a sign-in page itself.
 
-**No passwords of our own.** A second password would be a second thing to steal, and people would use the
-master password for it.
-
-**First, GitHub.** The browser of the system opens; the application never shows a sign-in page itself.
-
-1. The client makes a verifier and its SHA-256 challenge, listens on a random port of `127.0.0.1`, and
-   opens `/v1/auth/github` with the challenge and the port.
-2. The server sends the browser to GitHub with a random `state`, tied to the browser by a cookie, and
+1. The client makes a verifier, its SHA-256 challenge and a `state`, listens on a random port of
+   `127.0.0.1`, and opens `/v1/auth/start` with them, the public key and the name of the device.
+2. For GitHub, the server sends the browser there with its own `state`, tied to the browser by a cookie, and
    PKCE. GitHub returns to the server, which holds the client secret. It is never in the programs.
-3. The server exchanges the code, asks GitHub who the user is, and **discards the token at once**.
-4. The server shows the name of the device and asks the user to confirm. It then sends the browser to
-   the local port with a code that works once and for one minute.
-5. The client exchanges that code, the verifier and its device key for a session. Another program that
-   sees the code cannot use it without the verifier.
-
-The device flow, where the user copies a code to a page, is left out: it is what attackers use to
-have somebody approve a device that is not theirs. A computer without a browser can wait until there
-is a real need.
-
-**Scopes: none.** Without any, GitHub allows reading only the public profile, which has all that is
-needed. Kryv never asks for email addresses, repositories or organizations.
+3. The server asks GitHub who the user is and discards the token at once.
+4. The server shows the name of the device and the account, and asks the user to confirm. It then sends
+   the browser to the local port with a code that works once and for one minute.
+5. The client exchanges the code with the verifier and a signature of the device key. Another program that
+   sees the code cannot use it.
 
 **The account is the numeric id of GitHub**, never the user name, because a name can be changed and then
-taken by another person. The server keeps the pair `(provider, id)`, and the name only to show it.
+taken by another person. Kryv asks for no scope, so it never sees email addresses, repositories or
+organizations.
 
-**Then, passkeys.** A signed-in user adds one or more. They work on the site of the service, in the same
-browser flow, so step 2 changes and nothing else does. Once there are two, or one and a recovery code, the
-user can disconnect GitHub, so losing that account does not lose this one. The WebAuthn extension that
-derives keys (PRF) could replace the master password some day; it is out of this phase.
+A signed-in user can add passkeys. GitHub can be disconnected when two of them are left, or one and a
+recovery code. The device flow, where the user copies a code to a page, is left out: it is what attackers use
+to have somebody approve a device that is not theirs.
 
 ### Devices
 
-Each device makes an Ed25519 key pair when it signs in. The private key is stored encrypted in the vault,
-in a table that backups leave out, and is not exportable from the programs. The server keeps the public
-key, a name that the user can change, and the dates of the first and last use.
+Each device makes an Ed25519 key pair when it signs in. The private key is protected by Windows for the user
+(DPAPI) and then encrypted in the vault, in a table that backups leave out. So neither a copied data folder
+nor an unlocked backup is a device.
 
-- A session is a token of 15 minutes tied to the key. **Each request is signed** over its method, path,
-  body hash, time and a number used once, so a stolen token is worth nothing. There is no long-lived token:
-  to renew the session the device signs a challenge, which needs the vault unlocked.
-- **List.** Every device sees all of them, with the last use and which one is itself.
-- **Adding one** notifies the others, and shows until somebody dismisses it.
-- **Revoking** takes effect on the next request. It needs a recent sign-in, so that an unlocked and
-  forgotten computer cannot expel the others.
+- **Each request is signed** over its method, path, body hash, time, a number used once and the token, so a
+  stolen token is worth nothing without the key.
+- A session has an access token of 15 minutes and a refresh token that changes each time. Using an old
+  one ends the session of the device. The first design had only the short one and a challenge; the second
+  one was added so that a copy of a token is noticed.
+- Revoking a device takes effect on its next request. It needs a recent sign-in, as do deleting the
+  account and changing the ways to sign in, so an unlocked and forgotten computer is not enough.
+- With no room for another device, signing in shows the ones that there are and offers to replace one.
 
-Revoking stops a device from receiving anything new. **It does not erase what it already has**, and
-whoever has its vault unlocked has the vault key. So revoking a lost device offers to change the vault key:
-a device encrypts every record again under a new one and sends them as a single change, and the others
-ask for the password the next time. Values that the lost device could read have to be changed where
-they are used, and the interface has to say so. Changing the vault key does not exist in the local vault
-yet and comes before this.
+Revoking stops a device from receiving anything new. **It does not erase what it has**, and it had the vault
+key. Changing the vault key does not exist yet. Until it does, values that a lost device could read have to
+be changed where they are used, and Kryv says so.
+
+### The Secret Key
+
+The server has the vault key wrapped by the password. Whoever steals its database could try passwords on
+their own hardware without limit. Argon2id makes each attempt expensive but does not save a weak password. So
+the key that wraps it also needs 128 random bits, created on the first device:
+
+```text
+KEK for the server = HKDF-SHA256(Argon2id(password), salt = Secret Key, info = "kryv/v1/sync-kek")
+```
+
+**It is optional and on by default.** It is stored before it is sent, so an interruption never leaves the
+account with a key that the vault does not know. Until the user says that it is saved, the account warns about
+it, because another one can always be created. It is shown once, with a kit to save or print, and the user has to
+say that it is kept. A new computer asks for it. Losing it is not losing the vault: the recovery key opens it
+alone. Turning it off needs a password that passes a stricter test, because it is then the only barrier, and
+so does any later password.
+
+A server could say that the account has no Secret Key and hand over a vault of its own, wrapped by a password
+that it guessed. It would read whatever is added to that vault. So a new computer does not take its word: the
+user has to say that there is none.
+
+The key is stored in the local vault before the server receives anything. If the answer is lost, Kryv asks what
+the server has, and otherwise sends it again later, so the key on the screen is always the right one.
+
+It only affects the copy on the server. The local vault and the backups keep opening with the password alone.
 
 ### What the server stores
 
@@ -99,181 +115,79 @@ yet and comes before this.
 | --- | --- |
 | Provider, numeric id and user name | In clear |
 | Public keys, names and dates of the devices | In clear |
-| Vault key wrapped by the password, with its Argon2id cost and salt | Only wrapped |
-| Vault key wrapped by the recovery key | Only wrapped |
-| Record: random id, id of its project, revision, size, date, whether it was deleted | In clear |
-| Record: its type, parent, names, paths, remotes, values and descriptions | Encrypted |
-| Blind indexes | Not sent |
+| Passkeys: public key, name, counter | In clear |
+| Vault key wrapped twice, with its Argon2id cost and salt, and whether it needs a Secret Key | Only wrapped |
+| Record: a keyed hash of its id and of the id of its project, revision, size, whether it was deleted or is a previous value | In clear |
+| Record: its type, parent, names, paths, remotes, values, descriptions and date | Encrypted |
 
-A record is encrypted again for sending, under a key of its own purpose derived from the vault key. The
-columns that are clear in the local file, such as the type, the parent and the blind indexes, go inside.
-The id of the account, that of the record and its revision are the associated data. The contents are
-padded to multiples of 256 bytes, so that the size says little about a value.
+The ids are hashed because the one of a project is also in its folder, where other people can see it. The
+contents are padded to multiples of 256 bytes, so that the size says little about a value. What still shows is
+how many projects and records there are, how large they are and when they change.
 
-The id of the project stays in clear because the server has to count projects and fetch a single one. It
-is random and is not the `kryv-id` of the folder. What still shows is how many projects and records there
-are and when they change.
-
-`project`, `env_file`, `variable` and `variable_version` synchronize. The folders of each computer,
-the digests of written files, the watched folders and the audit events stay where they are.
+Projects, env files, variables and their previous values synchronize. The folders of each computer, the
+digests of written files, the watched folders and the audit events stay where they are.
 
 ### Changes and conflicts
 
-Concurrency is optimistic and per record. Each device keeps, for each record, the last revision that the
-server confirmed, in a new table that backups leave out.
+Each device keeps, for each record, the last revision that the server confirmed. A device sends a group of
+changes, which the server accepts whole or not at all, and only on top of the last one. Otherwise the device
+receives first and tries again. For each record that arrives:
 
-1. A device sends a record with its new revision and the one that it started from.
-2. The server accepts it only if that is still the current one, and adds it to the list of changes of
-   the account, which gives it a sequence number.
-3. Otherwise it answers with the current record, and nothing of the request is applied. A request
-   is a transaction, so half a change of a file never arrives.
+- Same contents, or only one side changed: nothing to decide.
+- Both changed the same variable: **nobody wins silently**. The one from the server is the current value, the
+  local one goes to its history, and the conflict is shown until the user chooses.
+- One deleted and the other changed: the change stays, because deleting again is easy and guessing a value is
+  not.
+- Both changed the same project or file: the notes are joined, a project that keeps its values out of files goes
+  on doing so, and for its name, remote and path the ones of the server stay. How many were replaced is shown.
+- Two devices added the same file or the same variable: they become one, with a conflict if the values differ.
 
-After a refusal, the device receives the new record and compares:
+Clocks decide nothing between devices. They are only shown.
 
-- Same contents: nothing to do.
-- Only one side changed since the common revision: that one stays.
-- Both changed the same variable: **nobody wins silently**. The one from the server stays as the current
-  value, the local one goes to its history, and the project shows a conflict until the user chooses. The
-  chosen value is a new change with a higher revision.
-- One deleted and the other changed: the change stays, because deleting again is easy and guessing a
-  value is not.
+The value that a device had always goes to its history when another one replaces it, whether or not the server
+still has it. A deleted project whose last values the server had forgotten is restored with what there is, and
+the variables that may be out of date are named. When a change brings back a project or a file that was deleted,
+the variables whose last value is not known for sure stay deleted, and are named too.
 
-A deletion is a record without contents, kept for at least 180 days. A device that comes back after longer
-receives everything again instead of a list of changes.
+New wrapped keys that got no answer are kept, with their Secret Key, and sent again until the server has them or
+shows newer ones of another device. In that case the vault remembers that the password and the Secret Key of
+here are not the ones of the account, and says so until the user creates another Secret Key.
 
-Clocks decide nothing. They are only shown.
+A group is written down before it is sent. If the answer is lost, the device recognizes its own changes when they
+come back, instead of taking them for the ones of another.
 
 ### A server that lies
 
-Encryption stops the server from reading or inventing records, but not from serving old ones, hiding some,
-or showing each device a different story. To notice it, changes form a chain: each accepted request
-carries the hash of the previous one, the hashes of its records and a code (HMAC-SHA256) under a key derived
-from the vault key.
+Encryption stops the server from reading or inventing records, but not from serving old ones, hiding some, or
+showing each device a different story. To notice it, changes form a chain: each group has a link with its
+number, the hash of the previous link, and the id, revision, flags and hash of each record, under a code
+(HMAC-SHA256) whose key comes from the vault key.
 
-- A device remembers the last link that it saw. If the server offers a chain that does not contain it,
-  the device stops synchronizing and says why.
-- A new device checks that the chain is complete and that the records match it. **It cannot know whether
-  there is a more recent one**, so it shows the date of the last change and the device that made it.
-  This limit has no solution without another device.
-
-This also covers, for synchronized vaults, what the threat model lists today as not protected about old
-copies and deleted rows, as long as the attacker does not control the device.
-
-### API
-
-JSON over HTTPS with TLS 1.3, under `/v1`. Binary data is base64url. Times are Unix milliseconds. Every
-response has `Cache-Control: no-store`.
-
-| Request | Does |
-| --- | --- |
-| `GET /v1/auth/github?challenge=&port=` | Starts signing in, in the browser |
-| `GET /v1/auth/github/callback` | Return from GitHub |
-| `POST /v1/auth/devices` | Exchanges the code and verifier, and registers the device key |
-| `POST /v1/auth/challenge`, `POST /v1/auth/session` | Renews a session by signing |
-| `GET /v1/account` | Account, plan, limits and what is used |
-| `DELETE /v1/account` | Deletes everything. Needs a recent sign-in |
-| `GET /v1/devices` | Lists devices |
-| `PATCH /v1/devices/{id}`, `DELETE /v1/devices/{id}` | Renames or revokes one |
-| `GET /v1/keys`, `PUT /v1/keys` | Wrapped keys. Replacing them names the version that is replaced |
-| `POST /v1/sync/push` | Sends changes |
-| `GET /v1/sync/pull?cursor=&limit=` | Changes after a sequence number |
-| `DELETE /v1/projects/{id}` | Stops synchronizing a project and deletes it from the server |
-
-```http
-POST /v1/sync/push
-Authorization: Bearer <session>
-Signature: <Ed25519 over the request>
-Idempotency-Key: <random>
-
-{
-  "previous": "<hash of the last link>",
-  "link": "<code of this one>",
-  "records": [
-    { "id": "…", "project": "…", "base": 4, "rev": 5, "deleted": false, "payload": "…" }
-  ]
-}
-```
-
-```http
-200 { "cursor": 812 }
-409 { "error": "conflict", "records": [ { "id": "…", "rev": 5, "payload": "…" } ] }
-```
-
-| Status | `error` | Meaning |
-| --- | --- | --- |
-| 401 | `session`, `revoked` | Renew it, or sign in again |
-| 402 | `limit` | The plan does not allow more. Says which limit, and reading still works |
-| 409 | `conflict`, `chain` | Receive first |
-| 413 | `too_large` | Over 64 KiB for a record, or 1 MiB or 500 records for a request |
-| 429 | `slow_down` | With `Retry-After` |
-
-An `Idempotency-Key` repeated within a day returns the first answer, so a device can repeat a request whose
-answer it did not receive. Errors never repeat what was sent, and logs have ids and sizes only.
+- A device remembers the last link that it saw. It refuses a chain that does not continue it, or that
+  skips, repeats, reorders or changes something. It stops synchronizing, says why, and the vault stays as it
+  was.
+- Every record has to match its last link, and be there. The only ones that can be missing are previous
+  values, because the plan decides how long they are kept. **A server can hide those without being noticed.**
+- A new device checks that the chain is complete. **It cannot know whether there is a more recent one**, so
+  it shows the date of the last change. This has no solution without another device.
+- Two devices that are shown different stories notice it only when the server tries to join them.
 
 ### A new computer
 
 1. The user signs in and names the device.
-2. The client receives the wrapped keys and asks for the master password, and the Secret Key if there is
-   one. With the recovery key it needs neither.
-3. It receives the records, checks the chain and creates a local vault.
-4. The projects appear. The folders are matched as when a backup is restored, and nothing is written until
-   the user accepts.
+2. Kryv receives the wrapped keys and asks for the master password and the Secret Key, or for the recovery key
+   alone.
+3. It creates a local vault under that password, receives the records and checks the chain.
+4. The projects appear. A folder with the same remote or first commit is suggested, as when a backup is
+   restored, and nothing is written until the user accepts.
 
-### Additions to the threat model
+If the computer already has the vault of another account or another key, it is put aside under another name,
+after asking. Two different vaults are never mixed.
 
-| Threat | Answer | What remains |
-| --- | --- | --- |
-| The database of the server is stolen | Only ciphertext and wrapped keys | Guessing the master password without limit. See the open question |
-| The server is malicious | Chain of changes, no trust in its answers | Refusing service, metadata, old data for a new device |
-| The GitHub account is stolen | It gives ciphertext and no key. The other devices are told | Deleting the account or revoking devices: both need a recent sign-in, and the local vaults stay |
-| A session is stolen | It is tied to the device key and lasts 15 minutes | Nothing without the key |
-| A device is stolen | Revoking it, and changing the vault key | What it already had, if it was unlocked or its password is guessed |
-| Somebody is tricked into approving a device | No device flow, confirmation with the name, notice in the others | They still need the master password |
-| Another user of the server | Every query is limited to the account of the session, checked by tests | Errors in the server |
-| A malicious update of the client | Signed releases, which come before this phase | Whoever controls the signing key |
+### Open questions
 
-Not protected: when and how much somebody works, which can be seen from the dates, and the IP address,
-which the server sees and keeps for 7 days at most to stop abuse.
-
-### Open question: the Secret Key
-
-> **To decide before writing any code of this phase**, because it changes what is stored on the first day.
-
-The server will have the vault key wrapped by the password. Whoever steals its database can try passwords
-on their own hardware without limit. Argon2id makes each attempt expensive, but does not save a weak
-password. A Secret Key is 128 random bits that are created on the first device and mixed with the password:
-
-```text
-KEK for the server = HKDF-SHA256(Argon2id(password), salt = Secret Key, info = "kryv/v1/sync-kek")
-```
-
-Without it the wrapped key cannot be attacked, however weak the password is.
-
-| Option | For | Against |
-| --- | --- | --- |
-| None | Only the password on a new computer | The security of the server is that of the weakest password |
-| Mandatory | The strongest, and the same for everybody | Somebody who formats their only computer and did not keep it loses access |
-| **Optional, recommended and on by default** | Protects whoever does not decide, and lets the others choose | Two paths to test and explain |
-
-**Recommendation: optional, recommended and on by default.**
-
-- It is created when synchronization is turned on, and shown together with the recovery key as one page to
-  save or print. Any unlocked device shows it again.
-- Losing it is not losing the vault: the recovery key opens it without the Secret Key. This is what makes it
-  reasonable to have it on by default.
-- Turning it off needs the master password, and a password that passes a stricter test than the local one,
-  because then it is the only barrier. The interface says so in one sentence.
-- It affects only the copy on the server. The local vault and the backups keep opening with the password
-  alone, so the format does not change for those who do not synchronize.
-
-What would change this recommendation: seeing in tests with real users that many lose both keys.
-
-### Order of work
-
-1. Changing the vault key in the local vault, with its migration and tests.
-2. Signed releases and updates, because from here on there is something remote to attack.
-3. `kryv-sync` against a server in memory: records, chain and conflicts, with property tests that mix the
-   changes of several devices and a server that lies.
-4. The server, with GitHub, devices and limits.
-5. Passkeys.
-6. An external review of the protocol, before opening it to other people.
+- **Changing the vault key**, so that revoking a device also closes what comes next to whoever copied the key.
+  Every record has to be encrypted again and sent as a single change.
+- **Notices of new devices.** The list shows them, but nothing calls attention to one.
+- **Signed releases and updates**, which should exist before any public server.
+- **An external review** of the protocol, before opening it to other people.

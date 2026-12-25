@@ -1,4 +1,4 @@
-# Strict rules for the crates that handle keys and the vault, without any of the exceptions that
+# Strict rules for the crates that handle keys and the vault, without the exceptions that only
 # the desktop application needs in deny.toml.
 
 [graph]
@@ -9,12 +9,23 @@ yanked = "deny"
 
 [licenses]
 allow = ["MIT", "Apache-2.0"]
-exceptions = [{ allow = ["Unicode-3.0"], crate = "unicode-ident" }]
+exceptions = [
+  { allow = ["Unicode-3.0"], crate = "unicode-ident" },
+  # Signatures of the devices of an account; used unmodified.
+  { allow = ["BSD-3-Clause"], crate = "ed25519-dalek" },
+  # Arithmetic of ed25519-dalek; used unmodified.
+  { allow = ["BSD-3-Clause"], crate = "curve25519-dalek" },
+  # Comparisons that take constant time; used unmodified.
+  { allow = ["BSD-3-Clause"], crate = "subtle" },
+]
 
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = true
+skip = [
+  { crate = "syn@2.0.119", reason = "a macro of curve25519-dalek, which runs only at build time" },
+]
 
 [sources]
 unknown-registry = "deny"

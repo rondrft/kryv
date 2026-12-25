@@ -7,11 +7,15 @@ use crate::vault::{connect, remove_files};
 use crate::{Error, Result, Vault, repo, schema};
 
 /// Tables that only make sense on the device that wrote them.
-const LOCAL_TABLES: [&str; 4] = [
+const LOCAL_TABLES: [&str; 8] = [
     "project_location",
     "env_file_state",
     "scan_root",
     "audit_event",
+    "sync_account",
+    "sync_state",
+    "sync_conflict",
+    "sync_sending",
 ];
 
 impl Vault {
@@ -63,6 +67,41 @@ impl Vault {
         copy.close().map_err(|(_, error)| error)?;
         Ok(())
     }
+}
+
+/// Copies the whole vault before a change of format, which has no way back. The name appears only once
+/// the copy is complete and on the disk, so an interruption never leaves half of one.
+pub(crate) fn save_before_upgrade(conn: &Connection, path: &Path) -> Result<()> {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(format!(
+        ".{:08x}.partial",
+        u32::from_le_bytes(kryv_crypto::random_bytes()?)
+    ));
+    let partial = PathBuf::from(partial);
+    let target = partial
+        .to_str()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    kryv_platform::create_private(&partial)?;
+    let copied = conn
+        .execute("VACUUM INTO ?1", [target])
+        .map_err(Error::from)
+        .and_then(|_| {
+            let copy = connect(&partial)?;
+            // Another program may have upgraded the vault just before the copy.
+            let is_old = schema::is_outdated(&copy)?;
+            copy.close().map_err(|(_, error)| error)?;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&partial)?
+                .sync_all()?;
+            // If it has done it since then, that one has the copy.
+            if is_old && schema::is_outdated(conn)? {
+                std::fs::rename(&partial, path)?;
+            }
+            Ok(())
+        });
+    remove_files(&partial);
+    copied
 }
 
 pub(crate) fn check_structure(conn: &Connection) -> Result<()> {

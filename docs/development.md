@@ -16,6 +16,21 @@ it when you set it.
 | `pnpm tauri dev`, in `ui` | Runs the application and reloads it on changes. It opens the default vault unless `KRYV_HOME` is set. |
 | `pnpm tauri build`, in `ui` | `target/release/kryv-app.exe` and `kryv.exe`, and their installer in `target/release/bundle/nsis` |
 
+### Nothing about the computer that builds
+
+Rust writes the path of each source file into the program, for the messages of a panic. `pnpm tauri build`
+replaces the folders of the repository, of cargo and of the toolchain with `/kryv`, `/cargo` and `/rust`,
+and then searches both programs and everything inside the installer. The build fails if it finds one of
+those folders, any home folder, or a word that you add to the settings of your clone:
+
+```sh
+git config --add kryv.forbiddenWord WORD
+```
+
+With such a word, it also refuses to build in a folder whose path has it. `node scripts/tauri.mjs --scan
+FOLDER`, in `ui`, searches a `target/release` that is already built. `cargo build --release` alone does
+none of this, so do not publish its result.
+
 ## Installer
 
 The installer is in `app/installer`. Its images come from the logo of the application; after changing
@@ -53,7 +68,8 @@ The folder receives the records and the differences of each update. To compare a
 use `manifest.ps1`, next to it.
 
 `app\installer\tests\tree.ps1 -Makensis PATH` checks that deleting the settings folder on uninstall
-does not follow junctions out of it.
+does not follow junctions out of it. `vault.ps1 -Makensis PATH`, next to it, checks that deleting the vault
+leaves no copy of it.
 
 `app\installer\tests\command.ps1` checks how the installer handles the `kryv` command and `PATH`, with a
 temporary registry key instead of the real variables. The application changes `PATH` for the installer, so
@@ -63,6 +79,24 @@ it needs a stand-in that uses that key. `makensis.exe` is in `%LOCALAPPDATA%\tau
 cargo build -p kryv-app --example path_entry
 powershell -ExecutionPolicy Bypass -File app\installer\tests\command.ps1 -Makensis PATH -Program target\debug\examples\path_entry.exe
 ```
+
+## Tests with a server
+
+The tests of synchronization that need a real server are ignored by default. They run against a copy of the
+server on this computer, with a simulated GitHub and a database that disappears. In the repository of the
+server, start it:
+
+```sh
+./mvnw test-compile exec:java     # http://localhost:8080
+```
+
+Then, here:
+
+```sh
+KRYV_TEST_SERVER=http://localhost:8080 cargo test --workspace --all-features --locked -- --include-ignored
+```
+
+They create their own accounts and use temporary folders.
 
 ## Slow tests and fuzzing
 
@@ -78,7 +112,9 @@ The fuzz targets cover the env file parser (`dotenv`), changing the values of a 
 payload decoder (`payload`), opening a backup up to the password (`backup`), the files that identify a
 project (`signals`), remote URLs (`remote`), the settings of a repository (`settings`), the rules of an
 example file (`example`), writing a value in other formats and finding it in a repository (`values`), and
-the text of `PATH` that the installer changes (`path`). They use a pinned nightly toolchain. On Windows, run them from a Developer PowerShell,
+the text of `PATH` that the installer changes (`path`). Four more read what comes from a server or from
+the browser: the answers (`answer`), the links and records (`link`), the wrapped keys (`keys`) and the return
+of a sign-in (`callback`). They use a pinned nightly toolchain. On Windows, run them from a Developer PowerShell,
 which puts the sanitizer library in `PATH`:
 
 ```sh

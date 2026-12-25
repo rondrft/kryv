@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [dotenv, edit, example, values, payload, backup, signals, remote, settings, path]
+        target: [dotenv, edit, example, values, payload, backup, signals, remote, settings, path, answer, link, keys, callback]
     defaults:
       run:
         working-directory: fuzz

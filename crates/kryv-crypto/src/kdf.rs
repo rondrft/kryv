@@ -69,6 +69,11 @@ impl KdfParams {
         Self::with_fresh_salt(cost)
     }
 
+    /// The same cost with another salt.
+    pub fn with_new_salt(&self) -> Result<Self> {
+        Self::with_fresh_salt(self.cost)
+    }
+
     fn with_fresh_salt(cost: Cost) -> Result<Self> {
         Ok(Self {
             cost,
@@ -108,6 +113,12 @@ impl KdfParams {
         let mut salt = [0; SALT_LEN];
         salt.copy_from_slice(&bytes[14..]);
         Ok(Self { cost, salt })
+    }
+
+    /// Whether [`calibrate`](Self::calibrate) could have chosen this memory. A server cannot ask for
+    /// more, although a file can.
+    pub(crate) fn is_usual(&self) -> bool {
+        self.cost.memory_kib <= CALIBRATION_MAX_MEMORY_KIB
     }
 
     pub(crate) fn derive_kek(&self, password: &SecretString) -> Result<Key> {

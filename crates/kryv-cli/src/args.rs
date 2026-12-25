@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 
 const EXIT_CODES: &str = "\
@@ -15,6 +15,7 @@ Exit codes:
   6    conflicting changes
   7    git tracks a private file
   8    a check found something that needs attention
+  9    the server cannot be reached, or has a problem
   125  `kryv run` failed before starting the program; otherwise it returns the program's code";
 
 /// Encrypted vault for the .env files of your projects.
@@ -143,6 +144,26 @@ pub enum Command {
         #[arg(short, long = "file", value_name = "FILE", requires = "format")]
         files: Vec<String>,
     },
+    /// Keep the vault in an account of a server, encrypted, or bring it to this computer
+    Login(LoginOptions),
+    /// Take this computer out of the account, leaving the projects here
+    Logout,
+    /// Exchange changes with the other computers of the account
+    Sync {
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// See the computers of the account, and remove them
+    Devices {
+        #[command(subcommand)]
+        command: Option<DevicesCommand>,
+    },
+    /// See the account and its plan, and choose what is synchronized
+    Account {
+        #[command(subcommand)]
+        command: Option<AccountCommand>,
+    },
     /// Print a script that completes the commands in a shell
     Completions {
         /// Shell to write it for
@@ -158,6 +179,164 @@ pub enum Command {
         /// Use the recovery key instead of the password
         #[arg(long)]
         recovery: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SignInCommand {
+    /// List the ways to sign in
+    List,
+    /// Add a passkey, which your browser creates
+    AddPasskey {
+        /// Name to tell it apart, such as the place where it is
+        name: String,
+        /// How to prove who you are, if the server asks
+        #[arg(long = "with", value_enum, default_value_t = Method::Github)]
+        method: Method,
+    },
+    /// Remove a passkey
+    RemovePasskey {
+        /// Name of the passkey, or the start of its id
+        passkey: String,
+        /// How to prove who you are, if the server asks
+        #[arg(long = "with", value_enum, default_value_t = Method::Github)]
+        method: Method,
+    },
+    /// Create recovery codes, which replace the previous ones; they do not open the vault
+    RecoveryCodes {
+        /// How to prove who you are, if the server asks
+        #[arg(long = "with", value_enum, default_value_t = Method::Github)]
+        method: Method,
+    },
+    /// Stop signing in with GitHub; it needs two passkeys, or one and a recovery code
+    DisconnectGithub {
+        /// How to prove who you are, if the server asks
+        #[arg(long = "with", value_enum, default_value_t = Method::Passkey)]
+        method: Method,
+    },
+}
+
+#[derive(Debug, ClapArgs)]
+pub struct LoginOptions {
+    /// Address of the server; KRYV_SERVER or the one of the last time by default
+    #[arg(long, value_name = "URL")]
+    pub server: Option<String>,
+    /// How to prove who you are
+    #[arg(long = "with", value_enum, default_value_t = Method::Github)]
+    pub method: Method,
+    /// Name to show for this computer
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Open the vault of the account with the recovery key, and choose another password
+    #[arg(long)]
+    pub recovery_key: bool,
+    /// Put aside the vault of this computer if the account has another one
+    #[arg(long)]
+    pub replace_vault: bool,
+    /// The account has no Secret Key, or it will not have one: only a very strong password protects it
+    #[arg(long)]
+    pub no_secret_key: bool,
+    /// Save the Secret Key, if a new one is created, to this file, NOT encrypted
+    #[arg(long, value_name = "FILE")]
+    pub kit: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Method {
+    /// Your GitHub account
+    Github,
+    /// A passkey that you added to the account
+    Passkey,
+    /// One of the codes for emergencies
+    RecoveryCode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Side {
+    /// The value of this computer
+    Mine,
+    /// The value of the other computer
+    Theirs,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DevicesCommand {
+    /// List them
+    List {
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove another computer, which loses access at once
+    Remove {
+        /// Name of the computer, or the start of its id
+        device: String,
+        /// Do not ask for confirmation
+        #[arg(short, long)]
+        yes: bool,
+        /// How to prove who you are, if the server asks
+        #[arg(long = "with", value_enum, default_value_t = Method::Github)]
+        method: Method,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AccountCommand {
+    /// See and change how you sign in to the account
+    SignIn {
+        #[command(subcommand)]
+        command: Option<SignInCommand>,
+    },
+    /// Show the account, its plan and what is synchronized
+    Show {
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create another Secret Key, and use the password of this computer for the account
+    SecretKey {
+        /// Stop using one, which needs a very strong password
+        #[arg(long, conflicts_with = "kit")]
+        off: bool,
+        /// Save it to this file, NOT encrypted
+        #[arg(long, value_name = "FILE")]
+        kit: Option<PathBuf>,
+    },
+    /// Synchronize a project that was excluded
+    Include {
+        /// Name of the project, or the start of its id
+        project: String,
+    },
+    /// Keep a project only in the computers that have it, and remove it from the server
+    Exclude {
+        /// Name of the project, or the start of its id
+        project: String,
+    },
+    /// List the variables that changed in two computers at the same time
+    Conflicts {
+        /// Show the values too
+        #[arg(long)]
+        values: bool,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Choose a value for one of those variables; the other one stays in its history
+    Resolve {
+        /// Start of the id that `kryv account conflicts` shows
+        variable: String,
+        /// Which value to use
+        #[arg(long, value_enum)]
+        keep: Side,
+    },
+    /// Delete the account and everything that the server has, leaving the projects here
+    Delete {
+        /// Do not ask for confirmation
+        #[arg(short, long)]
+        yes: bool,
+        /// How to prove who you are, if the server asks
+        #[arg(long = "with", value_enum, default_value_t = Method::Github)]
+        method: Method,
     },
 }
 

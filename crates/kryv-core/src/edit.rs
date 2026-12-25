@@ -30,7 +30,7 @@ pub enum EditKind {
     /// The value, the description or both are different.
     Changed(Previous),
     /// The variable was deleted.
-    Deleted,
+    Deleted(Deleted),
 }
 
 /// What a variable had before a change.
@@ -40,6 +40,11 @@ pub struct Previous {
     value: Option<VersionId>,
     description: Option<String>,
 }
+
+/// Where the history has the value of a deleted variable. Others can arrive later from another
+/// computer, and look newer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deleted(VersionId);
 
 impl EditKind {
     /// A change of the value that has just been made, with the description that there was.
@@ -132,7 +137,8 @@ impl Workspace {
                 rev: rev + 1,
                 ..variable
             };
-            Ok(Some((variable, EditKind::Deleted)))
+            let value = last_version(vault, id)?.ok_or(kryv_vault::Error::NotFound)?;
+            Ok(Some((variable, EditKind::Deleted(Deleted(value)))))
         })?
         .ok_or(Error::ChangedMeanwhile)
     }
@@ -164,9 +170,8 @@ impl Workspace {
                     };
                     vault.variables().update(id, edit.rev, data)?
                 }
-                EditKind::Deleted => {
-                    let last = last_version(vault, id)?.ok_or(kryv_vault::Error::NotFound)?;
-                    let variable = vault.variables().restore(id, edit.rev, last)?;
+                EditKind::Deleted(Deleted(value)) => {
+                    let variable = vault.variables().restore(id, edit.rev, *value)?;
                     let file = variable.env_file_id;
                     let same_key = vault.variables().list(file)?.into_iter();
                     if same_key.filter(|other| other.data.key == edit.key).count() > 1 {

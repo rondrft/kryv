@@ -84,6 +84,11 @@ pub fn dispatch(
             let text = format!("Backup saved to {}.", backup.display());
             context.say(&text);
         }
+        Command::Login(options) => context.login(&options)?,
+        Command::Logout => context.logout()?,
+        Command::Sync { json } => context.synchronize(json)?,
+        Command::Devices { command } => context.devices(command)?,
+        Command::Account { command } => context.account(command)?,
         Command::Completions { shell } => {
             let mut script = Vec::new();
             generate(shell, &mut Args::command(), "kryv", &mut script);
@@ -114,25 +119,25 @@ impl Proof {
     }
 }
 
-struct Context<'a> {
-    kryv: Kryv,
-    folder: PathBuf,
-    terminal: &'a mut dyn Terminal,
+pub(crate) struct Context<'a> {
+    pub(crate) kryv: Kryv,
+    pub(crate) folder: PathBuf,
+    pub(crate) terminal: &'a mut dyn Terminal,
 }
 
 impl Context<'_> {
     /// Prints one line, which may have names that somebody else chose.
-    fn say(&mut self, line: &str) {
+    pub(crate) fn say(&mut self, line: &str) {
         self.terminal.print(&display_text(line));
     }
 
     /// Like [`say`](Self::say), for notices.
-    fn note(&mut self, line: &str) {
+    pub(crate) fn note(&mut self, line: &str) {
         self.terminal.warn(&display_text(line));
     }
 
     /// Prints data for other programs.
-    fn print_json(&mut self, value: &Value) {
+    pub(crate) fn print_json(&mut self, value: &Value) {
         self.terminal.print(&json::text(value));
     }
 
@@ -199,6 +204,14 @@ impl Context<'_> {
             "Password changed. Your recovery key is still valid. Backups made before this still \
              open with the old password.",
         );
+        let is_pending = match self.kryv.peek() {
+            Ok((mut workspace, _)) => workspace.account_status()?.is_some(),
+            Err(_) => false,
+        };
+        if is_pending {
+            self.terminal
+                .print("Your account still has the old one. Next: `kryv sync`.");
+        }
         if old_key == OldKey::InLog {
             self.terminal.print(
                 "Another program was using the vault, so `vault.db-wal` may still hold the key under \
@@ -208,7 +221,7 @@ impl Context<'_> {
         Ok(())
     }
 
-    fn ask_new_password(&mut self) -> Result<SecretString> {
+    pub(crate) fn ask_new_password(&mut self) -> Result<SecretString> {
         let password = self.ask("New master password: ")?;
         check_password(&password)?;
         if self.ask("Repeat it: ")?.expose_secret() != password.expose_secret() {
@@ -274,8 +287,15 @@ impl Context<'_> {
                 Ok(())
             }
             ProjectCommand::Restore { project } => {
-                let project = self.kryv.open()?.restore_project(&project)?;
+                let (project, unsure) = self.kryv.open()?.restore_project(&project)?;
                 self.say(&format!("Restored {}.", label(&project)));
+                if !unsure.is_empty() {
+                    self.note(&format!(
+                        "The last value of {} did not reach this computer before the server \
+                         forgot it. Check them: they have an older value, or none.",
+                        unsure.join(", ")
+                    ));
+                }
                 Ok(())
             }
             ProjectCommand::Scan { root, depth } => self.scan(root.as_deref(), depth),
@@ -769,11 +789,11 @@ impl Context<'_> {
         Ok(Proof::Recovery(key))
     }
 
-    fn ask(&mut self, prompt: &str) -> Result<SecretString> {
+    pub(crate) fn ask(&mut self, prompt: &str) -> Result<SecretString> {
         self.terminal.secret(prompt).map_err(Failure::Console)
     }
 
-    fn confirm(&mut self, question: &str, yes: bool) -> Result<()> {
+    pub(crate) fn confirm(&mut self, question: &str, yes: bool) -> Result<()> {
         if yes {
             return Ok(());
         }
@@ -788,7 +808,7 @@ impl Context<'_> {
 }
 
 /// Writes Unix milliseconds as a date and time in UTC, such as `2026-01-31 12:05 UTC`.
-fn date(at: i64) -> String {
+pub(crate) fn date(at: i64) -> String {
     let minutes = at.div_euclid(60_000);
     let (days, minutes) = (minutes.div_euclid(1440), minutes.rem_euclid(1440));
     // Days since 0000-03-01 in periods of 400 years, which all have the same length. Years that
@@ -816,12 +836,12 @@ fn describe_invalid(invalid: &Invalid) -> String {
     }
 }
 
-fn label(project: &Project) -> String {
+pub(crate) fn label(project: &Project) -> String {
     let id = project.id.to_string();
     format!("{} [{}]", project.data.name, &id[..SHORT_ID])
 }
 
-fn count(number: usize, noun: &str) -> String {
+pub(crate) fn count(number: usize, noun: &str) -> String {
     let plural = if number == 1 { "" } else { "s" };
     format!("{number} {noun}{plural}")
 }

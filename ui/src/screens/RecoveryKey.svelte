@@ -1,5 +1,6 @@
 <script lang="ts">
   import Gate from "../components/Gate.svelte";
+  import KeyGroups from "../components/KeyGroups.svelte";
   import { vault } from "../lib/vault.svelte";
   import { welcome } from "../lib/welcome.svelte";
 
@@ -7,8 +8,7 @@
 
   let typed = $state("");
 
-  const groups = $derived(recoveryKey.split("-"));
-  const isConfirmed = $derived(typed.trim().toUpperCase() === groups.at(-1));
+  const isConfirmed = $derived(typed.trim().toUpperCase() === recoveryKey.split("-").at(-1));
 
   function finish(event: SubmitEvent) {
     event.preventDefault();
@@ -24,9 +24,7 @@
   step="Step 2 of 2"
   width={460}
 >
-  <div class="key mono" aria-label="Recovery key">
-    {#each groups as group, index (index)}<span>{group}</span>{/each}
-  </div>
+  <KeyGroups label="Recovery key" value={recoveryKey} />
   <form onsubmit={finish}>
     <label class="field">
       <span>Type the last group to confirm that you saved it</span>
@@ -45,21 +43,6 @@
 </Gate>
 
 <style>
-  .key {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 10px 8px;
-    width: 100%;
-    margin-bottom: 22px;
-    padding: 18px 16px;
-    border: 1px solid var(--edge);
-    border-radius: 15px;
-    background: var(--well);
-    font-size: 15px;
-    user-select: text;
-    cursor: text;
-  }
-
   form {
     width: 100%;
   }

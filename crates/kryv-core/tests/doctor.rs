@@ -65,6 +65,7 @@ fn damage_and_leftovers_are_reported() {
     let home = machine.dir.path().join("home");
     fs::write(home.join("replaced-1.db"), "").unwrap();
     fs::write(home.join("incoming-1.db"), "").unwrap();
+    fs::write(home.join("before-format-4-1.db.0a.partial"), "").unwrap();
 
     let checks = diagnose(&machine.kryv);
     let unfinished = find(&checks, "Unfinished files");
@@ -74,6 +75,8 @@ fn damage_and_leftovers_are_reported() {
     assert!(projects.level == Level::Note && projects.text.contains("gone"));
     assert_eq!(find(&checks, "Old vaults").text, "replaced-1.db");
     assert_eq!(find(&checks, "Unfinished restore").text, "incoming-1.db");
+    let copies = find(&checks, "Unfinished copy");
+    assert_eq!(copies.text, "before-format-4-1.db.0a.partial");
 
     machine.kryv.lock().unwrap();
     fs::write(home.join("vault.db"), "not a vault at all").unwrap();

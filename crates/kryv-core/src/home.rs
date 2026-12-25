@@ -2,13 +2,16 @@ use std::env;
 use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kryv_crypto::{RecoveryKey, SessionKey};
+use kryv_sync::{HttpTransport, Transport};
 use kryv_vault::{DeviceId, LockedVault, OldKey, UnlockError, Vault};
 use secrecy::{ExposeSecret, SecretString};
 use zeroize::Zeroizing;
 
+use crate::account::STRONG_ALONE;
 use crate::{Error, Result, Workspace};
 
 /// How long the vault stays unlocked without being used.
@@ -18,7 +21,7 @@ const SESSION: Duration = Duration::from_secs(15 * 60);
 const MIN_PASSWORD: usize = 12;
 
 const VAULT: &str = "vault.db";
-const SESSION_FILE: &str = "session";
+pub(crate) const SESSION_FILE: &str = "session";
 const DEVICE_FILE: &str = "device";
 
 /// Where the key of an unlocked session is kept, apart from the session itself.
@@ -29,6 +32,10 @@ pub trait SecretStore: Send + Sync {
     fn load(&self, name: &str) -> io::Result<Option<Zeroizing<Vec<u8>>>>;
     /// Forgets a secret, if it exists.
     fn delete(&self, name: &str) -> io::Result<()>;
+    /// Encrypts a secret that only this user can read, and only on this computer.
+    fn protect(&self, purpose: &str, secret: &[u8]) -> io::Result<Vec<u8>>;
+    /// Reads a secret encrypted for the same purpose.
+    fn unprotect(&self, purpose: &str, protected: &[u8]) -> io::Result<Zeroizing<Vec<u8>>>;
 }
 
 /// Windows Credential Manager, limited to the current logon session.
@@ -47,6 +54,14 @@ impl SecretStore for SystemStore {
     fn delete(&self, name: &str) -> io::Result<()> {
         kryv_platform::delete_secret(name)
     }
+
+    fn protect(&self, purpose: &str, secret: &[u8]) -> io::Result<Vec<u8>> {
+        kryv_platform::protect(purpose, secret)
+    }
+
+    fn unprotect(&self, purpose: &str, protected: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
+        kryv_platform::unprotect(purpose, protected)
+    }
 }
 
 /// What the user presents to unlock a vault.
@@ -59,7 +74,7 @@ pub enum Credential<'a> {
 }
 
 impl Credential<'_> {
-    fn unlock(self, vault: LockedVault) -> Result<Vault> {
+    pub(crate) fn unlock(self, vault: LockedVault) -> Result<Vault> {
         let result = match self {
             Self::Password(password) => vault.unlock(password),
             Self::Recovery(key) => vault.unlock_with_recovery(key),
@@ -80,8 +95,9 @@ pub struct ImportReport {
 /// The Kryv data folder of the current user.
 pub struct Kryv {
     home: PathBuf,
-    store: Box<dyn SecretStore>,
+    pub(crate) store: Box<dyn SecretStore>,
     session: Duration,
+    pub(crate) transport: Arc<dyn Transport>,
 }
 
 impl Kryv {
@@ -91,6 +107,7 @@ impl Kryv {
             home,
             store,
             session: SESSION,
+            transport: Arc::new(HttpTransport::new()),
         }
     }
 
@@ -150,6 +167,13 @@ impl Kryv {
         check_password(new)?;
         let was_unlocked = self.peek().is_ok();
         let mut vault = current.unlock(self.open_locked()?)?;
+        // It also becomes the one of the account.
+        let is_alone = vault
+            .sync_account()?
+            .is_some_and(|account| account.next_secret_key().is_none());
+        if is_alone && password_strength(new).score < STRONG_ALONE {
+            return Err(Error::NeedsSecretKey);
+        }
         let old_key = vault.change_password(new)?;
         // The change ended the old session, which is tied to the wrapped key.
         if was_unlocked {
@@ -262,8 +286,9 @@ impl Kryv {
         if previous.is_some() {
             self.lock()?;
             // Opening and closing it folds the write-ahead log into the file. A damaged vault
-            // cannot be opened, but replacing it is precisely what the user wants.
-            drop(LockedVault::open(&self.vault_path()));
+            // cannot be opened, but replacing it is precisely what the user wants. An older one is
+            // also upgraded, and keeps its copy.
+            drop(self.open_locked());
         }
         let moved = replace_vault(&self.vault_path(), &incoming, previous.as_deref());
         if moved.is_err() {
@@ -273,11 +298,18 @@ impl Kryv {
         Ok(ImportReport { projects, previous })
     }
 
-    fn open_locked(&self) -> Result<LockedVault> {
+    pub(crate) fn open_locked(&self) -> Result<LockedVault> {
         if !self.exists()? {
             return Err(Error::NoVault);
         }
-        Ok(LockedVault::open(&self.vault_path())?)
+        // An upgrade has no way back, so the vault is also kept as it was. The time can be the same for
+        // another program, which must not lose its copy if this one fails.
+        let random = u32::from_le_bytes(kryv_crypto::random_bytes()?);
+        let copy = |version| {
+            let name = format!("before-format-{version}-{}-{random:08x}.db", now_ms());
+            self.home.join(name)
+        };
+        Ok(LockedVault::open_keeping_copy(&self.vault_path(), copy)?)
     }
 
     pub(crate) fn home(&self) -> &Path {
@@ -295,7 +327,7 @@ impl Kryv {
         Ok(self.open_locked()?.check()?)
     }
 
-    fn vault_path(&self) -> PathBuf {
+    pub(crate) fn vault_path(&self) -> PathBuf {
         self.home.join(VAULT)
     }
 
@@ -407,7 +439,7 @@ pub(crate) fn is_same_vault_file(name: &str) -> bool {
 
 /// Puts `incoming` in the place of the vault, and keeps the vault as `previous`. If it fails, the
 /// vault and its write-ahead log are where they were.
-fn replace_vault(path: &Path, incoming: &Path, previous: Option<&Path>) -> Result<()> {
+pub(crate) fn replace_vault(path: &Path, incoming: &Path, previous: Option<&Path>) -> Result<()> {
     let Some(previous) = previous else {
         return Ok(fs::rename(incoming, path)?);
     };
@@ -448,7 +480,7 @@ fn move_log(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Best effort: only used to clean up after an error that is already being reported.
-fn remove_vault(path: &Path) {
+pub(crate) fn remove_vault(path: &Path) {
     for suffix in ["", "-wal", "-shm"] {
         let _ = fs::remove_file(with_suffix(path, suffix));
     }
@@ -467,7 +499,7 @@ fn remove_if_exists(path: &Path) -> Result<()> {
     }
 }
 
-fn now_ms() -> u128 {
+pub(crate) fn now_ms() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

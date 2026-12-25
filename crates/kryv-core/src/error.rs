@@ -93,6 +93,33 @@ pub enum Error {
     /// A path cannot be stored because it is not valid Unicode.
     #[error("{} is not valid Unicode", .0.display())]
     NotUnicode(PathBuf),
+    /// This vault is not in any account, or this computer signed out.
+    #[error("this computer is not signed in to any account")]
+    NotSignedIn,
+    /// The sign-in was with another account.
+    #[error("that is not the account of this vault")]
+    OtherAccount,
+    /// There is nothing to restore.
+    #[error("the account has no vault yet, and there is none on this computer")]
+    EmptyAccount,
+    /// The password, the Secret Key or the recovery key does not open the copy of the server.
+    #[error("the password or the Secret Key is not the one of the account")]
+    WrongAccountSecret,
+    /// The server says that the account has no Secret Key, and the user did not say so.
+    #[error("the server says that this account has no Secret Key")]
+    UnexpectedlyNoSecretKey,
+    /// The password would have to hold on its own.
+    #[error("this password is not strong enough to protect the account without a Secret Key")]
+    NeedsSecretKey,
+    /// The key of this device belongs to another computer or another user.
+    #[error("the data folder comes from another computer, so its session does not work here")]
+    OtherComputer,
+    /// Another program is synchronizing.
+    #[error("another program is synchronizing the vault")]
+    SyncBusy,
+    /// Failure of a server, or of the way to it.
+    #[error(transparent)]
+    Sync(#[from] kryv_sync::Error),
     /// Env file or process failure.
     #[error(transparent)]
     Inject(#[from] kryv_inject::Error),

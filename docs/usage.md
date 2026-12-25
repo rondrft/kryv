@@ -158,6 +158,44 @@ vault, it stops unless `--replace` is given, which keeps the current one next to
 The restored vault is locked, and each project has to be linked again to its folder unless the folder
 still has its id.
 
+## Account
+
+An account is optional, and nothing uses the network without one. It keeps the vault, encrypted, in a server
+that cannot read it, to use the same projects from several computers.
+
+```sh
+kryv login --server https://sync.example
+kryv sync
+```
+
+- **First computer.** `login` opens the browser to sign in with GitHub, asks for the master password and shows
+  the Secret Key. Keep it with the recovery key: `--kit FILE` saves it to a file, which is not encrypted.
+  `--no-secret-key` does without one, and then the password has to be very strong. Another computer needs the
+  same option, and if you do have a Secret Key and Kryv says that the account has none, stop: it is not your vault.
+- **Another computer, or the same one after formatting it.** `login` asks for the master password and the
+  Secret Key, and the projects appear. `--recovery-key` uses the recovery key instead of both and asks for a
+  new password. If there was another vault, `--replace-vault` puts it aside as `replaced-TIME.db`. Then link
+  each clone with `kryv project link`; the application suggests them.
+- **Synchronizing.** The application does it by itself a few seconds after a change and every five minutes,
+  while the vault is unlocked. The command line only with `kryv sync`. Without network everything else works.
+- **Conflicts.** If two computers changed the same variable, the value of the server is used and yours is kept.
+  `kryv account conflicts` lists them, and `kryv account resolve ID --keep mine` chooses. Names and settings of a project are not
+  asked: the ones of the server stay, and Kryv says how many it replaced.
+- **Choosing projects.** `kryv account exclude PROJECT` removes a project from the server and leaves it in the
+  computers that have it; `include` sends it again. The plan limits how many the server keeps, never how many
+  are in the vault.
+- **Computers.** `kryv devices` lists them and `kryv devices remove NAME` revokes one. It loses access at
+  once but keeps what it had, so change the values that it could read.
+- **Password.** Changing it on one computer also changes the one that a new computer needs. The other
+  computers keep theirs.
+- **Ways to sign in.** `kryv account sign-in` lists them, and adds passkeys and recovery codes. These codes
+  open the account and not the vault; the recovery key opens the vault and not the account.
+- **Leaving.** `kryv logout` disconnects the computer. `kryv account delete` deletes everything from the
+  server. Neither touches the projects of the computer.
+
+Important changes, such as removing a computer, ask to sign in again if some minutes have passed. `--with`
+chooses how: `github`, `passkey` or `recovery-code`. `KRYV_SERVER` saves writing the address.
+
 ## Output for other programs
 
 `status`, `diff`, `history`, `leaks`, `project list` and `doctor` accept `--json`. Names in it are escaped, not
@@ -186,7 +224,8 @@ There are scripts for `bash`, `zsh`, `fish` and `elvish` too.
 | 5 | Ambiguous project |
 | 6 | Conflicting changes |
 | 7 | Git tracks a private file |
-| 8 | A check found something that needs attention |
+| 8 | A check found something that needs attention, or the server returned something that cannot be true |
+| 9 | The server cannot be reached or did not accept the request |
 | 125 | `kryv run` failed before starting the program; otherwise it returns the program's code |
 
 ## Desktop application
@@ -225,7 +264,7 @@ The installer works without administrator rights and puts the program in
 `%LOCALAPPDATA%\Programs\Kryv`, apart from the vault. Updating keeps the vault and the settings,
 closes Kryv if it is open, and refuses to replace a newer version. The uninstaller keeps them too,
 unless you choose to delete them and confirm it. Both accept `/S` to run without any window, which
-never deletes the vault. They only use the network to download WebView2 from Microsoft if Windows
+never deletes the vault. The installer only uses the network to download WebView2 from Microsoft if Windows
 lacks it.
 
 The installer also puts the `kryv` command in `bin`, inside that folder. "Add kryv to PATH", ticked by
@@ -249,7 +288,7 @@ uninstall. The old program is renamed to `kryv-old-NUMBER.exe`, which the next u
 
 | Path | Contents |
 | --- | --- |
-| `%LOCALAPPDATA%\Kryv`, or `KRYV_HOME` | The vault and the session |
+| `%LOCALAPPDATA%\Kryv`, or `KRYV_HOME` | The vault, the session, and the copies made before an upgrade or a replacement |
 | `%LOCALAPPDATA%\dev.kryv.desktop` | Appearance and browser engine data of the application |
 | `%LOCALAPPDATA%\Programs\Kryv` | The application and the `kryv` command |
 | `.git/kryv-id` or `.kryv-id` in each project | The id of the project |

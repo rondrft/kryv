@@ -1,4 +1,4 @@
-use kryv_core::{Error, InjectError, MalformedId, VaultError, display_text};
+use kryv_core::{Error, InjectError, MalformedId, SyncError, VaultError, display_text};
 use serde::Serialize;
 
 /// Result of a command.
@@ -30,6 +30,16 @@ pub enum Kind {
     NewerVault,
     /// The file in the place of the vault is something else.
     NotAVault,
+    /// The password, the Secret Key or the recovery key is not the one of the account.
+    AccountSecret,
+    /// The password is too weak to protect the account without a Secret Key.
+    NeedsSecretKey,
+    /// The server only does it right after signing in.
+    SignInAgain,
+    /// This computer does not use the account any more.
+    SignedOut,
+    /// The user did not want to continue.
+    Cancelled,
     /// Git tracks a private file.
     Tracked,
     /// Anything else.
@@ -55,6 +65,23 @@ impl Failure {
             message: format!("invalid {what}"),
             details: Vec::new(),
         }
+    }
+
+    /// Describes an error for the user.
+    pub fn text(error: &Error) -> String {
+        let mut message = error.to_string();
+        if let Some(advice) = error.file_advice() {
+            // The system's own text adds nothing that the user can act on.
+            message = format!("{message}: {advice}");
+        } else {
+            let mut source = std::error::Error::source(error);
+            while let Some(error) = source {
+                message.push_str(&format!(": {error}"));
+                source = error.source();
+            }
+        }
+        // It can have names that somebody else chose.
+        display_text(&message)
     }
 
     /// Reports something that is gone.
@@ -92,6 +119,13 @@ impl From<Error> for Failure {
             Error::Vault(VaultError::UnsupportedVersion) => Kind::NewerVault,
             Error::Vault(VaultError::NotAVault) => Kind::NotAVault,
             Error::TrackedByGit(_) => Kind::Tracked,
+            Error::WrongAccountSecret | Error::UnexpectedlyNoSecretKey => Kind::AccountSecret,
+            Error::NeedsSecretKey => Kind::NeedsSecretKey,
+            Error::NotSignedIn | Error::Sync(SyncError::Revoked | SyncError::SessionEnded) => {
+                Kind::SignedOut
+            }
+            Error::Sync(SyncError::SignInAgain) => Kind::SignInAgain,
+            Error::Sync(SyncError::Cancelled) => Kind::Cancelled,
             _ => Kind::Other,
         };
         let details = match &error {
@@ -101,21 +135,9 @@ impl From<Error> for Failure {
                 .collect(),
             _ => Vec::new(),
         };
-        let mut message = error.to_string();
-        if let Some(advice) = error.file_advice() {
-            // The system's own text adds nothing that the user can act on.
-            message = format!("{message}: {advice}");
-        } else {
-            let mut source = std::error::Error::source(&error);
-            while let Some(error) = source {
-                message.push_str(&format!(": {error}"));
-                source = error.source();
-            }
-        }
         Self {
             kind,
-            // Both can have names that somebody else chose.
-            message: display_text(&message),
+            message: Self::text(&error),
             details: details.iter().map(|text| display_text(text)).collect(),
         }
     }

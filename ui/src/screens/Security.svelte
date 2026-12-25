@@ -3,6 +3,7 @@
   import Choice from "../components/Choice.svelte";
   import NewPassword from "../components/NewPassword.svelte";
   import PasswordField from "../components/PasswordField.svelte";
+  import Switch from "../components/Switch.svelte";
   import ThemeToggle from "../components/ThemeToggle.svelte";
   import { api, type Proof } from "../lib/api";
   import { appearance, setAppearance } from "../lib/appearance.svelte";
@@ -118,16 +119,14 @@
 
   <section class="card">
     <h2>Appearance</h2>
-    <label class="switch">
-      <span>Translucent background</span>
-      <input
-        type="checkbox"
-        role="switch"
+    <div class="switch">
+      <Switch
+        label="Translucent background"
         checked={appearance.current.translucent}
         disabled={appearance.obstacle !== null}
-        onchange={({ currentTarget }) => setAppearance({ translucent: currentTarget.checked })}
+        onchange={(translucent) => setAppearance({ translucent })}
       />
-    </label>
+    </div>
     <p class="muted">
       {#if appearance.obstacle === "system"}
         This version of Windows has no translucent windows, so Kryv uses solid colors.
@@ -192,44 +191,7 @@
   }
 
   .switch {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     margin-top: 14px;
-    font-weight: 500;
-  }
-
-  .switch input {
-    position: relative;
-    width: 40px;
-    height: 23px;
-    margin: 0;
-    border-radius: 12px;
-    background: var(--outline);
-    appearance: none;
-  }
-
-  .switch input:checked {
-    background: var(--accent);
-  }
-
-  .switch input:disabled {
-    opacity: 0.5;
-  }
-
-  .switch input::after {
-    position: absolute;
-    inset: 3px auto auto 3px;
-    width: 17px;
-    height: 17px;
-    border-radius: 50%;
-    background: #ffffff;
-    content: "";
-    transition: transform 160ms var(--ease);
-  }
-
-  .switch input:checked::after {
-    transform: translateX(17px);
   }
 
   section > p {

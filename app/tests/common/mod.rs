@@ -38,6 +38,19 @@ impl SecretStore for MemoryStore {
         self.0.lock().unwrap().remove(name);
         Ok(())
     }
+
+    fn protect(&self, purpose: &str, secret: &[u8]) -> io::Result<Vec<u8>> {
+        let name = format!("{purpose} {}", self.0.lock().unwrap().len());
+        self.store(&name, secret)?;
+        Ok(name.into_bytes())
+    }
+
+    fn unprotect(&self, purpose: &str, protected: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
+        let name = String::from_utf8(protected.to_vec()).unwrap();
+        assert!(name.starts_with(purpose));
+        self.load(&name)?
+            .ok_or(io::ErrorKind::PermissionDenied.into())
+    }
 }
 
 impl MemoryStore {
@@ -56,13 +69,25 @@ pub struct Machine {
 
 /// A machine without a vault, whose sessions last `session`.
 pub fn machine(session: Duration) -> Machine {
+    let no_browser = |url: &str| panic!("something opened {url}");
+    custom_machine(session, no_browser, |kryv| kryv)
+}
+
+/// The same, with another browser or another network.
+pub fn custom_machine(
+    session: Duration,
+    browse: impl Fn(&str) -> io::Result<()> + Send + Sync + 'static,
+    configure: impl FnOnce(Kryv) -> Kryv,
+) -> Machine {
     let dir = tempfile::tempdir().unwrap();
     let store = MemoryStore::default();
     let (sender, events) = channel();
     let kryv = Kryv::new(dir.path().join("home"), Box::new(store.clone()));
-    let app = App::new(kryv.with_session_length(session), move |event| {
+    let kryv = configure(kryv.with_session_length(session));
+    let notify = move |event| {
         let _ = sender.send(event);
-    });
+    };
+    let app = App::with_browser(kryv, notify, browse);
     Machine {
         dir,
         store,

@@ -124,10 +124,9 @@ impl Kryv {
     /// forgotten.
     fn other_files(&self) -> Vec<Check> {
         let entries = fs::read_dir(self.home()).into_iter().flatten().flatten();
-        let names: Vec<String> = entries
+        let (names, others): (Vec<_>, Vec<_>) = entries
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| is_same_vault_file(name))
-            .collect();
+            .partition(|name| is_same_vault_file(name));
         let find = |prefix: &str| {
             let found = names.iter().filter(|name| name.starts_with(prefix));
             found.map(String::as_str).collect::<Vec<_>>().join(", ")
@@ -140,6 +139,25 @@ impl Kryv {
                 replaced,
                 "they open with the password they had; delete them from the data folder when you \
                  do not need them",
+            ));
+        }
+        let before = find("before-format-");
+        if !before.is_empty() {
+            checks.push(Check::note(
+                "Older format",
+                before,
+                "copies of the vault from before an update of Kryv, which open with the password \
+                 they had; delete them from the data folder when everything works",
+            ));
+        }
+        let partial = others.iter().filter(|name| name.contains(".partial"));
+        let partial: Vec<_> = partial.map(String::as_str).collect();
+        if !partial.is_empty() {
+            checks.push(Check::note(
+                "Unfinished copy",
+                partial.join(", "),
+                "making a copy of the vault was interrupted; if Kryv is not doing it now, you can \
+                 delete these files from the data folder",
             ));
         }
         let incoming = find("incoming-");

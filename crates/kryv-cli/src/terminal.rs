@@ -16,6 +16,8 @@ pub trait Terminal {
     fn is_screen(&self) -> bool;
     /// Asks for a secret without showing it.
     fn secret(&mut self, prompt: &str) -> io::Result<SecretString>;
+    /// Opens a web page for the user.
+    fn browse(&mut self, url: &str) -> io::Result<()>;
     /// Asks a yes or no question. Returns `None` if there is nobody to answer.
     fn confirm(&mut self, question: &str) -> io::Result<Option<bool>>;
 }
@@ -48,6 +50,10 @@ impl Terminal for Console {
         // Reads the console even if the input is redirected, so a script cannot pipe it in.
         let text = Zeroizing::new(rpassword::prompt_password(prompt)?);
         Ok(SecretString::from(text.as_str()))
+    }
+
+    fn browse(&mut self, url: &str) -> io::Result<()> {
+        kryv_platform::open_in_browser(url)
     }
 
     fn confirm(&mut self, question: &str) -> io::Result<Option<bool>> {

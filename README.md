@@ -6,13 +6,15 @@ unencrypted copies on one disk, with no history and no backup. Kryv keeps them e
 writes them back when they are needed, and can pass their variables to a program without writing them
 to disk.
 
-It consists of a command-line tool, `kryv`, and a desktop application. There is no server and no
-account.
+It consists of a command-line tool, `kryv`, and a desktop application. Everything works on one computer
+without an account. An optional account keeps the vault, encrypted, in a server to use it from several
+computers. There is no public server yet.
 
 ## Status
 
 - **Pre-release.** There are no published releases, and the vault format may still change.
 - **Windows first.** Windows is the only supported system.
+- **Synchronization is new.** It needs a server that you run yourself.
 - **Not externally audited.** Neither the cryptography nor the code has had an external audit. Do not
   use Kryv as the only copy of a secret, or for secrets whose exposure you could not tolerate.
 
@@ -27,6 +29,7 @@ It protects against:
   stored only wrapped: once with the master password, through Argon2id, and once with a recovery key.
 - Changing, moving or swapping records without being noticed.
 - Cloned or downloaded folders that try to run programs through git, or to pass for another project.
+- With an account, a server that tries to read, change, reorder or roll back what the computers send.
 
 It does not protect against:
 
@@ -35,6 +38,7 @@ It does not protect against:
 - A weak master password. Argon2id only makes each guess slower.
 - Replacing the vault, or a record, with an older valid copy, or deleting records.
 - Old copies of the vault after a password change. They still open with the old password.
+- With an account, a computer that you revoke. It receives nothing new, but keeps what it had.
 
 [SECURITY.md](SECURITY.md) has the complete threat model and its limits.
 
@@ -135,6 +139,18 @@ vault.
 `kryv --help` lists every command and exit code. [docs/usage.md](docs/usage.md) describes them in
 detail.
 
+## Synchronization
+
+```sh
+kryv login --server https://sync.example
+kryv sync
+```
+
+`login` opens the browser, connects the computer and shows a Secret Key, which another computer needs
+together with the master password. The server receives only encrypted records. `kryv devices` lists and
+removes computers, `kryv account` shows the plan and the conflicts, and `kryv logout` leaves the vault as it
+is. The application has the same in its Account screen. [docs/usage.md](docs/usage.md#account) has the details.
+
 ## Projects
 
 `kryv project add` writes a random id to `.git/kryv-id`, or to `.kryv-id` if the folder is not a
@@ -169,6 +185,7 @@ kryv init
 | [`crates/kryv-platform`](crates/kryv-platform) | Windows calls, and the only `unsafe` code |
 | [`crates/kryv-project`](crates/kryv-project) | Project identification and folder scanning |
 | [`crates/kryv-inject`](crates/kryv-inject) | Env file parsing and writing, and running programs |
+| [`crates/kryv-sync`](crates/kryv-sync) | The client of the server, and the only network code |
 | [`crates/kryv-core`](crates/kryv-core) | Use cases shared by both programs |
 | [`crates/kryv-cli`](crates/kryv-cli) | The `kryv` command |
 | [`app`](app) | The desktop application (Tauri) and its installer |

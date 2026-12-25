@@ -513,7 +513,7 @@ fn an_upgrade_cut_at_any_point_loses_nothing() {
             let version: i64 = raw
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .unwrap();
-            assert_eq!(version, 3, "{name} {cut}");
+            assert_eq!(version, 4, "{name} {cut}");
         }
     }
 }
@@ -585,13 +585,95 @@ fn a_partly_upgraded_vault_is_finished_and_a_forged_one_is_refused() {
         assert!(fs::read(&path).unwrap() == before, "{change}");
     }
 
-    // Saying that it is older makes the upgrades run again.
-    for version in [1, 2] {
+    // Saying that it is older makes the upgrades run again, unless it has what it should not have.
+    for version in [1, 2, 3] {
         let (_folder, path) = old_vault("phase-3");
-        drop(LockedVault::open(&path).unwrap());
         let raw = Connection::open(&path).unwrap();
         raw.pragma_update(None, "user_version", version).unwrap();
         drop(raw);
         assert_eq!(old_values(&path).len(), 2, "{version}");
+        let raw = Connection::open(&path).unwrap();
+        raw.pragma_update(None, "user_version", version).unwrap();
+        raw.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+            .unwrap();
+        drop(raw);
+        let before = fs::read(&path).unwrap();
+        assert!(LockedVault::open(&path).is_err(), "{version}");
+        assert!(fs::read(&path).unwrap() == before, "{version}");
+    }
+}
+
+fn has_partial(folder: &TempDir) -> bool {
+    let mut files = fs::read_dir(folder.path()).unwrap();
+    files.any(|file| {
+        let name = file.unwrap().file_name();
+        name.to_string_lossy().contains(".partial")
+    })
+}
+
+#[test]
+fn an_upgrade_that_fails_leaves_no_copy() {
+    let (folder, path) = old_vault("phase-3");
+    let copy = folder.path().join("before.db");
+    // Another program that is writing.
+    let other = Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(LockedVault::open_keeping_copy(&path, |_| copy.clone()).is_err());
+    assert!(!copy.exists() && !has_partial(&folder));
+    drop(other);
+    drop(LockedVault::open_keeping_copy(&path, |_| copy.clone()).unwrap());
+    assert!(copy.exists());
+}
+
+#[test]
+fn programs_that_upgrade_at_the_same_time_do_not_collide() {
+    for _ in 0..5 {
+        let (folder, path) = old_vault("phase-3");
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let (start, path) = (&start, &path);
+                let copy = folder.path().join(format!("before-{i}.db"));
+                scope.spawn(move || {
+                    start.wait();
+                    drop(LockedVault::open_keeping_copy(path, |_| copy).unwrap());
+                });
+            }
+        });
+        assert!(!has_partial(&folder));
+    }
+}
+
+#[test]
+fn an_upgrade_keeps_a_copy_of_the_vault_as_it_was() {
+    for name in OLD_VAULTS {
+        let (folder, path) = old_vault(name);
+        let copy = folder.path().join("before.db");
+        let name_copy = |version| {
+            assert_eq!(version, 4);
+            copy.clone()
+        };
+        drop(LockedVault::open_keeping_copy(&path, name_copy).unwrap());
+        assert!(!has_partial(&folder));
+        let version = |path: &Path| -> i64 {
+            let raw = Connection::open(path).unwrap();
+            raw.pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap()
+        };
+        assert!(version(&copy) < 4, "{name}");
+        assert_eq!(version(&path), 4, "{name}");
+        assert_eq!(old_values(&copy), old_values(&path), "{name}");
+        // The next time there is nothing to keep.
+        drop(LockedVault::open_keeping_copy(&path, |_| panic!("a second copy")).unwrap());
+
+        // Without the copy there is no upgrade.
+        let (_folder, path) = old_vault(name);
+        let nowhere = path.with_file_name("missing").join("before.db");
+        assert!(LockedVault::open_keeping_copy(&path, |_| nowhere).is_err());
+        let raw = Connection::open(&path).unwrap();
+        let version: i64 = raw
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert!(version < 4, "{name}");
     }
 }
