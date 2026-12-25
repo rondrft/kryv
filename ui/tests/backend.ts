@@ -88,7 +88,7 @@ const devices: Device[] = [
   { id: "2", name: LONG_WORD, seen: now - 3 * DAY, isCurrent: false },
 ];
 
-const account: Account = {
+export const account: Account = {
   server: "https://sync.example.com",
   login: "example-user",
   isSignedIn: true,
@@ -96,6 +96,9 @@ const account: Account = {
   isKeyUnsaved: true,
   isPasswordPending: true,
   isPasswordElsewhere: false,
+  isKeyChanged: false,
+  isRotationDue: true,
+  keyChange: null,
   lastSync: now - 60_000,
   lastChange: { at: now - DAY, isHere: false },
   isFree: true,
@@ -227,6 +230,10 @@ export const answers: Answers = {
     ],
   },
   change_secret_key: "FAKE-1111-2222-3333-4444-5555-6666-LAST",
+  prepare_new_key: {
+    secretKey: "FAKE-1111-2222-3333-4444-5555-6666-ONE",
+    recoveryKey: "FAKE-1111-2222-3333-4444-5555-6666-TWO",
+  },
 };
 
 /** Runs in the page before its own scripts, in the place of the application. */

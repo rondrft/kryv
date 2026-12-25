@@ -20,7 +20,14 @@
     | { kind: "github" }
     | { kind: "delete" }
     | { kind: "signOut" }
-    | { kind: "secretKey"; isUsed: boolean };
+    | { kind: "secretKey"; isUsed: boolean }
+    | { kind: "newKey" }
+    | { kind: "finishKey" }
+    | { kind: "acceptKey" }
+    | { kind: "cancelKey" };
+
+  /** The user has just saved the secrets of a new vault key. */
+  let { isKeySaved = false }: { isKeySaved?: boolean } = $props();
 
   const account = $derived(vault.account);
 
@@ -40,10 +47,21 @@
   let isWaiting = $state(false);
   let method = $state<Method>("github");
   let password = $state("");
+  let secretKey = $state("");
+  let hasNoKey = $state(false);
   let error = $state("");
 
   const status = $derived(account && syncStatus(account, isSyncing, now));
   const isSignedIn = $derived(account?.isSignedIn === true);
+  const asksPassword = $derived(
+    question !== null && ["secretKey", "newKey", "acceptKey"].includes(question.kind),
+  );
+  /** Whether something that the question needs is not written yet. */
+  const isIncomplete = $derived(
+    (asksPassword && !password) ||
+      (question?.kind === "acceptKey" && !hasNoKey && !secretKey.trim()) ||
+      (question?.kind === "addPasskey" && !passkeyName.trim()),
+  );
 
   const clock = setInterval(() => (now = Date.now()), 30_000);
   onDestroy(() => {
@@ -61,6 +79,10 @@
   $effect(() => {
     if (isSignedIn) void loadDevices();
   });
+
+  // Once, when the screen opens.
+  // svelte-ignore state_referenced_locally
+  if (isKeySaved) question = { kind: "finishKey" };
 
   async function loadConflicts() {
     conflicts = (await vault.attempt(() => api.conflicts())) ?? [];
@@ -124,6 +146,14 @@
         return "Sign out on this PC?";
       case "secretKey":
         return asked.isUsed ? "Create a Secret Key?" : "Stop using the Secret Key?";
+      case "newKey":
+        return "Change the vault key?";
+      case "finishKey":
+        return "Change the vault key now?";
+      case "acceptKey":
+        return "Enter the new Secret Key";
+      case "cancelKey":
+        return "Forget the new vault key?";
     }
   }
 
@@ -144,12 +174,21 @@
         return "Sign out";
       case "secretKey":
         return asked.isUsed ? "Create" : "Stop using it";
+      case "newKey":
+      case "acceptKey":
+        return "Continue";
+      case "finishKey":
+        return "Change it";
+      case "cancelKey":
+        return "Forget it";
     }
   }
 
   function ask(next: Question) {
     error = "";
     password = "";
+    secretKey = "";
+    hasNoKey = false;
     passkeyName = "";
     isProving = false;
     question = next;
@@ -159,6 +198,7 @@
     if (isWaiting) void api.cancelSignIn();
     question = null;
     password = "";
+    secretKey = "";
   }
 
   async function answer(event: SubmitEvent) {
@@ -190,7 +230,7 @@
             isProving = true;
             return true;
           }
-          error = openingError(failure, false, false) ?? "";
+          error = openingError(failure, false, asked.kind === "acceptKey") ?? "";
           return error !== "";
         },
       );
@@ -229,6 +269,29 @@
       close();
       if (done.result) vault.say("Signed out. Your projects are still here");
       else vault.say("Signed out here, but the server could not be told. Remove this PC from another one", true);
+    } else if (asked.kind === "newKey") {
+      const typed = password;
+      password = "";
+      const done = await attempt(() => api.prepareNewKey(typed));
+      if (!done) return;
+      close();
+      vault.screen = { name: "newKey", ...done.result };
+      return;
+    } else if (asked.kind === "finishKey") {
+      if (!(await attempt(() => api.finishNewKey()))) return;
+      close();
+      vault.say("The vault key was changed. Your other computers will ask for the new Secret Key");
+    } else if (asked.kind === "acceptKey") {
+      const typed = [password, hasNoKey ? null : secretKey] as const;
+      password = "";
+      secretKey = "";
+      if (!(await attempt(() => api.acceptNewKey(...typed)))) return;
+      close();
+      vault.say("This PC has the new key. Its vault opens with the password of the account");
+    } else if (asked.kind === "cancelKey") {
+      if (!(await attempt(() => api.cancelNewKey()))) return;
+      close();
+      vault.say("Nothing has changed. Throw away the new keys, and keep the ones that you had");
     } else {
       const { isUsed } = asked;
       const typed = password;
@@ -445,6 +508,31 @@
       </section>
 
       <section class="card">
+        <h2>Vault key</h2>
+        <p class="muted">
+          {account.isKeyChanged
+            ? "Another computer changed it. This PC needs the new Secret Key once."
+            : "It encrypts everything. Change it after removing a computer, so that it cannot read anything new."}
+        </p>
+        <div class="buttons">
+          {#if account.isKeyChanged && account.keyChange !== "sent"}
+            <button class="button" onclick={() => ask({ kind: "acceptKey" })}>
+              Enter the new Secret Key…
+            </button>
+          {:else if account.keyChange === "saved" || account.keyChange === "sent"}
+            <button class="button" onclick={() => ask({ kind: "finishKey" })}>Continue the change…</button>
+          {:else}
+            <button class="button" onclick={() => ask({ kind: "newKey" })}>
+              {account.keyChange ? "Continue the change…" : "Change the vault key…"}
+            </button>
+          {/if}
+          {#if account.keyChange === "prepared" || account.keyChange === "saved"}
+            <button class="link" onclick={() => ask({ kind: "cancelKey" })}>Forget it…</button>
+          {/if}
+        </div>
+      </section>
+
+      <section class="card">
         <h2>Leave</h2>
         <p class="muted">Your projects stay on this PC in both cases.</p>
         <div class="buttons">
@@ -496,7 +584,7 @@
       <p>
         It stops synchronizing at once, but it keeps the copy of the vault that it had. If it was
         stolen, change the values of your variables too, look for passkeys that are not yours, and
-        create new recovery codes.
+        create new recovery codes. Then change the vault key, so that it cannot read anything new.
       </p>
     {:else if asked.kind === "addPasskey"}
       <p>Your browser creates it, in this PC, a phone or a security key.</p>
@@ -531,6 +619,52 @@
         Your projects stay here and stop synchronizing. This PC leaves its place in your plan to
         another one.
       </p>
+    {:else if asked.kind === "finishKey"}
+      <p>
+        Everything is encrypted again, here and on the server. If it is cut, it continues later and
+        nothing is lost.
+      </p>
+    {:else if asked.kind === "cancelKey"}
+      <p>The Secret Key and the recovery key that you had stay valid. The new ones are not.</p>
+    {:else if asked.kind === "newKey"}
+      <p>
+        You get a new Secret Key and a new recovery key, and nothing changes until you save them. Your
+        password stays the same. Your other computers will ask for it once, with the new Secret Key.
+      </p>
+      <form id="account-question" onsubmit={answer}>
+        <PasswordField
+          label="Master password"
+          placeholder="Master password"
+          focus
+          bind:value={password}
+        />
+      </form>
+    {:else if asked.kind === "acceptKey"}
+      <p>
+        If you did not change the vault key on another computer, stop: somebody else may be using your
+        account.
+      </p>
+      <form id="account-question" class="fields" onsubmit={answer}>
+        <PasswordField
+          label="Master password of the account"
+          placeholder="Master password"
+          focus
+          bind:value={password}
+        />
+        {#if !hasNoKey}
+          <PasswordField
+            label="New Secret Key"
+            placeholder="In your new recovery kit"
+            isKey
+            bind:value={secretKey}
+          />
+        {/if}
+        <Switch
+          label="I stopped using a Secret Key for this account"
+          checked={hasNoKey}
+          onchange={(checked) => (hasNoKey = checked)}
+        />
+      </form>
     {:else}
       <p>
         {asked.isUsed
@@ -547,17 +681,14 @@
       </form>
     {/if}
     <p class="error-text" role="alert">{error}</p>
-    {#if isProving || (asked.kind !== "secretKey" && asked.kind !== "addPasskey")}
+    {#if isProving || (!asksPassword && asked.kind !== "addPasskey")}
       <form id="account-question" onsubmit={answer}></form>
     {/if}
     {#snippet actions()}
       <button
         class="button primary"
         form="account-question"
-        disabled={isBusy ||
-          (!isProving &&
-            ((asked.kind === "secretKey" && !password) ||
-              (asked.kind === "addPasskey" && !passkeyName.trim())))}
+        disabled={isBusy || (!isProving && isIncomplete)}
       >
         {#if isBusy}
           One moment…
@@ -749,6 +880,12 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    gap: 14px;
+  }
+
+  .fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
 

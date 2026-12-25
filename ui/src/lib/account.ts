@@ -46,6 +46,19 @@ export function usage(amount: number, most: number | null, noun: string): string
 /** What stays only here without the user having chosen it, or that needs the user. */
 export function warnings(account: Account): string[] {
   const texts = [];
+  if (account.keyChange === "sent") {
+    texts.push("The change of the vault key was cut before the server answered. Synchronize to continue it.");
+  } else if (account.isKeyChanged) {
+    texts.push(
+      "Another computer changed the vault key. To go on synchronizing, enter the new Secret Key below. If it was not you, somebody else may be using your account.",
+    );
+  } else if (account.keyChange) {
+    texts.push("You started to change the vault key and did not finish. Continue or forget it below.");
+  } else if (account.isRotationDue) {
+    texts.push(
+      "A computer that was removed still has the vault key. Change it below, so that it cannot read anything new.",
+    );
+  }
   if (account.leftOut.length > 0) {
     const them = account.leftOut.length === 1 ? "it stays" : "they stay";
     texts.push(

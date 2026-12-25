@@ -99,7 +99,10 @@ impl From<MalformedId> for Failure {
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         let kind = match &error {
-            Error::Locked | Error::SessionExpired | Error::NoVault => Kind::Locked,
+            Error::Locked
+            | Error::SessionExpired
+            | Error::NoVault
+            | Error::Vault(VaultError::KeyChanged) => Kind::Locked,
             Error::Vault(VaultError::InvalidCredentials) => Kind::Credentials,
             Error::WeakPassword(_) => Kind::WeakPassword,
             Error::ProjectNotFound(_)

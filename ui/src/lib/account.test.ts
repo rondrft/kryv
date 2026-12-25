@@ -12,6 +12,9 @@ const account: Account = {
   isKeyUnsaved: false,
   isPasswordPending: false,
   isPasswordElsewhere: false,
+  isKeyChanged: false,
+  isRotationDue: false,
+  keyChange: null,
   lastSync: NOW - 120_000,
   lastChange: { at: NOW - 3_600_000, isHere: false },
   isFree: true,
@@ -46,6 +49,16 @@ test("the most urgent thing about the synchronization comes first", () => {
   expect(text({ problem }, true)).toBe("Synchronizing…");
   expect(lastChange(account, NOW)).toBe("Last change 1 hour ago, from another computer");
   expect(lastChange({ ...account, lastChange: null }, NOW)).toBe("Nothing sent or received yet");
+});
+
+test("only the next step about the vault key is said", () => {
+  const texts = (change: Partial<Account>) =>
+    warnings({ ...account, leftOut: [], isRotationDue: true, ...change });
+  expect(texts({})).toHaveLength(1);
+  expect(texts({})[0]).toContain("still has the vault key");
+  expect(texts({ keyChange: "saved" })[0]).toContain("did not finish");
+  expect(texts({ keyChange: "saved", isKeyChanged: true })[0]).toContain("Another computer");
+  expect(texts({ keyChange: "sent", isKeyChanged: true })[0]).toContain("Synchronize to continue");
 });
 
 test("only what the server has takes a place in the plan", () => {

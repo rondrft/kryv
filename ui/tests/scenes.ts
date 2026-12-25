@@ -1,5 +1,5 @@
 import type { Page } from "playwright-core";
-import type { Answers } from "./backend";
+import { account as signedIn, type Answers } from "./backend";
 
 /** A screen or a dialog, and how a user gets there. */
 export interface Scene {
@@ -121,5 +121,22 @@ export const scenes: Scene[] = [
     await button(page, "Create").last().click();
     await page.getByRole("heading", { name: "Save your Secret Key" }).waitFor();
   } },
+  { name: "new-key", go: async (page) => {
+    await ask(page, /^Change the vault key/);
+    await page.getByLabel("Master password").fill("fake plum tractor umbrella");
+    await button(page, "Continue").last().click();
+    await page.getByRole("heading", { name: "Save your new keys" }).waitFor();
+  } },
+  { name: "finish-key", go: async (page) => {
+    await ask(page, /^Change the vault key/);
+    await page.getByLabel("Master password").fill("fake plum tractor umbrella");
+    await button(page, "Continue").last().click();
+    await page.getByLabel(/last group of the Secret Key/).fill("one");
+    await page.getByLabel(/last group of the recovery key/).fill("two");
+    await press(page, "I saved both, continue");
+    await page.getByRole("heading", { name: "Change the vault key now?" }).waitFor();
+  } },
+  { name: "accept-key", answers: { account: { ...signedIn, isKeyChanged: true } }, go: (page) =>
+    ask(page, /^Enter the new Secret Key/) },
   { name: "restore", go: (page) => press(page, /^Restore/) },
 ];

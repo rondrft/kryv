@@ -171,6 +171,12 @@ export interface Account {
   isPasswordPending: boolean;
   /** Another computer changed the password first. */
   isPasswordElsewhere: boolean;
+  /** Another computer changed the vault key, which this one needs to go on. */
+  isKeyChanged: boolean;
+  /** A computer was removed and still has the vault key. */
+  isRotationDue: boolean;
+  /** Where a change of the vault key that has not ended is. */
+  keyChange: "prepared" | "saved" | "sent" | null;
   lastSync: number | null;
   lastChange: { at: number; isHere: boolean } | null;
   isFree: boolean;
@@ -338,6 +344,14 @@ export const api = {
   forgetNewKey: () => invoke<void>("forget_new_key"),
   changeSecretKey: (password: string, isUsed: boolean) =>
     invoke<string | null>("change_secret_key", { password, isUsed }),
+  /** Changes nothing until the user confirms that both are saved. */
+  prepareNewKey: (password: string) =>
+    invoke<{ secretKey: string; recoveryKey: string }>("prepare_new_key", { password }),
+  confirmNewKey: () => invoke<void>("confirm_new_key"),
+  cancelNewKey: () => invoke<void>("cancel_new_key"),
+  finishNewKey: () => invoke<void>("finish_new_key"),
+  acceptNewKey: (password: string, secretKey: string | null) =>
+    invoke<void>("accept_new_key", { password, secretKey }),
   synchronize: () => invoke<void>("synchronize"),
   devices: () => invoke<Device[]>("devices"),
   revokeDevice: (device: string) => invoke<void>("revoke_device", { device }),

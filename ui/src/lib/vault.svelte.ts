@@ -7,7 +7,10 @@ import { transition } from "./motion";
 type Refusal = "newerVault" | "notAVault";
 
 export type Screen =
-  | { name: "loading" | "create" | "unlock" | Refusal | "projects" | "security" | "account" | "signIn" }
+  | { name: "loading" | "create" | "unlock" | Refusal | "projects" | "security" | "signIn" }
+  /** `isKeySaved` goes on with the change of the vault key. */
+  | { name: "account"; isKeySaved?: boolean }
+  | { name: "newKey"; secretKey: string; recoveryKey: string }
   | { name: "recoveryKey"; key: string }
   | { name: "secretKey"; key: string; next: Screen }
   | { name: "detail"; project: string }
@@ -59,6 +62,7 @@ class Vault {
       name === "security" ||
       name === "account" ||
       name === "secretKey" ||
+      name === "newKey" ||
       (this.screen.name === "restore" && this.screen.step === "match")
     );
   }

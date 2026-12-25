@@ -15,8 +15,8 @@ use crate::error::Result;
 use crate::input::{JoinProof, Method, Mode, Proof, Secret, Value};
 use crate::output::{
     AccountView, Added, ChangeView, ComparisonView, ConflictView, DetailView, DetectionView,
-    DeviceView, JoinedView, LeaksView, Loaded, MatchView, NextView, ProjectView, Revealed,
-    StrengthView, VaultState, VersionView, WaysInView,
+    DeviceView, JoinedView, LeaksView, Loaded, MatchView, NewKeyView, NextView, ProjectView,
+    Revealed, StrengthView, VaultState, VersionView, WaysInView,
 };
 use crate::window;
 
@@ -71,6 +71,11 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         save_kit,
         forget_new_key,
         change_secret_key,
+        prepare_new_key,
+        confirm_new_key,
+        cancel_new_key,
+        finish_new_key,
+        accept_new_key,
         synchronize,
         devices,
         revoke_device,
@@ -395,6 +400,31 @@ fn forget_new_key(app: Shared<'_>) {
 fn change_secret_key(app: Shared<'_>, password: Secret, is_used: bool) -> Result<Option<Revealed>> {
     let key = app.change_secret_key(&password.0, is_used)?;
     Ok(key.map(Revealed))
+}
+
+#[tauri::command(async)]
+fn prepare_new_key(app: Shared<'_>, password: Secret) -> Result<NewKeyView> {
+    Ok(app.prepare_new_key(&password.0)?.into())
+}
+
+#[tauri::command(async)]
+fn confirm_new_key(app: Shared<'_>) -> Result<()> {
+    app.confirm_new_key()
+}
+
+#[tauri::command(async)]
+fn cancel_new_key(app: Shared<'_>) -> Result<()> {
+    app.cancel_new_key()
+}
+
+#[tauri::command(async)]
+fn finish_new_key(app: Shared<'_>) -> Result<()> {
+    app.finish_new_key()
+}
+
+#[tauri::command(async)]
+fn accept_new_key(app: Shared<'_>, password: Secret, secret_key: Option<Secret>) -> Result<()> {
+    app.accept_new_key(&password.0, secret_key.as_ref().map(|key| &key.0))
 }
 
 #[tauri::command(async)]

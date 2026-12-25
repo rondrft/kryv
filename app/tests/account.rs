@@ -153,9 +153,43 @@ fn two_computers_share_an_account() {
     assert_eq!(account["isSignedIn"], false);
     assert_eq!(value(&two), "two");
 
+    let account = view(one.app.account().unwrap());
+    assert_eq!(account["isRotationDue"], true);
+    let error = one.app.prepare_new_key(&wrong).unwrap_err();
+    assert_eq!(error.kind, Kind::Credentials);
+    let secrets = one.app.prepare_new_key(&PASSWORD.into()).unwrap();
+    let kit = one.dir.path().join("new-kit.txt");
+    one.app.save_kit(&kit).unwrap();
+    let kit = fs::read_to_string(kit).unwrap();
+    assert!(kit.contains(secrets.secret_key.expose_secret()));
+    assert!(one.app.finish_new_key().is_err());
+    one.app.confirm_new_key().unwrap();
+    one.app.finish_new_key().unwrap();
+    let account = view(one.app.account().unwrap());
+    assert_eq!(
+        (&account["isRotationDue"], &account["keyChange"]),
+        (&json!(false), &json!(null))
+    );
+    edit(&one, "later");
+    one.app.synchronize().unwrap();
+
+    assert_eq!(sign_in(&two)["kind"], "connected");
+    two.app.synchronize().unwrap_err();
+    assert_eq!(view(two.app.account().unwrap())["isKeyChanged"], true);
+    let error = two
+        .app
+        .accept_new_key(&PASSWORD.into(), Some(&secret_key))
+        .unwrap_err();
+    assert_eq!(error.kind, Kind::AccountSecret);
+    two.app
+        .accept_new_key(&PASSWORD.into(), Some(&secrets.secret_key))
+        .unwrap();
+    assert_eq!(value(&two), "later");
+    assert_eq!(view(two.app.account().unwrap())["problem"], json!(null));
+
     assert!(one.app.sign_out().unwrap());
     assert_eq!(one.app.devices().unwrap_err().kind, Kind::SignedOut);
-    assert_eq!(value(&one), "two");
+    assert_eq!(value(&one), "later");
 }
 
 /// The user cancels, or the vault is locked, while the password is being checked.

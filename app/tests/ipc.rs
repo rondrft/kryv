@@ -705,6 +705,17 @@ fn without_an_account_its_commands_say_so_and_use_no_network() {
             "signedOut",
         ),
         (
+            "prepare_new_key",
+            json!({ "password": PASSWORD }),
+            "signedOut",
+        ),
+        ("finish_new_key", json!({}), "signedOut"),
+        (
+            "accept_new_key",
+            json!({ "password": PASSWORD, "secretKey": null }),
+            "signedOut",
+        ),
+        (
             "set_synchronized",
             json!({ "project": id, "isSynced": false }),
             "signedOut",

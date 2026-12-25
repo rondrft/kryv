@@ -3,8 +3,8 @@
 
 use kryv_core::{
     AccountStatus, Comparison, Conflict, Delivery, Detail, Device, Edit, EditKind, ExampleReport,
-    FileState, Joined, LeakReport, Limit, Plan, ProjectSync, PushPlan, Signal, Status, Strength,
-    Summary, SyncReport, WaysIn, display_text,
+    FileState, Joined, KeyChange, LeakReport, Limit, NewSecrets, Plan, ProjectSync, PushPlan,
+    Signal, Status, Strength, Summary, SyncReport, WaysIn, display_text,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Serialize, Serializer};
@@ -448,6 +448,12 @@ pub struct AccountView {
     /// Whether another computer changed the password first, so the one of here is not the one of the
     /// account.
     pub is_password_elsewhere: bool,
+    /// Whether another computer changed the vault key, which this one needs to go on.
+    pub is_key_changed: bool,
+    /// Whether a computer was removed and still has the vault key.
+    pub is_rotation_due: bool,
+    /// One of `prepared`, `saved`, `sent`, if a change of the vault key has not ended.
+    pub key_change: Option<&'static str>,
     pub last_sync: Option<i64>,
     pub last_change: Option<LastSyncedChange>,
     pub is_free: bool,
@@ -530,6 +536,13 @@ impl AccountView {
             is_key_unsaved: status.is_key_unsaved,
             is_password_pending: status.is_password_pending,
             is_password_elsewhere: status.is_password_elsewhere,
+            is_key_changed: status.is_key_changed,
+            is_rotation_due: status.is_rotation_due,
+            key_change: status.key_change.map(|change| match change {
+                KeyChange::Prepared => "prepared",
+                KeyChange::Saved => "saved",
+                KeyChange::Sent => "sent",
+            }),
             last_sync: status.last_sync,
             last_change: status
                 .last_change
@@ -642,6 +655,23 @@ impl JoinedView {
         Self {
             previous: previous.map(|path| display_text(&path.display().to_string())),
             secret_key: joined.secret_key.map(Revealed),
+        }
+    }
+}
+
+/// What the user has to save before the vault key changes.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewKeyView {
+    pub secret_key: Revealed,
+    pub recovery_key: Revealed,
+}
+
+impl From<NewSecrets> for NewKeyView {
+    fn from(secrets: NewSecrets) -> Self {
+        Self {
+            secret_key: Revealed(secrets.secret_key),
+            recovery_key: Revealed(secrets.recovery_key),
         }
     }
 }

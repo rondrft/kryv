@@ -8,6 +8,7 @@
   import Account from "./screens/Account.svelte";
   import Create from "./screens/Create.svelte";
   import Detail from "./screens/Detail.svelte";
+  import NewKey from "./screens/NewKey.svelte";
   import Projects from "./screens/Projects.svelte";
   import RecoveryKey from "./screens/RecoveryKey.svelte";
   import Refused from "./screens/Refused.svelte";
@@ -36,6 +37,8 @@
   <RecoveryKey recoveryKey={screen.key} />
 {:else if screen.name === "secretKey"}
   <SecretKey secretKey={screen.key} next={screen.next} />
+{:else if screen.name === "newKey"}
+  <NewKey secretKey={screen.secretKey} recoveryKey={screen.recoveryKey} />
 {:else if screen.name === "signIn"}
   <SignIn />
 {:else if screen.name === "unlock"}
@@ -54,7 +57,7 @@
     {:else if screen.name === "detail"}
       {#key screen.project}<Detail id={screen.project} />{/key}
     {:else if screen.name === "account"}
-      <Account />
+      <Account isKeySaved={screen.isKeySaved} />
     {:else}
       <Security />
     {/if}

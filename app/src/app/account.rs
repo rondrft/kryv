@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kryv_core::{
-    Access, AccountProof, Cancel, Error, Kryv, NextStep, Provider, SecretKey, SignIn, SyncError,
-    SyncReport, save_recovery_kit,
+    Access, AccountProof, Cancel, Error, Kryv, NewSecrets, NextStep, Provider, SecretKey, SignIn,
+    SyncError, SyncReport, VaultError, save_recovery_kit,
 };
 use secrecy::{ExposeSecret, SecretString};
 
@@ -336,6 +336,79 @@ impl App {
         Ok(key)
     }
 
+    /// Creates a new vault key. Returns the Secret Key and the recovery key that come with it, and changes
+    /// nothing until the user says that they are safe.
+    pub fn prepare_new_key(&self, password: &SecretString) -> Result<NewSecrets> {
+        let turn = self.inner().account.turn;
+        let (kryv, mut workspace) = self.connection()?;
+        let status = workspace.account_status()?.ok_or(Error::NotSignedIn)?;
+        let secrets = kryv.prepare_new_key(&mut workspace, password)?;
+        let key = secrets.secret_key.clone();
+        self.keep(turn, |account| {
+            account.new_key = Some(NewKey {
+                server: status.server,
+                login: status.login,
+                key,
+            });
+        })?;
+        Ok(secrets)
+    }
+
+    /// The user says that the new Secret Key and the new recovery key are safe.
+    pub fn confirm_new_key(&self) -> Result<()> {
+        let (kryv, mut workspace) = self.connection()?;
+        kryv.new_key_saved(&mut workspace)?;
+        self.inner().account.new_key = None;
+        Ok(())
+    }
+
+    /// Forgets the new vault key, unless the server was already asked to use it.
+    pub fn cancel_new_key(&self) -> Result<()> {
+        let (kryv, mut workspace) = self.connection()?;
+        self.inner().account.new_key = None;
+        Ok(kryv.cancel_new_key(&mut workspace)?)
+    }
+
+    /// Encrypts everything again with the new vault key, in the server and here.
+    pub fn finish_new_key(&self) -> Result<()> {
+        let (kryv, mut workspace) = self.connection()?;
+        let result = kryv.finish_new_key(&mut workspace);
+        drop(workspace);
+        self.key_changed(result)
+    }
+
+    /// Receives the vault key that another computer put in the account.
+    pub fn accept_new_key(
+        &self,
+        password: &SecretString,
+        secret_key: Option<&SecretString>,
+    ) -> Result<()> {
+        // A typo is a wrong key like any other.
+        let secret_key = secret_key
+            .map(|text| SecretKey::parse(text.expose_secret()))
+            .transpose()
+            .map_err(|_| Error::WrongAccountSecret)?;
+        let (kryv, mut workspace) = self.connection()?;
+        let result = kryv.accept_new_key(
+            &mut workspace,
+            password,
+            secret_key.as_ref(),
+            secret_key.is_none(),
+        );
+        drop(workspace);
+        self.key_changed(result)
+    }
+
+    /// A failure here is for the user who asked, and not a problem of the synchronization.
+    fn key_changed(&self, result: kryv_core::Result<SyncReport>) -> Result<()> {
+        if result.is_ok() {
+            self.synchronized(&result);
+            self.sync_soon();
+        }
+        result?;
+        Ok(())
+    }
+
     /// Exchanges changes with the server now.
     pub fn synchronize(&self) -> Result<()> {
         let (kryv, mut workspace) = self.connection()?;
@@ -379,7 +452,8 @@ impl App {
                 inner.account.report = Some(report);
                 inner.account.problem = None;
             }
-            Err(Error::Locked) => return,
+            // The second one means that the vault key changed while this was synchronizing.
+            Err(Error::Locked | Error::Vault(VaultError::KeyChanged)) => return,
             Err(error) => inner.account.problem = Some(Failure::text(error)),
         }
         drop(inner);
