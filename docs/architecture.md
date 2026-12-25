@@ -79,9 +79,44 @@ nor an unlocked backup is a device.
   account and changing the ways to sign in, so an unlocked and forgotten computer is not enough.
 - With no room for another device, signing in shows the ones that there are and offers to replace one.
 
-Revoking stops a device from receiving anything new. **It does not erase what it has**, and it had the vault
-key. Changing the vault key does not exist yet. Until it does, values that a lost device could read have to
-be changed where they are used, and Kryv says so.
+Revoking stops a device from receiving anything new. **It does not erase what it has**, so values that a lost
+device could read have to be changed where they are used, and Kryv says so. It also had the vault key, which
+opens a stolen copy of the server. That is why Kryv then offers to change it.
+
+### Changing the vault key
+
+```text
+computer                                server
+  new vault key, Secret Key, recovery key
+  the user saves them
+  receives what is new        <------   chain N
+  everything, encrypted again ------>   chain N+1, apart; nobody else sees it
+  "replace N"                 ------>   checks that N has not grown, and swaps chain and keys at once
+  encrypts its own vault again
+```
+
+- **It is a decision of the user** and not automatic, because it makes new secrets that have to be saved. The
+  reminder stays until it is done.
+- **Nothing changes until both secrets are saved.** The password is the same.
+- **The server swaps everything in one transaction**, and only if nobody sent anything in the meantime;
+  otherwise the computer receives that and starts again. Requests name the number of the key that they use, and
+  the ones of the previous key are refused. The previous contents are deleted.
+- **A cut at any point is safe.** Before the swap, the server forgets what was sent after a day. After it, the
+  computer finds that the server already has its key, and finishes. See [format.md](format.md).
+- **The other computers cannot learn the new key by themselves**, because anything that they could do, the
+  removed one could do too. They ask for the password of the account and the new Secret Key, once. What they
+  had not sent is kept and sent under the new key.
+- With two computers changing it at once, one wins and the other accepts its key.
+
+What it does not do:
+
+- It does not protect what the removed device already had, or received with an earlier copy of the server.
+- A server that helps the removed device can hide the change from the other computers. They go on with the
+  previous key and tell nobody, so look at `kryv account` in each one after changing it.
+- A computer that accepts the new key is like a new one: it cannot know whether the server gave it the last
+  state under that key. What it had itself is not lost.
+- Backups and copies made before open with the previous secrets.
+- A computer whose user has only the recovery key cannot accept the change; it has to join the account again.
 
 ### The Secret Key
 
@@ -186,8 +221,6 @@ after asking. Two different vaults are never mixed.
 
 ### Open questions
 
-- **Changing the vault key**, so that revoking a device also closes what comes next to whoever copied the key.
-  Every record has to be encrypted again and sent as a single change.
 - **Notices of new devices.** The list shows them, but nothing calls attention to one.
 - **Signed releases and updates**, which should exist before any public server.
 - **An external review** of the protocol, before opening it to other people.

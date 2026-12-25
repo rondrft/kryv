@@ -2,7 +2,7 @@
 
 A vault is one SQLite file, `vault.db`, in the Kryv folder (`%LOCALAPPDATA%\Kryv`, or `KRYV_HOME`).
 A backup made with `kryv export` or the application is the same format with the device-specific
-tables emptied. This document describes format version 1, schema version 4.
+tables emptied. This document describes format version 1, schema version 5.
 
 ## File
 
@@ -26,7 +26,8 @@ tables emptied. This document describes format version 1, schema version 4.
 
 | Key | Source | Use |
 | --- | --- | --- |
-| Vault key | 32 random bytes, created once | Root of every other key; never stored in clear |
+| Vault key | 32 random bytes, until the user changes it | Root of every other key; never stored in clear |
+| Next key | HKDF-SHA256(vault key, `kryv/v1/next-kek`) | Wraps the vault key that will take its place |
 | Password key | Argon2id(password, salt, cost from `kdf_params`) | Wraps the vault key |
 | Recovery key | 32 random bytes, shown once | HKDF-SHA256 with `kryv/v1/recovery-kek` wraps the vault key |
 | Record key | HKDF-SHA256(vault key, `kryv/v1/records`) | Encrypts every record |
@@ -62,7 +63,7 @@ fields in increasing tag order. Unknown tags are an error, so a newer field need
 
 | Table | In a backup | Holds |
 | --- | --- | --- |
-| `vault_header` | Yes | Format version, `kdf_params`, both wrapped keys, creation time |
+| `vault_header` | Yes | Format version, `kdf_params`, both wrapped keys, creation time, number of the vault key |
 | `project` | Yes | Name, remote, first commit, delivery mode; `remote_idx` and `root_commit_idx` are blind indexes |
 | `env_file` | Yes | Path of the file inside the project |
 | `variable` | Yes | Key, value, description, whether it is secret |
@@ -74,6 +75,7 @@ fields in increasing tag order. Unknown tags are an error, so a newer field need
 | `sync_account` | No | The account, its session, the Secret Key and the last link, all encrypted |
 | `sync_state` | No | Revision of each record that the server has |
 | `sync_conflict` | No | The value of this device for a variable that another one changed too |
+| `sync_rotation` | No | The next vault key and its secrets, while a change has not ended |
 | `sync_sending` | No | The group that was being sent: the hash of its link and the revision of each record |
 
 Ids are random 16-byte values, and timestamps are Unix milliseconds. A backup is written with
@@ -89,6 +91,34 @@ of the session, under associated data `kryv/v1/session || wrapped_vk`. The sessi
 Windows Credential Manager as `Kryv/session/<device id>`, for the logon session only. Locking deletes
 both. The device id is in the `device` file.
 
+## Changing the vault key
+
+Only with an account. It takes the vault through these states, and a cut in any of them leaves a vault that
+opens and a change that continues:
+
+1. **Prepared.** `sync_rotation` holds, encrypted under the current record key: the new vault key wrapped by the
+   next key (associated data `kryv/v1/wrap/next`), the new header with both of its wrapped keys, the copy for
+   the server, the new Secret Key and the new recovery key. Nothing else has changed.
+2. **Saved.** The user said that both secrets are safe. A new password is refused until the change ends.
+3. **Sent.** Before asking the server to change, the row also gets the end of the new chain and the revision of
+   each record in it, to recognize the change if the answer is lost. It can no longer be cancelled.
+4. **Done.** One transaction encrypts every row again under the new record key, computes the blind indexes
+   again, replaces the header, adds 1 to `vault_header.key_generation`, removes `sync_rotation` and ends the
+   session. The application and the command line start another session at once.
+
+A program that opened the vault before the last step compares `key_generation` before it writes, and refuses.
+It may also report that a record is damaged if it reads in that moment; opening the vault again is enough.
+
+The other computers receive the whole chain under the new key, check it, and do the last step with what they
+had not sent on top. A record that the change sent carries the revision that it had under the previous key
+(field 8), if the computer that changed the key had not modified it. With it, another computer that modified the
+same record without network knows that nobody else did, so that is not a conflict.
+
+A backup or a copy of the file made before the change opens with the password and the recovery key of then,
+and has the previous vault key.
+
+`crates/kryv-vault/tests/fixtures/phase-4` is a vault of schema version 4, which had no change of key.
+
 ## What is sent to a server
 
 Only with an account. Integers are little-endian, and hashes are SHA-256.
@@ -100,8 +130,8 @@ server cannot change the cost, that byte or mix copies: it only makes them fail.
 under a password that it guessed, which is why the user has to confirm that no Secret Key is needed. A cost
 below the minimum of Kryv, or above 256 MiB, 64 passes or 4 lanes, is refused.
 
-**Record.** The plaintext has the fields of any other record: type, id, project, parent, date, contents, and
-zeros up to a multiple of 256 bytes. The contents are those of the local record. The associated data is
+**Record.** The plaintext has the fields of any other record: type, id, project, parent, date, contents,
+zeros up to a multiple of 256 bytes, and the revision under the previous vault key when there is one. The contents are those of the local record. The associated data is
 `sync_record`, the id that the server sees, the revision in the server, the account, the project that the
 server sees and the flags. That id is the first 16 bytes of HMAC-SHA256(id key, type || id).
 
@@ -109,4 +139,4 @@ server sees and the flags. That id is the first 16 bytes of HMAC-SHA256(id key, 
 count (4), and for each record its id (16), project (16), revision (8), flags (1) and the hash of its encrypted
 contents (32). The flags are deleted `1`, previous value `2` and removed from the server `4`. The code of a link
 is its HMAC-SHA256 under the chain key, and its hash is that of the link followed by its code. The first one
-follows 32 zeros.
+follows 32 zeros. After a change of the vault key the chain starts again from 32 zeros, under the new chain key.

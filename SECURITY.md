@@ -105,17 +105,20 @@ everything that it stores, and answer anything.
 
 What remains:
 
-- **Revoked devices keep what they had**, and nothing changes the vault key. In detail:
+- **Revoked devices keep what they had.** In detail:
   - the vault with every project, variable, previous value and unresolved conflict until the last
     synchronization, the copies next to it, exported backups and written files;
   - the vault key, wrapped by the password and the recovery key of that computer. It also opens what the other
-    computers write later, for whoever also gets that from the server, and creating another Secret Key does not
+    computers write later, for whoever also gets that from the server, until the user changes the vault key
+    with `kryv account new-key` or in the application. Kryv reminds it. Creating another Secret Key does not
     change it;
   - the Secret Key of that moment, the user name and id of the account, and the list of what was synchronized;
   - its tokens and its key, which the server refuses at once, until it tries to connect and erases them.
   Values that it could read have to be changed where they are used. A passkey or recovery codes that somebody
   created with that computer, right after signing in, also stay valid: remove the passkeys that are not yours and
   create new codes.
+- **A change of the vault key can be hidden** from the other computers by a server that is on the side of the
+  removed one. They would go on with the previous key, so check each one after the change.
 - **An older password can still open an older copy of the wrapped keys**, if the server keeps it and whoever
   asks has the Secret Key of then.
 - **A new computer cannot know that it was given an old state.** It shows the date of the last change.
@@ -145,7 +148,7 @@ What remains:
   could bring back an older value.
 - **Removal.** Deleting rows, including audit events, is not detected. Altering a blind index
   hides the project from lookups by that index, although reading the project then fails.
-- **Old copies after a password change.** The vault key does not change, so a copy made
+- **Old copies after a password change.** The password does not change the vault key, so a copy made
   earlier still opens with the old password. If another program is reading the vault during the
   change, the old wrapped key can also stay in `vault.db-wal` until the last program closes the
   vault, and Kryv says so.
