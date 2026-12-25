@@ -198,6 +198,11 @@ chooses how: `github`, `passkey` or `recovery-code`. `KRYV_SERVER` saves writing
 
 ## Output for other programs
 
+In a terminal, long lines break between words at its width. Values, keys, addresses and paths stay whole, so
+that they can be copied. Another program gets every line whole, as UTF-8. Windows PowerShell 5.1 reads it with the code
+page of the console; run `[Console]::OutputEncoding = [Text.Encoding]::UTF8` before if a name has other
+letters than English ones. The output has no colors, so `NO_COLOR` changes nothing.
+
 `status`, `diff`, `history`, `leaks`, `project list` and `doctor` accept `--json`. Names in it are escaped, not
 changed. It has no values, except with `--values`.
 
@@ -258,7 +263,13 @@ of a variable are in its Edit dialog. Those of a deleted one only in `kryv histo
 On Windows 11 the window is translucent. The Security screen has an Appearance section to choose the
 material, Acrylic or Mica Alt, or solid colors. Kryv also uses solid colors on Windows 10 and while
 "Transparency effects" is off in the Windows settings. These choices and the theme are kept in
-`%LOCALAPPDATA%\dev.kryv.desktop\appearance.json`, outside the vault.
+`%LOCALAPPDATA%\dev.kryv.desktop\appearance.json`, outside the vault. The theme follows Windows until you choose
+another one.
+
+The window opens where you left it, with its size. `window.json`, in the same folder, keeps that. If the
+screen is smaller now, or is no longer there, the window moves to where it can be seen. It works down to
+640x420, where the side bar only shows icons. Ctrl and + or - change the zoom, and Ctrl+0 undoes it. The
+text size of Windows works too.
 
 The installer works without administrator rights and puts the program in
 `%LOCALAPPDATA%\Programs\Kryv`, apart from the vault. Updating keeps the vault and the settings,

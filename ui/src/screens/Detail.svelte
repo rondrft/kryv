@@ -217,8 +217,10 @@
         {/if}
       </p>
     </div>
-    <div class="stat"><strong>{detail.files.length}</strong> files</div>
-    <div class="stat"><strong>{project.variables}</strong> variables</div>
+    <div class="stats">
+      <div class="stat"><strong>{detail.files.length}</strong> files</div>
+      <div class="stat"><strong>{project.variables}</strong> variables</div>
+    </div>
   </section>
 
   <div class="columns">
@@ -620,6 +622,11 @@
     align-items: center;
     gap: 4px 11px;
     margin-top: 8px;
+  }
+
+  .stats {
+    display: flex;
+    gap: 12px;
   }
 
   .stat {

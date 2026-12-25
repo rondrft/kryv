@@ -86,6 +86,21 @@ Var StyledKind
       !insertmacro ExtractImages 125
     ${EndIf}
     !insertmacro MUI_LOADANDXALIGNIMAGE $mui.Header.Image "$PLUGINSDIR\modern-header.bmp" Right Leak
+    ; The macro counts from where it left the first image, so a larger one would not fit.
+    System::Call '*(i, i, i, i) p .s'
+    Pop $StyledControl
+    System::Call 'user32::GetWindowRect(p $mui.Header.Image, p $StyledControl)'
+    System::Call '*$StyledControl(i .s)'
+    Pop $StyledKind
+    System::Call '*$StyledControl(i, i, i .s)'
+    Pop $StyledClass
+    IntOp $StyledKind $StyledClass - $StyledKind
+    System::Call 'user32::GetClientRect(p $HWNDPARENT, p $StyledControl)'
+    System::Call '*$StyledControl(i, i, i .s)'
+    Pop $StyledClass
+    System::Free $StyledControl
+    IntOp $StyledKind $StyledClass - $StyledKind
+    System::Call 'user32::SetWindowPos(p $mui.Header.Image, p 0, i $StyledKind, i 0, i 0, i 0, i 0x15)'
     CreateFont $TextFont "Segoe UI" 9 400
     CreateFont $TitleFont "Segoe UI Semibold" 14 600
 

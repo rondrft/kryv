@@ -111,9 +111,11 @@ fn first_bounds(saved: Option<Placement>, areas: &[Area]) -> Option<(Bounds, f64
 fn areas<R: Runtime>(app: &AppHandle<R>) -> Vec<Area> {
     let area = |monitor: &Monitor| {
         let free = monitor.work_area();
+        let scale = monitor.scale_factor();
         Area {
-            bounds: bounds(free.position, free.size),
-            scale: monitor.scale_factor(),
+            // Windows draws a thin line around the window, outside of its size.
+            bounds: bounds(free.position, free.size).inset(scale.ceil() as i32),
+            scale,
         }
     };
     // Without a screen there is nothing to respect, and the window keeps its default size.

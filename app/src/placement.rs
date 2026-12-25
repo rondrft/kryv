@@ -46,6 +46,16 @@ pub struct Placement {
 }
 
 impl Bounds {
+    /// The same without a strip on every side.
+    pub fn inset(self, strip: i32) -> Self {
+        Self {
+            x: self.x + strip,
+            y: self.y + strip,
+            width: (self.width - 2 * strip).max(0),
+            height: (self.height - 2 * strip).max(0),
+        }
+    }
+
     fn right(self) -> i32 {
         self.x.saturating_add(self.width)
     }
@@ -167,6 +177,12 @@ mod tests {
             height,
             is_maximized: false,
         }
+    }
+
+    #[test]
+    fn a_strip_is_left_on_every_side() {
+        assert_eq!(bounds(10, 0, 100, 50).inset(2), bounds(12, 2, 96, 46));
+        assert_eq!(bounds(0, 0, 3, 0).inset(2), bounds(2, 2, 0, 0));
     }
 
     fn is_inside(window: Bounds, area: Area) -> bool {

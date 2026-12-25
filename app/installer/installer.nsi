@@ -202,12 +202,15 @@ Function ShowFolder
   IntOp $0 $0 / 96
   IntOp $1 23 * $Dpi
   IntOp $1 $1 / 96
-  IntOp $2 340 * $Dpi
-  IntOp $2 $2 / 96
   IntOp $3 90 * $Dpi
   IntOp $3 $3 / 96
-  IntOp $4 $2 + $OptionMark
-  IntOp $5 $4 + $3
+  ; The size of the page follows its font, which does not grow exactly as the scale.
+  System::Call '*(i, i, i, i) p .r6'
+  System::Call 'user32::GetClientRect(p $StyledDialog, p $6)'
+  System::Call '*$6(i, i, i .r5)'
+  System::Free $6
+  IntOp $4 $5 - $3
+  IntOp $2 $4 - $OptionMark
   ; The text would cover it.
   System::Call 'user32::SetWindowPos(p $mui.DirectoryPage.Text, p 0, i 0, i 0, i $5, i $0, i 0x16)'
   System::Call 'user32::SetWindowPos(p $mui.DirectoryPage.Directory, p 0, i 0, i $0, i $2, i $1, i 0x14)'

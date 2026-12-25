@@ -113,11 +113,45 @@ powershell -ExecutionPolicy Bypass -File tools\clean-install\vm-create.ps1 -Iso 
 powershell -ExecutionPolicy Bypass -File tools\clean-install\vm-run.ps1 -Setup NEW.exe -Old OLD.exe
 ```
 
+### Screens and scales
+
+`vm-screens.ps1` uses the same machine to open every main screen of the application and every page of the
+installer in seven sizes and scales, from 1024x768 to 3840x2160 at 200 %, and saves the pictures. It fails if
+the window leaves the free part of the screen or if something is outside of the window. It also reopens the
+window in its place, changes the screen under it, docks a bar on each edge, and tries the text size of
+Windows and the zoom. The pictures still have to be looked at:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\clean-install\vm-screens.ps1 -Setup NEW.exe -Output FOLDER
+```
+
+### Without WebView2
+
+`webview.ps1` checks that the installer adds WebView2, or explains why it cannot, on a Windows without it.
+`-WithoutWebView` takes it out of the machine, and `-Network` connects it for this run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\clean-install\vm-run.ps1 -Setup NEW.exe -Script webview.ps1 -WithoutWebView
+powershell -ExecutionPolicy Bypass -File tools\clean-install\vm-run.ps1 -Setup NEW.exe -Script webview.ps1 -WithoutWebView -Network -Arguments -Online
+```
+
+### Other machines
+
 In any other virtual machine, run `guest.ps1` on its desktop with `-Setup`, `-Old` and `-Output FOLDER`.
 
 To try changes of `guest.ps1` itself without a virtual machine, build an installer with
 `pnpm tauri build --config ../tools/clean-install/rehearsal.json` and add `-Rehearsal`. It installs
 "Kryv Rehearsal", apart from the real Kryv, and never changes `PATH`, so the steps about it are skipped.
+
+## Tests of the interface
+
+`pnpm test`, in `ui`, opens every screen and dialog in Microsoft Edge, with a backend that answers with fake data.
+It checks eight window sizes, from 320x300 to 3440x1392: nothing may leave the window or its dialog. It also checks the contrast
+and the roles with axe, the focus, the keyboard, the notices and the reduced motion. `KRYV_BROWSER` names another
+Chromium browser, and `KRYV_PICTURES=FOLDER` saves a picture of each screen.
+
+`crates\kryv-cli\tests\console.ps1 -Program target\debug\kryv.exe` runs the command in classic consoles of
+40 to 120 columns and reads their screens.
 
 ## Tests with a server
 
