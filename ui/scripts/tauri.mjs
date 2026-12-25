@@ -119,6 +119,10 @@ function build(args) {
     const app = join(folder, "kryv-app.exe");
     if (signatures([app])[0].status === "NotSigned") sign(app, using);
   }
+  // An installer that is not found would be neither searched nor checked.
+  if (!before.includes("--no-bundle") && !results(folder, start).installers.length) {
+    throw new Error(`the build left no new installer in ${folder}`);
+  }
   scan(folder, start);
   check(folder, start);
 }

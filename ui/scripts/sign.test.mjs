@@ -29,6 +29,7 @@ test("refuses a configuration that is not complete", () => {
   expect(() => certificate({ KRYV_SIGN_THUMBPRINT: "1234" })).toThrow("40 digits");
   expect(() => certificate({ KRYV_SIGN_PFX: `${here}.missing` })).toThrow("not a file");
   expect(() => certificate({ KRYV_SIGN_PFX_PASSWORD: "fake" })).toThrow("KRYV_SIGN_PFX is not");
+  expect(() => certificate({ KRYV_SIGN_TIMESTAMP_URL: "http://stamp.example" })).toThrow("no certificate");
   expect(() => certificate({ KRYV_SIGN_PFX: here, KRYV_SIGN_THUMBPRINT: THUMBPRINT })).toThrow("not both");
 });
 

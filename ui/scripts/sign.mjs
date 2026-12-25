@@ -25,6 +25,7 @@ export function certificate(env = process.env) {
   if (!pfx && !thumbprint) {
     // Otherwise a missing variable would end in a build without a signature that looks right.
     if (env.KRYV_SIGN_PFX_PASSWORD) throw new Error("KRYV_SIGN_PFX_PASSWORD is set, but KRYV_SIGN_PFX is not");
+    if (env.KRYV_SIGN_TIMESTAMP_URL) throw new Error("KRYV_SIGN_TIMESTAMP_URL is set, but there is no certificate");
     return undefined;
   }
   return {
@@ -143,6 +144,9 @@ export function verify(programs, installers, using = certificate(), untrusted = 
     for (const [path, bytes] of installers) {
       const inside = unpack(bytes).flatMap(([part, data]) => embedded(data).map((program) => [part, program]));
       if (!inside.some(([, { name }]) => name === "uninstaller")) throw new Error(`cannot find a signed uninstaller in ${basename(path)}`);
+      // One that is not found would not be checked. The other one is the installer of WebView2.
+      const count = inside.filter(([, { name }]) => name === "program").length;
+      if (count !== programs.length + 1) throw new Error(`${basename(path)} has ${count} programs, and not ${programs.length + 1}`);
       for (const [part, { name, bytes: program }] of inside) {
         const copy = join(work, `${files.length}.${name === "library" ? "dll" : "exe"}`);
         writeFileSync(copy, program);
