@@ -121,3 +121,19 @@ export function unpack(file, name = 'installer') {
   }
   return parts;
 }
+
+/** The programs and libraries in the data of an installer, where the size of each file goes before it. */
+export function embedded(data) {
+  const found = [];
+  for (let at = data.indexOf("MZ", 4); at >= 0; at = data.indexOf("MZ", at + 1)) {
+    const size = data.readUInt32LE(at - 4);
+    if (size < 256 || at + size > data.length) continue;
+    const bytes = data.subarray(at, at + size);
+    const header = bytes.readUInt32LE(60);
+    if (header + 24 > size || bytes.toString("latin1", header, header + 4) !== "PE\0\0") continue;
+    const library = (bytes.readUInt16LE(header + 22) & 0x2000) !== 0;
+    found.push({ name: library ? "library" : bytes.includes(SIGNATURE) ? "uninstaller" : "program", bytes });
+    at += size - 1;
+  }
+  return found;
+}

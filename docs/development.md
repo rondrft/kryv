@@ -80,6 +80,41 @@ cargo build -p kryv-app --example path_entry
 powershell -ExecutionPolicy Bypass -File app\installer\tests\command.ps1 -Makensis PATH -Program target\debug\examples\path_entry.exe
 ```
 
+### On a clean Windows
+
+`tools/clean-install/run.ps1` tests an installer in Windows Sandbox, a Windows that starts empty and
+disappears when it closes. It has no network, and only sees the installers and the scripts, read-only, and a
+folder for the results. It covers the silent and the normal installation, `PATH`, a new terminal, a
+throwaway vault, the application, an update, a folder with spaces, and what uninstalling leaves:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\clean-install\run.ps1 -Setup NEW.exe -Old OLD.exe
+```
+
+It prints one line per step and the folder with the screenshots. Do not use the mouse or the keyboard in the
+sandbox while it runs. Windows Sandbox needs a Pro, Enterprise or Education edition, and is enabled once, as
+administrator, followed by a restart:
+
+```powershell
+Enable-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -All
+```
+
+Where Windows Sandbox does not work, use a machine of Hyper-V, as administrator. The first command makes it,
+once, from the ISO of the Windows 11 Enterprise evaluation, which Microsoft offers in its Evaluation Center.
+It has no network, its user is not an administrator, and it takes about 25 GB with the ISO. The second one
+goes back to the checkpoint from just after the installation of Windows, and runs the same test:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\clean-install\vm-create.ps1 -Iso WINDOWS.iso
+powershell -ExecutionPolicy Bypass -File tools\clean-install\vm-run.ps1 -Setup NEW.exe -Old OLD.exe
+```
+
+In any other virtual machine, run `guest.ps1` on its desktop with `-Setup`, `-Old` and `-Output FOLDER`.
+
+To try changes of `guest.ps1` itself without a virtual machine, build an installer with
+`pnpm tauri build --config ../tools/clean-install/rehearsal.json` and add `-Rehearsal`. It installs
+"Kryv Rehearsal", apart from the real Kryv, and never changes `PATH`, so the steps about it are skipped.
+
 ## Tests with a server
 
 The tests of synchronization that need a real server are ignored by default. They run against a copy of the

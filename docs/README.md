@@ -5,6 +5,7 @@
 - [Architecture](architecture.md): the parts of Kryv, and how accounts and synchronization work.
 - [Plans](plans.md): what a server limits. The local vault has no limits.
 - [Development](development.md): building, the installer and its tests, slow tests and fuzzing.
+- [Signing](signing.md): how to give a release a certificate, and how it is checked.
 
 See also the [security policy and threat model](../SECURITY.md) and the
 [contributing guide](../CONTRIBUTING.md).
