@@ -99,12 +99,17 @@ administrator, followed by a restart:
 Enable-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -All
 ```
 
-In any other virtual machine, such as one of Hyper-V, copy the installers and `guest.ps1` to it and run this
-in its desktop, and then go back to the checkpoint from before:
+Where Windows Sandbox does not work, use a machine of Hyper-V, as administrator. The first command makes it,
+once, from the ISO of the Windows 11 Enterprise evaluation, which Microsoft offers in its Evaluation Center.
+It has no network, its user is not an administrator, and it takes about 25 GB with the ISO. The second one
+goes back to the checkpoint from just after the installation of Windows, and runs the same test:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File guest.ps1 -Setup NEW.exe -Old OLD.exe -Output FOLDER
+powershell -ExecutionPolicy Bypass -File tools\clean-install\vm-create.ps1 -Iso WINDOWS.iso
+powershell -ExecutionPolicy Bypass -File tools\clean-install\vm-run.ps1 -Setup NEW.exe -Old OLD.exe
 ```
+
+In any other virtual machine, run `guest.ps1` on its desktop with `-Setup`, `-Old` and `-Output FOLDER`.
 
 To try changes of `guest.ps1` itself without a virtual machine, build an installer with
 `pnpm tauri build --config ../tools/clean-install/rehearsal.json` and add `-Rehearsal`. It installs

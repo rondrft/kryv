@@ -88,6 +88,7 @@ $password = 'fake plum tractor umbrella'
 $env:KRYV_HOME = $other
 $script:failed = 0
 $script:shots = 0
+$script:terminals = 0
 
 function Assert([bool] $condition, [string] $what) { if (-not $condition) { throw $what } }
 
@@ -186,6 +187,27 @@ function Assert-Installed([string] $folder) {
     Assert (Test-Path -LiteralPath $shortcuts[0]) 'there is no shortcut in the Start menu'
 }
 
+# What a new terminal says about the command. Explorer opens it, with the variables that any new one gets.
+function Get-NewTerminal {
+    $script:terminals++
+    $file = "$work\terminal-$script:terminals"
+    Set-Content -LiteralPath "$file.cmd" "@where kryv > `"$file.txt`" 2>&1`r`n@kryv --version >> `"$file.txt`" 2>&1`r`n@echo end >> `"$file.txt`"" -Encoding ascii
+    explorer.exe "$file.cmd"
+    $null = Wait-Until 'the terminal ends' { (Get-Content "$file.txt" -ErrorAction SilentlyContinue) -match '^end' } 30
+    Get-Content "$file.txt"
+}
+
+function Assert-Command([string] $folder = $program) {
+    $lines = @(Get-NewTerminal)
+    Assert ($lines[0] -eq "$folder\bin\kryv.exe" -and $lines[1] -match '^kryv \d') "a new terminal says: $($lines -join ' / ')"
+    $lines[1]
+}
+
+function Assert-NoCommand {
+    $lines = @(Get-NewTerminal)
+    Assert (($lines -join ' ') -match 'Could not find files' -and ($lines -join ' ') -match 'is not recognized') "a new terminal says: $($lines -join ' / ')"
+}
+
 function Uninstall([string] $folder = $program) {
     Start-Process "$folder\uninstall.exe" '/S'
     # It continues in a copy of itself.
@@ -248,16 +270,28 @@ function New-Vault([string] $folder, [string] $installed = $program) {
 
 function Get-App([string] $folder = $program) { Get-Process kryv-app -ErrorAction SilentlyContinue | Where-Object Path -eq "$folder\kryv-app.exe" }
 
+function Get-PageText([Diagnostics.Process] $app) {
+    [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) |
+        ForEach-Object { $_.Current.Name } | Where-Object { $_ }
+}
+
 function Open-App([string] $expected, [string] $folder = $program, [string] $shot) {
-    Start-Process "$folder\kryv-app.exe"
-    $app = Wait-Until 'the window opens' { Get-App $folder | Where-Object MainWindowHandle -ne 0 }
-    $names = Wait-Until "the window shows '$expected'" {
-        # Again each time, because the page appears after the window.
-        $element = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
-        $all = $element.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
-        if ($all -match $expected) { $all }
-    } 40
-    if ($shot -and -not $Rehearsal) { Save-Screen $shot }
+    foreach ($attempt in 1, 2) {
+        Start-Process "$folder\kryv-app.exe"
+        $app = Wait-Until 'the window opens' { Get-App $folder | Where-Object MainWindowHandle -ne 0 }
+        try {
+            $names = Wait-Until "the window shows '$expected'" { $all = @(Get-PageText $app); if ($all -match $expected) { $all } } 20
+            break
+        } catch {
+            # The first time that the browser engine runs for a user, it shows the page but gives no text to
+            # other programs. The picture tells whether the page was there.
+            if (-not $Rehearsal) { Save-Screen "no-text-$attempt" }
+            if ($attempt -eq 2) { throw "$($_.Exception.Message); it has: $(@(Get-PageText $app) -join ' / ')" }
+            "opened twice, because the page gave no text the first time; see the picture"
+            Close-App $folder
+        }
+    }
+    if ($shot -and -not $Rehearsal) { Start-Sleep -Seconds 1; Save-Screen $shot }
     "shows '$(@($names -match $expected)[0])'"
 }
 
@@ -338,14 +372,7 @@ try {
     }
     Test-Step 'silent install adds kryv to PATH' { Assert (Test-InPath $program) "PATH is $(Get-UserPath)" } $paths
     Test-Step 'a new terminal finds kryv' {
-        # Explorer opens it, with the variables that any new terminal gets.
-        Set-Content -LiteralPath "$work\terminal.cmd" "@where kryv > `"$work\terminal.txt`" 2>&1`r`n@kryv --version >> `"$work\terminal.txt`" 2>&1`r`n@echo end >> `"$work\terminal.txt`"" -Encoding ascii
-        explorer.exe "$work\terminal.cmd"
-        $null = Wait-Until 'the terminal ends' { (Get-Content "$work\terminal.txt" -ErrorAction SilentlyContinue) -match '^end' } 30
-        $lines = Get-Content "$work\terminal.txt"
-        Assert ($lines[0] -eq "$program\bin\kryv.exe") "it says: $($lines -join ' / ')"
-        Assert ($lines[1] -match '^kryv \d') "it says: $($lines -join ' / ')"
-        $lines[1]
+        Assert-Command
     } $paths
     Test-Step 'create a vault in KRYV_HOME and use a project' {
         New-Vault $other
@@ -369,11 +396,13 @@ try {
         Assert ((Get-UserPath) -ceq ($baseline[0] -replace '^PATH ')) 'PATH is not as it was before the installation'
         Invoke-Program $Setup '/S'
         Assert (-not (Test-InPath $program)) 'an update added it again'
+        Assert-NoCommand
     } $paths
     Test-Step '/PATH=1 adds kryv to PATH once' {
         Invoke-Program $Setup '/S /PATH=1'
         Invoke-Program $Setup '/S /PATH=1'
         Assert (@((Get-UserPath) -split ';' | Where-Object { $_ -like "*$program\bin" }).Count -eq 1) "PATH is $(Get-UserPath)"
+        Assert-Command
     } $paths
     Test-Step 'an update with the application open closes it' {
         $null = Open-App 'Unlock'
@@ -388,19 +417,29 @@ try {
         $after = @(Get-Record $vault) + @(Get-Record $other)
         Assert (-not (Compare-Object $before $after)) 'the files of a vault changed'
         Assert-Clean $vault, $settings
+        if ($paths) { Assert-NoCommand }
         "kept $(Split-Path $vault -Leaf) and $(Split-Path $settings -Leaf)"
     }
     Test-Step 'update over the earlier build' {
         Invoke-Program $Old $quiet
         $env:KRYV_HOME = $vault
-        $first = (Get-FileHash -LiteralPath "$program\kryv-app.exe").Hash
-        $before = Get-Record $vault
+        # The first installers put the program next to the vault.
+        $from = Split-Path (Get-ItemProperty -LiteralPath $entry).UninstallString.Trim('"')
+        $first = (Get-FileHash -LiteralPath "$from\kryv-app.exe").Hash
+        $before = Get-Record $vault | Where-Object { $_ -notmatch '\.exe \w+$' }
         Invoke-Program $Setup $quiet
         Assert-Installed $program
         Assert (-not (Compare-Object $before (Get-Record $vault))) 'the files of the vault changed'
         $second = (Get-FileHash -LiteralPath "$program\kryv-app.exe").Hash
+        if ($paths) {
+            Assert (@((Get-UserPath) -split ';' | Where-Object { $_ -match 'kryv' }).Count -eq 1) "PATH is $(Get-UserPath)"
+            Assert-Command
+        }
+        Invoke-Kryv "$program\bin\kryv.exe" 'unlock' $password
+        Invoke-Kryv "$program\bin\kryv.exe" 'lock'
         Open-App 'Unlock' $program 'app-after-update'
         Close-App
+        "from $from"
         if ($first -eq $second) { 'both installers carry the same program' }
         Uninstall
         Assert-Clean $vault, $settings
@@ -429,10 +468,12 @@ try {
         Assert-Installed $program
         Assert (Test-Path -LiteralPath $shortcuts[1]) 'there is no shortcut on the desktop'
         Assert (-not (Test-InPath $program)) 'it is in PATH'
+        if ($paths) { Assert-NoCommand }
     }
     Test-Step 'reinstall with the pages, with PATH' {
         Install-WithPages $true $null 'Reinstall Kryv'
         Assert (Test-InPath $program) "PATH is $(Get-UserPath)"
+        Assert-Command
     } $paths
     Test-Step 'uninstall with the pages and keep the vault' {
         $before = Get-Record $vault
