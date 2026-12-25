@@ -29,6 +29,9 @@ pub use appearance::{Appearance, Material, SavedAppearance, Theme};
 pub use error::{Failure, Kind};
 use memory::WindowMemory;
 
+const NO_WEBVIEW: &str = "Kryv needs Microsoft Edge WebView2 to show its window, and this computer does not \
+    have it.\n\nRun the installer of Kryv again to add it. Your vault was not touched.";
+
 pub(crate) type SharedApp = Arc<App>;
 
 /// Runs the application until the user quits. With `--quit` it only closes the one that is running,
@@ -40,6 +43,11 @@ pub fn run() -> tauri::Result<ExitCode> {
     let context = tauri::generate_context!();
     if quit::is_requested(std::env::args_os().skip(1)) {
         return Ok(quit::request(&context.config().identifier));
+    }
+    if tauri::webview_version().is_err() {
+        // Without it there is no window where the error could be.
+        kryv_platform::show_error("Kryv", NO_WEBVIEW);
+        return Ok(ExitCode::FAILURE);
     }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {

@@ -264,8 +264,10 @@ The installer works without administrator rights and puts the program in
 `%LOCALAPPDATA%\Programs\Kryv`, apart from the vault. Updating keeps the vault and the settings,
 closes Kryv if it is open, and refuses to replace a newer version. The uninstaller keeps them too,
 unless you choose to delete them and confirm it. Both accept `/S` to run without any window, which
-never deletes the vault. The installer only uses the network to download WebView2 from Microsoft if Windows
-lacks it.
+never deletes the vault. The installer only uses the network if Windows lacks WebView2, which shows the
+window of Kryv. It then runs the small installer of Microsoft that it carries, which downloads WebView2 and
+installs it for your user. Without a connection it says so and installs nothing, and `/S` ends with code 3.
+[Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/) also has an installer that works offline.
 
 The installer also puts the `kryv` command in `bin`, inside that folder. "Add kryv to PATH", ticked by
 default, adds `bin` at the end of the `PATH` of your user. Nothing else is in `bin`, so no other program

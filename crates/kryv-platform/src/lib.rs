@@ -73,6 +73,12 @@ pub fn unprotect(purpose: &str, protected: &[u8]) -> io::Result<Zeroizing<Vec<u8
     imp::unprotect(purpose, protected)
 }
 
+/// Shows an error in a window of Windows, for a program that cannot open its own, and waits until it
+/// is closed.
+pub fn show_error(title: &str, text: &str) {
+    imp::show_error(title, text);
+}
+
 /// Where a program writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Output {

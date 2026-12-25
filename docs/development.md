@@ -71,6 +71,10 @@ use `manifest.ps1`, next to it.
 does not follow junctions out of it. `vault.ps1 -Makensis PATH`, next to it, checks that deleting the vault
 leaves no copy of it.
 
+`webview.ps1 -Makensis PATH` checks what happens if WebView2 is missing, with a stand-in for the
+installer of Microsoft. Tauri downloads the real one when it builds ours, and the build fails unless
+Microsoft signed what ended inside.
+
 `app\installer\tests\command.ps1` checks how the installer handles the `kryv` command and `PATH`, with a
 temporary registry key instead of the real variables. The application changes `PATH` for the installer, so
 it needs a stand-in that uses that key. `makensis.exe` is in `%LOCALAPPDATA%\tauri` after the first build:

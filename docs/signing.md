@@ -53,7 +53,7 @@ the build runs can read the variables. Prefer the store when there is a choice.
 
 A build with a certificate ends by checking every program, also the ones inside the installer. It fails if
 one is not signed, was signed with another certificate, has no timestamp, or if Windows does not trust the
-certificate. To check a finished build again, with the same variables:
+certificate. The installer of WebView2 keeps the signature of Microsoft, and every build checks it. To check a finished build again, with the same variables:
 
 ```sh
 cd ui

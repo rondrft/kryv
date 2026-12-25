@@ -36,7 +36,9 @@ use windows_sys::Win32::System::LibraryLoader::{
 use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW, SW_SHOWNORMAL,
+};
 use windows_sys::core::BOOL;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -339,6 +341,15 @@ pub(crate) fn open_in_browser(url: &str) -> io::Result<()> {
         return Err(io::Error::from_raw_os_error(result as i32));
     }
     Ok(())
+}
+
+pub(crate) fn show_error(title: &str, text: &str) {
+    let (Ok(title), Ok(text)) = (wide(OsStr::new(title)), wide(OsStr::new(text))) else {
+        return;
+    };
+    let style = MB_OK | MB_ICONERROR | MB_SETFOREGROUND;
+    // SAFETY: both texts are NUL-terminated and outlive the call, and there is no owner window.
+    unsafe { MessageBoxW(ptr::null_mut(), text.as_ptr(), title.as_ptr(), style) };
 }
 
 pub(crate) fn terminal_width(output: crate::Output) -> Option<usize> {
