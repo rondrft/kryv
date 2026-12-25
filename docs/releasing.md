@@ -75,11 +75,11 @@ cannot learn about new versions, and users have to download one by themselves.
 
 ## Reproducible builds
 
-The same commit, the same folder and the same tools (`rust-toolchain.toml`, `ui/.node-version`, `packageManager` in
-`ui/package.json`, and the lock files) should give the same programs:
+The same commit and the same tools (`rust-toolchain.toml`, `ui/.node-version`, `packageManager` in `ui/package.json`,
+the lock files, and the version of the Microsoft linker) give the same `kryv.exe` and `kryv-app.exe`, byte for byte,
+also from another folder: the paths of the computer are replaced, and the linker writes a hash instead of the
+date. It was checked with two folders of one computer, and not yet with two computers. The notices and
+the lists of materials are the same too, with the date of the commit.
 
-- the paths of the computer are replaced, so the folder should not matter;
-- the linker writes a hash instead of the date;
-- the lists of materials have the date of the commit, and nothing random.
-
-(see below)
+**The installer is not reproducible**: NSIS keeps the dates of the files. To compare one with a build of your own,
+compare the programs that it installs. A signature also changes the files, so compare builds without one.
