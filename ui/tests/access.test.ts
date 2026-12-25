@@ -190,3 +190,11 @@ test("nothing moves if the user asked for less motion", async () => {
   expect(moving.filter((it) => !/^(none|translateY\(0px\)|matrix\(1, 0, 0, 1, 0, 0\))$/.test(it))).toEqual([]);
   await page.context().close();
 });
+
+test("a dialog that scrolls starts at its first field", async () => {
+  const page = await stage.show(scene("add-variable"), { viewport: { width: 960, height: 420 } });
+  const isScrolling = await page.locator("dialog[open] .body").evaluate((it) => it.scrollHeight > it.clientHeight);
+  expect(isScrolling).toBe(true);
+  expect(await focused(page)).toMatch(/^input/);
+  await page.context().close();
+});

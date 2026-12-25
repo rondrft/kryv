@@ -38,6 +38,12 @@ export async function focusScreen() {
 export function modal(dialog: HTMLDialogElement): () => void {
   const before = document.activeElement;
   dialog.showModal();
+  // In a short window the browser starts with the part that scrolls, which is only right if there is
+  // nothing to use in it.
+  const scrolling = document.activeElement;
+  if (scrolling?.matches(".body")) {
+    scrolling.querySelector<HTMLElement>(":is(input, textarea, select, button):enabled")?.focus();
+  }
   dialogs.count(1);
   return async () => {
     dialogs.count(-1);

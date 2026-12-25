@@ -45,6 +45,9 @@ public static class Display {
     [DllImport("user32")] public static extern bool ShowWindow(IntPtr window, int how);
     [DllImport("user32")] public static extern bool IsZoomed(IntPtr window);
     [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32")] static extern void mouse_event(int what, int x, int y, int data, IntPtr extra);
+    public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
     [DllImport("shell32")] static extern IntPtr SHAppBarMessage(int message, ref Bar bar);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr window, int message, IntPtr first, string second, int flags, int time, out IntPtr result);
 
@@ -366,13 +369,16 @@ function Test-Text {
     Wait-Text '^Projects$'
     Press $long
     Wait-Text 'How variables reach the project'
-    # The page keeps the zoom of the last time, so it ends as it was.
-    foreach ($step in @('^{-}', 'smaller', 2), @('^{+}', 'larger', 6)) {
+    # Pressing a button from another program leaves the focus in a window of the browser engine that
+    # ignores these keys. A click brings it back.
+    $box = (Find-Element '^Compare' 'Button').Cached.BoundingRectangle
+    [Display]::Click([int] ($box.Left - 40), [int] ($box.Top + $box.Height / 2))
+    foreach ($step in @('^{-}', 'smaller', 2, 0.8), @('^{+}', 'larger', 7, 2), @('^0', 'none', 1, 1)) {
         foreach ($time in 1..$step[2]) { Send-Key $step[0] }
         Save-Page "zoom-$($step[1])"
+        $share = (Find-Element '^Compare' 'Button').Cached.BoundingRectangle.Height / $box.Height
+        Assert ([Math]::Abs($share - $step[3]) -lt 0.1) "with the zoom $($step[1]), the page has $share of its size"
     }
-    Send-Key '^0'
-    Save-Page 'zoom-none'
     Close-App
     Invoke-Kryv "$program\bin\kryv.exe" 'lock'
 }
