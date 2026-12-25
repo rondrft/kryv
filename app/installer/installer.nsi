@@ -36,6 +36,8 @@ SetCompressorDictSize 32
 !define MAINBINARYSRCPATH "{{main_binary_path}}"
 ; Built by `beforeBundleCommand`, next to the application
 !searchreplace COMMANDSRCPATH "${MAINBINARYSRCPATH}" "${MAINBINARYNAME}.exe" "kryv.exe"
+!define NOTICES "THIRD-PARTY-NOTICES.txt"
+!searchreplace NOTICESSRCPATH "${MAINBINARYSRCPATH}" "${MAINBINARYNAME}.exe" "${NOTICES}"
 !define BUNDLEID "{{bundle_id}}"
 !define SIDEBARIMAGE "{{sidebar_image}}"
 !define HEADERIMAGE "{{header_image}}"
@@ -388,6 +390,7 @@ Section Install
   IntOp $1 $1 / 1024
   IntOp $1 $1 + ${ESTIMATEDSIZE}
   File "/oname=${MAINBINARYNAME}.exe" "${MAINBINARYSRCPATH}"
+  File "/oname=${NOTICES}" "${NOTICESSRCPATH}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${PRODUCTNAME}"
@@ -558,6 +561,7 @@ Section Uninstall
   Call un.ForgetPathChoice
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
   Delete "$INSTDIR\uninstall.exe"
+  Delete "$INSTDIR\${NOTICES}"
   SetOutPath $TEMP
   RMDir "$INSTDIR"
 

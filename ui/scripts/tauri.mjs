@@ -2,7 +2,7 @@
 // signed if a certificate is configured; see docs/signing.md.
 //
 //   node scripts/tauri.mjs ARGUMENTS...     the same arguments as `tauri`
-//   node scripts/tauri.mjs --command        builds the `kryv` command, for the installer
+//   node scripts/tauri.mjs --command        builds the `kryv` command and the notices, for the installer
 //   node scripts/tauri.mjs --scan FOLDER    only searches a finished `target/release`
 //   node scripts/tauri.mjs --verify FOLDER  only checks the signatures of a finished `target/release`
 
@@ -11,6 +11,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
+import { writeNotices } from "./notices.mjs";
 import { contents, search } from "./scan.mjs";
 import { certificate, sign, signatures, verify, verifyWebview } from "./sign.mjs";
 
@@ -31,6 +32,8 @@ function remap() {
     [cargoHome, "/cargo"],
     [output("rustc", "--print", "sysroot"), "/rust"],
   ].map(([from, to]) => `--remap-path-prefix=${from}=${to}`);
+  // The linker writes a hash instead of the date, so that the same source gives the same program.
+  flags.push("-Clink-arg=/Brepro");
   return ["--config", `target.'cfg(all())'.rustflags=${JSON.stringify(flags)}`];
 }
 
@@ -141,6 +144,7 @@ try {
     run("cargo", ["build", "--release", "--locked", "-p", "kryv-cli", ...remap()], root);
     // Tauri signs its own program, the uninstaller and the installer, but not this one.
     if (certificate()) sign(join(targetFolder(), "release", "kryv.exe"));
+    writeNotices(join(targetFolder(), "release", "THIRD-PARTY-NOTICES.txt"));
   } else if (args[0] === "build" && !args.some((arg) => ["--debug", "-d", "--help", "-h"].includes(arg))) {
     build(args);
   } else {
