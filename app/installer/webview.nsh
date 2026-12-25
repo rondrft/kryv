@@ -38,7 +38,10 @@ Section WebView
   ${Do}
     DetailPrint "Downloading Microsoft Edge WebView2. This can take a few minutes."
     ClearErrors
+    ; Otherwise the page shows the path of the program instead.
+    SetDetailsPrint listonly
     ExecWait '"${WEBVIEWFILE}" /silent /install' $0
+    SetDetailsPrint both
     ${If} ${Errors}
       StrCpy $0 "not started"
     ${EndIf}

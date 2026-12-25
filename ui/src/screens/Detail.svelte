@@ -600,7 +600,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 22px;
+    min-height: 22px;
     padding: 0 11px;
     border-radius: 11px;
     background: var(--chip);
