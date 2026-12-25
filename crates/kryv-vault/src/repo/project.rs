@@ -361,6 +361,17 @@ pub(super) fn verify(conn: &Connection, keys: &Keys) -> Result<()> {
     Ok(())
 }
 
+/// The indexes depend on the key too, so each project is stored again whole.
+pub(super) fn rekey(tx: &Connection, old: &Keys, next: &Keys) -> Result<()> {
+    let mut statement = tx.prepare(&format!("SELECT {COLUMNS} FROM project"))?;
+    let rows = statement.query_map([], Sealed::from_row)?;
+    for row in rows.collect::<rusqlite::Result<Vec<_>>>()? {
+        let (project, deletion) = row.open(old)?;
+        save(tx, next, &project, deletion)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn load(conn: &Connection, keys: &Keys, id: ProjectId) -> Result<Project> {
     match load_any(conn, keys, id)? {
         (project, None) => Ok(project),

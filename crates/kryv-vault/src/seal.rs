@@ -33,6 +33,11 @@ impl Keys {
         Ok(self.records.seal(aad, &payload)?)
     }
 
+    /// Encrypts a payload that is already encoded.
+    pub(crate) fn seal_raw(&self, aad: &Aad, payload: &[u8]) -> Result<Vec<u8>> {
+        Ok(self.records.seal(aad, payload)?)
+    }
+
     /// Decrypts a payload of `table` without looking at its fields.
     pub(crate) fn open_raw(
         &self,

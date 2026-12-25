@@ -39,6 +39,12 @@ pub enum Error {
     /// Another program changed the vault at the same time.
     #[error("the vault changed in the meantime")]
     ChangedMeanwhile,
+    /// Another program changed the vault key, so this one has to open the vault again.
+    #[error("the vault key was changed, so the vault has to be unlocked again")]
+    KeyChanged,
+    /// A change of the vault key has not ended, and this would leave it without effect.
+    #[error("changing the vault key has not ended yet")]
+    RotationPending,
     /// What the server returned cannot be true.
     #[error("the server cannot be trusted: {0}")]
     Untrusted(#[from] crate::Distrust),

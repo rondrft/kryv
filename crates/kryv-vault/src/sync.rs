@@ -8,14 +8,15 @@
 
 use std::collections::{HashMap, HashSet};
 
-use kryv_crypto::{Aad, KdfParams, SecretKey, ServerKeys, SyncKeys, WrappedKey, sha256};
+use kryv_crypto::{Aad, KdfParams, SecretKey, ServerKeys, SyncKeys, VaultKey, WrappedKey, sha256};
 use rusqlite::{Connection, OptionalExtension, params};
 use secrecy::{ExposeSecret, SecretString};
 use zeroize::Zeroizing;
 
 use crate::codec::{self, Malformed};
 use crate::link::{Entry, Flags, Link, MAX_ENTRIES};
-use crate::repo::{Contents, env_file, project, variable};
+use crate::repo::{self, Contents, env_file, project, variable};
+use crate::rotation;
 use crate::seal::{Keys, now_ms};
 use crate::{
     Delivery, EnvFile, EnvFileId, Error, ProjectData, ProjectId, Result, Variable, VariableData,
@@ -31,6 +32,8 @@ const RECORD: &str = "sync_record";
 // They share a byte of the stored account.
 const IS_KEY_UNSAVED: u8 = 1;
 const IS_PASSWORD_ELSEWHERE: u8 = 2;
+const IS_KEY_CHANGED: u8 = 4;
+const IS_ROTATION_DUE: u8 = 8;
 
 /// Contents are padded to a multiple of this, so that the size says little about a value.
 const BLOCK: usize = 256;
@@ -78,6 +81,13 @@ pub struct Account {
     /// Whether another device changed the copy of the server first, so the password of this vault, and a
     /// Secret Key that was new here, may not open it.
     pub is_password_elsewhere: bool,
+    /// How many vault keys the account has had, counting the one of this vault.
+    pub generation: u64,
+    /// Whether another device changed the vault key. Until this one receives the new one, which needs the
+    /// password of the account and its new Secret Key, it cannot synchronize.
+    pub is_key_changed: bool,
+    /// Whether a device was removed and still has the current vault key.
+    pub is_rotation_due: bool,
     /// A new copy that has not reached the server yet, or that this device does not know whether it
     /// did.
     pub pending_keys: Option<PendingKeys>,
@@ -191,19 +201,36 @@ pub struct Page {
 /// What has been received and checked, but not stored yet.
 #[derive(Debug)]
 pub struct Incoming {
-    account: [u8; 16],
+    pub(crate) sync: SyncKeys,
+    pub(crate) account: [u8; 16],
     start: [u8; 32],
     first: u64,
     seq: u64,
     head: [u8; 32],
     /// Hashes of every link that was received.
-    heads: HashSet<[u8; 32]>,
-    entries: HashMap<[u8; 16], Entry>,
+    pub(crate) heads: HashSet<[u8; 32]>,
+    pub(crate) entries: HashMap<[u8; 16], Entry>,
     records: HashMap<[u8; 16], Vec<u8>>,
     last_change: Option<(i64, [u8; 16])>,
 }
 
 impl Incoming {
+    /// Everything that a server has under a key.
+    pub(crate) fn from_nothing(key: &VaultKey, account: [u8; 16]) -> Result<Self> {
+        Ok(Self {
+            sync: key.sync_keys()?,
+            account,
+            start: [0; 32],
+            first: 0,
+            seq: 0,
+            head: [0; 32],
+            heads: HashSet::new(),
+            entries: HashMap::new(),
+            records: HashMap::new(),
+            last_change: None,
+        })
+    }
+
     /// Number of the last link that was received, which the next page has to follow.
     pub fn seq(&self) -> u64 {
         self.seq
@@ -216,6 +243,7 @@ pub struct PreviousSync {
     account: Option<Account>,
     states: Vec<State>,
     sending: Vec<Sent>,
+    rotation: Option<Vec<u8>>,
 }
 
 /// What a synchronization changed here.
@@ -243,9 +271,9 @@ pub struct Batch {
     pub code: [u8; 32],
     /// The records.
     pub records: Vec<OutRecord>,
-    seq: u64,
-    change: (i64, [u8; 16]),
-    sent: Vec<State>,
+    pub(crate) seq: u64,
+    pub(crate) change: (i64, [u8; 16]),
+    pub(crate) sent: Vec<State>,
 }
 
 /// An encrypted record, with what the server needs to know about it.
@@ -302,7 +330,7 @@ pub struct SyncConflict {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u8)]
-enum Kind {
+pub(crate) enum Kind {
     Project = 1,
     EnvFile = 2,
     Variable = 3,
@@ -319,17 +347,17 @@ impl Kind {
 
 /// What the server has of a record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct State {
-    kind: Kind,
-    id: [u8; 16],
-    project: ProjectId,
+pub(crate) struct State {
+    pub(crate) kind: Kind,
+    pub(crate) id: [u8; 16],
+    pub(crate) project: ProjectId,
     /// Revision in the server.
-    server_rev: u64,
+    pub(crate) server_rev: u64,
     /// Local revision that the server has, or zero if it has no contents.
-    synced_rev: u32,
+    pub(crate) synced_rev: u32,
 }
 
-type States = HashMap<(Kind, [u8; 16]), State>;
+pub(crate) type States = HashMap<(Kind, [u8; 16]), State>;
 
 /// A record that another device sent, decrypted.
 struct Remote {
@@ -341,11 +369,11 @@ struct Remote {
 }
 
 /// A record of this vault and its revision.
-struct Local {
-    kind: Kind,
-    id: [u8; 16],
-    project: ProjectId,
-    rev: u32,
+pub(crate) struct Local {
+    pub(crate) kind: Kind,
+    pub(crate) id: [u8; 16],
+    pub(crate) project: ProjectId,
+    pub(crate) rev: u32,
 }
 
 // The account.
@@ -365,7 +393,9 @@ impl Vault {
             account: load_account(&tx, keys)?,
             states: load_states(&tx, keys)?.into_values().collect(),
             sending: load_sending(&tx, keys)?,
+            rotation: rotation::load_sealed(&tx)?,
         };
+        tx.execute("DELETE FROM sync_rotation", [])?;
         tx.execute("DELETE FROM sync_state", [])?;
         tx.execute("DELETE FROM sync_sending", [])?;
         save_account(&tx, keys, account)?;
@@ -385,6 +415,9 @@ impl Vault {
                 save_state(&tx, keys, state)?;
             }
             save_sending(&tx, keys, &previous.sending)?;
+            if let Some(sealed) = &previous.rotation {
+                rotation::save_sealed(&tx, sealed)?;
+            }
         }
         tx.commit()
     }
@@ -405,6 +438,7 @@ impl Vault {
         tx.execute("DELETE FROM sync_state", [])?;
         tx.execute("DELETE FROM sync_sending", [])?;
         tx.execute("DELETE FROM sync_account", [])?;
+        tx.execute("DELETE FROM sync_rotation", [])?;
         tx.commit()
     }
 
@@ -428,7 +462,7 @@ impl Vault {
     }
 
     /// Whether the copy of a server is of the key of this vault.
-    pub fn has_key(&self, key: &kryv_crypto::VaultKey) -> bool {
+    pub fn has_key(&self, key: &VaultKey) -> bool {
         self.read().1.vault.is_same(key)
     }
 }
@@ -491,7 +525,7 @@ fn account_aad() -> Aad {
     Aad::new(ACCOUNT_TABLE, &[1], 1)
 }
 
-fn require_account(conn: &Connection, keys: &Keys) -> Result<Account> {
+pub(crate) fn require_account(conn: &Connection, keys: &Keys) -> Result<Account> {
     load_account(conn, keys)?.ok_or(Error::NotSynchronized)
 }
 
@@ -532,9 +566,12 @@ fn save_account(tx: &Connection, keys: &Keys, account: &Account) -> Result<()> {
     let flags = [
         (account.is_key_unsaved, IS_KEY_UNSAVED),
         (account.is_password_elsewhere, IS_PASSWORD_ELSEWHERE),
+        (account.is_key_changed, IS_KEY_CHANGED),
+        (account.is_rotation_due, IS_ROTATION_DUE),
     ];
     let flags = flags.iter().filter(|(is_set, _)| *is_set);
     let flags = flags.fold(0, |all, (_, flag)| all | flag);
+    let generation = account.generation.to_le_bytes();
     let payload = keys.seal(
         &account_aad(),
         [
@@ -561,6 +598,7 @@ fn save_account(tx: &Connection, keys: &Keys, account: &Account) -> Result<()> {
             pending_secret_key.map(|key| key.expose_secret().as_bytes()),
             replaced.as_deref(),
             Some(&[flags]),
+            Some(&generation),
         ],
     )?;
     tx.execute(
@@ -571,7 +609,7 @@ fn save_account(tx: &Connection, keys: &Keys, account: &Account) -> Result<()> {
     Ok(())
 }
 
-fn read_account(fields: [Option<&[u8]>; 20]) -> Result<Account, Malformed> {
+fn read_account(fields: [Option<&[u8]>; 21]) -> Result<Account, Malformed> {
     let [
         server,
         id,
@@ -593,7 +631,9 @@ fn read_account(fields: [Option<&[u8]>; 20]) -> Result<Account, Malformed> {
         pending_secret_key,
         replaced,
         flags,
+        generation,
     ] = fields;
+    let flags = codec::byte(flags)?;
     let secret = |key: Option<&[u8]>| {
         let key = key.map(|key| codec::text(Some(key)).map(SecretString::from));
         key.transpose()
@@ -637,8 +677,15 @@ fn read_account(fields: [Option<&[u8]>; 20]) -> Result<Account, Malformed> {
         session,
         secret_key: secret(secret_key)?,
         keys_version: u64::from_le_bytes(array(keys_version)?),
-        is_key_unsaved: codec::byte(flags)? & IS_KEY_UNSAVED != 0,
-        is_password_elsewhere: codec::byte(flags)? & IS_PASSWORD_ELSEWHERE != 0,
+        is_key_unsaved: flags & IS_KEY_UNSAVED != 0,
+        is_password_elsewhere: flags & IS_PASSWORD_ELSEWHERE != 0,
+        is_key_changed: flags & IS_KEY_CHANGED != 0,
+        is_rotation_due: flags & IS_ROTATION_DUE != 0,
+        // Earlier versions could not change it.
+        generation: match generation {
+            Some(generation) => u64::from_le_bytes(array(Some(generation))?),
+            None => 1,
+        },
         pending_keys: match pending_keys {
             Some(contents) => Some(PendingKeys {
                 contents: contents.to_vec(),
@@ -671,7 +718,7 @@ fn array<const N: usize>(field: Option<&[u8]>) -> Result<[u8; N], Malformed> {
 
 // What the server has.
 
-fn load_states(conn: &Connection, keys: &Keys) -> Result<States> {
+pub(crate) fn load_states(conn: &Connection, keys: &Keys) -> Result<States> {
     let mut statement = conn.prepare("SELECT kind, id, payload FROM sync_state")?;
     let rows = statement.query_map([], |row| {
         Ok((
@@ -699,7 +746,7 @@ fn load_states(conn: &Connection, keys: &Keys) -> Result<States> {
     Ok(states)
 }
 
-fn save_state(tx: &Connection, keys: &Keys, state: &State) -> Result<()> {
+pub(crate) fn save_state(tx: &Connection, keys: &Keys, state: &State) -> Result<()> {
     let payload = keys.seal(
         &state_aad(state.kind, &state.id),
         [
@@ -721,7 +768,7 @@ fn state_aad(kind: Kind, id: &[u8; 16]) -> Aad {
 }
 
 /// Length of a state inside the group that is being sent.
-const STATE: usize = 1 + 16 + 16 + 8 + 4;
+pub(crate) const STATE: usize = 1 + 16 + 16 + 8 + 4;
 
 fn sending_aad() -> Aad {
     Aad::new(SENDING_TABLE, &[1], 1)
@@ -739,11 +786,7 @@ fn save_sending(tx: &Connection, keys: &Keys, groups: &[Sent]) -> Result<()> {
         bytes.extend_from_slice(head);
         bytes.extend_from_slice(&(states.len() as u32).to_le_bytes());
         for state in states {
-            bytes.push(state.kind as u8);
-            bytes.extend_from_slice(&state.id);
-            bytes.extend_from_slice(state.project.as_bytes());
-            bytes.extend_from_slice(&state.server_rev.to_le_bytes());
-            bytes.extend_from_slice(&state.synced_rev.to_le_bytes());
+            write_state(&mut bytes, state);
         }
     }
     let payload = keys.seal(&sending_aad(), [Some(bytes.as_slice())])?;
@@ -780,7 +823,15 @@ fn load_sending(conn: &Connection, keys: &Keys) -> Result<Vec<Sent>> {
     })
 }
 
-fn read_state(bytes: &[u8; STATE]) -> Result<State, Malformed> {
+pub(crate) fn write_state(bytes: &mut Vec<u8>, state: &State) {
+    bytes.push(state.kind as u8);
+    bytes.extend_from_slice(&state.id);
+    bytes.extend_from_slice(state.project.as_bytes());
+    bytes.extend_from_slice(&state.server_rev.to_le_bytes());
+    bytes.extend_from_slice(&state.synced_rev.to_le_bytes());
+}
+
+pub(crate) fn read_state(bytes: &[u8; STATE]) -> Result<State, Malformed> {
     Ok(State {
         kind: Kind::from_byte(bytes[0]).ok_or(Malformed)?,
         id: array(bytes.get(1..17))?,
@@ -971,17 +1022,17 @@ impl Batch {
 }
 
 /// Builds a group within its limits.
-struct Group<'a> {
+pub(crate) struct Group<'a> {
     sync: &'a SyncKeys,
     account: &'a [u8; 16],
-    entries: Vec<Entry>,
-    records: Vec<OutRecord>,
-    sent: Vec<State>,
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) records: Vec<OutRecord>,
+    pub(crate) sent: Vec<State>,
     size: usize,
 }
 
 impl<'a> Group<'a> {
-    fn new(sync: &'a SyncKeys, account: &'a [u8; 16]) -> Self {
+    pub(crate) fn new(sync: &'a SyncKeys, account: &'a [u8; 16]) -> Self {
         Self {
             sync,
             account,
@@ -997,7 +1048,7 @@ impl<'a> Group<'a> {
     }
 
     /// Adds a record. Returns whether there was room.
-    fn add(&mut self, local: &Local, base: u64, contents: &Contents) -> Result<bool> {
+    pub(crate) fn add(&mut self, local: &Local, base: u64, contents: &Contents) -> Result<bool> {
         let mut entry = Entry {
             id: self.public(local.kind, &local.id),
             project: self.public(Kind::Project, local.project.as_bytes()),
@@ -1076,7 +1127,7 @@ fn record_aad(account: &[u8; 16], entry: &Entry) -> Aad {
 }
 
 /// Every record of the vault, parents first.
-fn all(conn: &Connection) -> Result<Vec<Local>> {
+pub(crate) fn all(conn: &Connection) -> Result<Vec<Local>> {
     let mut found = Vec::new();
     for (kind, sql) in [
         (
@@ -1137,7 +1188,7 @@ fn changed(conn: &Connection, states: &States) -> Result<Vec<Local>> {
     Ok(found)
 }
 
-fn contents(
+pub(crate) fn contents(
     conn: &Connection,
     keys: &Keys,
     kind: Kind,
@@ -1172,7 +1223,7 @@ fn name(conn: &Connection, keys: &Keys, kind: Kind, contents: &Contents) -> Resu
 /// Everything in the plaintext of a record except its body and its padding.
 const FIXED: usize = 1 + (5 + 1) + (5 + 16) * 3 + (5 + 8) + 5 + 5;
 
-fn fits(contents: &Contents) -> bool {
+pub(crate) fn fits(contents: &Contents) -> bool {
     const OVERHEAD: usize = 40;
     (FIXED + contents.body.len()).next_multiple_of(BLOCK) + OVERHEAD <= MAX_RECORD
 }
@@ -1202,6 +1253,7 @@ impl Vault {
         let (conn, keys) = self.read();
         let account = require_account(conn, keys)?;
         Ok(Incoming {
+            sync: keys.vault.sync_keys()?,
             account: account.id,
             start: account.head,
             first: account.seq,
@@ -1216,7 +1268,6 @@ impl Vault {
 
     /// Checks a page, without storing anything. Returns whether another one follows.
     pub fn receive(&self, incoming: &mut Incoming, page: Page) -> Result<bool> {
-        let sync = self.read().1.vault.sync_keys()?;
         if page.seq < incoming.first {
             return Err(Distrust::Rollback.into());
         }
@@ -1227,7 +1278,7 @@ impl Vault {
         for raw in page.links {
             let head = sha256(&[&raw.link, &raw.code]);
             let link = Some(&raw.link)
-                .filter(|link| sync.is_link(link, &raw.code))
+                .filter(|link| incoming.sync.is_link(link, &raw.code))
                 .and_then(|link| Link::from_bytes(link))
                 .ok_or(Distrust::Forged)?;
             if link.account != incoming.account {
@@ -1272,74 +1323,11 @@ impl Vault {
     /// Stores everything that was received, or nothing.
     pub fn finish_receiving(&mut self, incoming: Incoming) -> Result<Received> {
         let (tx, keys) = self.write()?;
-        let mut account = require_account(&tx, keys)?;
+        let account = require_account(&tx, keys)?;
         if account.head != incoming.start || account.id != incoming.account {
             return Err(Error::ChangedMeanwhile);
         }
-        let sync = keys.vault.sync_keys()?;
-        let mut remotes = Vec::with_capacity(incoming.records.len());
-        let mut purged = HashSet::new();
-        for entry in incoming.entries.values() {
-            match incoming.records.get(&entry.id) {
-                Some(payload) => remotes.push(open(&sync, &incoming.account, entry, payload)?),
-                None if entry.flags.is_purged => {
-                    purged.insert(entry.id);
-                }
-                // The plan decides how long the server keeps them.
-                None if entry.flags.is_history => {}
-                None => return Err(Distrust::Missing.into()),
-            }
-        }
-        // Parents first, and then in an order that is the same in every device.
-        remotes.sort_by_key(|remote| (remote.kind, remote.contents.updated_at, remote.id));
-
-        let mut merge = Merge {
-            tx: &tx,
-            keys,
-            states: load_states(&tx, keys)?,
-            excluded: account.excluded.iter().copied().collect(),
-            files: HashSet::new(),
-            projects: HashSet::new(),
-            replaced: Vec::new(),
-            received: Received::default(),
-        };
-        for (head, sent) in load_sending(&tx, keys)? {
-            if incoming.heads.contains(&head) {
-                for state in sent {
-                    merge.set_state(state)?;
-                }
-            }
-        }
-        if !incoming.heads.is_empty() {
-            // The others were on top of the previous link, so they cannot arrive any more.
-            tx.execute("DELETE FROM sync_sending", [])?;
-        }
-        merge.recognize(&sync, &incoming)?;
-        if !purged.is_empty() {
-            merge.purge(&sync, &incoming.entries, &purged)?;
-        }
-        for remote in remotes {
-            merge.apply(remote)?;
-        }
-        for replaced in std::mem::take(&mut merge.replaced) {
-            variable::keep_replaced(&tx, keys, &replaced)?;
-        }
-        merge.join_files()?;
-        merge.join_variables()?;
-        merge.revive_parents()?;
-
-        let received = merge.received;
-        let excluded = merge.excluded;
-        account.excluded.retain(|id| excluded.contains(id));
-        for id in excluded {
-            if !account.excluded.contains(&id) {
-                account.excluded.push(id);
-            }
-        }
-        account.seq = incoming.seq;
-        account.head = incoming.head;
-        account.last_change = incoming.last_change;
-        save_account(&tx, keys, &account)?;
+        let received = store(&tx, keys, account, incoming)?;
         tx.commit()?;
         Ok(received)
     }
@@ -1391,6 +1379,88 @@ impl Vault {
             tx.commit()
         })
     }
+}
+
+/// Joins what was received with what this vault has, and saves the account.
+pub(crate) fn store(
+    tx: &Connection,
+    keys: &Keys,
+    mut account: Account,
+    incoming: Incoming,
+) -> Result<Received> {
+    let sync = &incoming.sync;
+    let mut remotes = Vec::with_capacity(incoming.records.len());
+    let mut purged = HashSet::new();
+    for entry in incoming.entries.values() {
+        match incoming.records.get(&entry.id) {
+            Some(payload) => remotes.push(open(sync, &incoming.account, entry, payload)?),
+            None if entry.flags.is_purged => {
+                purged.insert(entry.id);
+            }
+            // The plan decides how long the server keeps them.
+            None if entry.flags.is_history => {}
+            None => return Err(Distrust::Missing.into()),
+        }
+    }
+    // Parents first, and then in an order that is the same in every device.
+    remotes.sort_by_key(|remote| (remote.kind, remote.contents.updated_at, remote.id));
+
+    let mut merge = Merge {
+        tx,
+        keys,
+        states: load_states(tx, keys)?,
+        excluded: account.excluded.iter().copied().collect(),
+        files: HashSet::new(),
+        projects: HashSet::new(),
+        replaced: Vec::new(),
+        received: Received::default(),
+    };
+    for (head, sent) in load_sending(tx, keys)? {
+        if incoming.heads.contains(&head) {
+            for state in sent {
+                merge.set_state(state)?;
+            }
+        }
+    }
+    if !incoming.heads.is_empty() {
+        // The others were on top of the previous link, so they cannot arrive any more.
+        tx.execute("DELETE FROM sync_sending", [])?;
+    }
+    merge.recognize(sync, &incoming)?;
+    if !purged.is_empty() {
+        merge.purge(sync, &incoming.entries, &purged)?;
+    }
+    for remote in remotes {
+        merge.apply(remote)?;
+    }
+    for replaced in std::mem::take(&mut merge.replaced) {
+        variable::keep_replaced(tx, keys, &replaced)?;
+    }
+    merge.join_files()?;
+    merge.join_variables()?;
+    merge.revive_parents()?;
+
+    let received = merge.received;
+    let excluded = merge.excluded;
+    account.excluded.retain(|id| excluded.contains(id));
+    for id in excluded {
+        if !account.excluded.contains(&id) {
+            account.excluded.push(id);
+        }
+    }
+    account.seq = incoming.seq;
+    account.head = incoming.head;
+    account.last_change = incoming.last_change;
+    save_account(tx, keys, &account)?;
+    Ok(received)
+}
+
+/// Encrypts again what does not depend on the server.
+pub(crate) fn rekey(tx: &Connection, old: &Keys, next: &Keys) -> Result<()> {
+    let columns = "variable_id, found_at";
+    repo::reseal(tx, old, next, CONFLICT_TABLE, columns, |row| {
+        Ok(conflict_aad(row.get(0)?, row.get(1)?))
+    })
 }
 
 /// Decrypts a record and checks that it is what its link says.

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use kryv_vault::{Batch, Page, RawLink, RawRecord};
+use kryv_vault::{Batch, Page, RawLink, RawRecord, Swap};
 
 #[derive(Clone)]
 pub struct Stored {
@@ -19,6 +19,8 @@ pub struct Server {
     pub links: Vec<RawLink>,
     pub records: BTreeMap<[u8; 16], Stored>,
     pub head: [u8; 32],
+    /// The wrapped vault key, once it has changed.
+    pub contents: Vec<u8>,
 }
 
 impl Server {
@@ -62,6 +64,18 @@ impl Server {
             code: batch.code,
         });
         self.head = batch.head();
+        true
+    }
+
+    /// Takes what was sent under another key instead of this, as the real server does.
+    pub fn swap(&mut self, staged: Self, swap: &Swap) -> bool {
+        if self.head != swap.replaced || staged.head != swap.head {
+            return false;
+        }
+        *self = Self {
+            contents: swap.contents.clone(),
+            ..staged
+        };
         true
     }
 

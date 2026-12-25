@@ -14,6 +14,7 @@ mod error;
 mod id;
 mod link;
 mod repo;
+mod rotation;
 mod schema;
 mod seal;
 mod sync;
@@ -28,6 +29,7 @@ pub use repo::location::{Location, Locations};
 pub use repo::project::{Delivery, Project, ProjectData, Projects};
 pub use repo::scan_root::{ScanRoot, ScanRoots};
 pub use repo::variable::{DeletedVariable, Variable, VariableData, VariableVersion, Variables};
+pub use rotation::{Adoption, NewSecrets, Swap, Upload};
 #[cfg(fuzzing)]
 pub use sync::fuzz_link;
 pub use sync::{

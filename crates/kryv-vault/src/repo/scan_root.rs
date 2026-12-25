@@ -1,6 +1,8 @@
 use kryv_crypto::Aad;
+use rusqlite::Connection;
 
 use crate::codec::{self, Malformed};
+use crate::seal::Keys;
 use crate::{Result, ScanRootId, Vault};
 
 const TABLE: &str = "scan_root";
@@ -70,6 +72,10 @@ impl ScanRoots<'_> {
         tx.execute("DELETE FROM scan_root WHERE id = ?1", [id])?;
         tx.commit()
     }
+}
+
+pub(super) fn rekey(tx: &Connection, old: &Keys, next: &Keys) -> Result<()> {
+    super::reseal(tx, old, next, TABLE, "id", |row| Ok(aad(row.get(0)?)))
 }
 
 fn aad(id: ScanRootId) -> Aad {

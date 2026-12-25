@@ -7,7 +7,7 @@ use crate::vault::{connect, remove_files};
 use crate::{Error, Result, Vault, repo, schema};
 
 /// Tables that only make sense on the device that wrote them.
-const LOCAL_TABLES: [&str; 8] = [
+const LOCAL_TABLES: [&str; 9] = [
     "project_location",
     "env_file_state",
     "scan_root",
@@ -16,6 +16,7 @@ const LOCAL_TABLES: [&str; 8] = [
     "sync_state",
     "sync_conflict",
     "sync_sending",
+    "sync_rotation",
 ];
 
 impl Vault {

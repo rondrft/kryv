@@ -1,5 +1,5 @@
 use kryv_crypto::Aad;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::project;
 use crate::codec;
@@ -100,6 +100,13 @@ impl Locations<'_> {
         tx.commit()?;
         Ok(())
     }
+}
+
+pub(super) fn rekey(tx: &Connection, old: &Keys, next: &Keys) -> Result<()> {
+    let columns = "project_id, device_id, last_seen";
+    super::reseal(tx, old, next, TABLE, columns, |row| {
+        Ok(aad(row.get(0)?, row.get(1)?, row.get(2)?))
+    })
 }
 
 fn aad(project_id: ProjectId, device_id: DeviceId, last_seen: i64) -> Aad {

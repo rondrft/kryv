@@ -34,6 +34,8 @@ pub struct LockedVault {
 pub struct Vault {
     conn: Connection,
     keys: Keys,
+    /// Which key of this vault it is, to notice that another program changed it.
+    key_generation: i64,
     in_batch: bool,
 }
 
@@ -49,10 +51,10 @@ pub enum OldKey {
     InLog,
 }
 
-struct Header {
-    kdf_params: Vec<u8>,
-    wrapped_vk: Vec<u8>,
-    recovery_wrapped_vk: Vec<u8>,
+pub(crate) struct Header {
+    pub(crate) kdf_params: Vec<u8>,
+    pub(crate) wrapped_vk: Vec<u8>,
+    pub(crate) recovery_wrapped_vk: Vec<u8>,
 }
 
 impl LockedVault {
@@ -146,7 +148,7 @@ impl LockedVault {
             }
             _ => {}
         }
-        read_header(&conn)?;
+        check_format(&conn)?;
         // From here on, closing the vault moves the log into the file, with the application id if
         // it was only there.
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
@@ -207,26 +209,27 @@ impl LockedVault {
         self,
         unwrap: impl FnOnce(&Header) -> kryv_crypto::Result<VaultKey>,
     ) -> Result<Vault, UnlockError> {
-        let keys = read_header(&self.conn).and_then(|header| {
+        let keys = read_header(&self.conn).and_then(|(header, generation)| {
             let key = unwrap(&header).map_err(|error| match error {
                 kryv_crypto::Error::Decrypt => Error::InvalidCredentials,
                 kryv_crypto::Error::SessionExpired => Error::SessionExpired,
                 error => error.into(),
             })?;
-            Keys::new(key)
+            Ok((Keys::new(key)?, generation))
         });
         match keys {
-            Ok(keys) => Ok(Vault::new(self.conn, keys)),
+            Ok((keys, generation)) => Ok(Vault::new(self.conn, keys, generation)),
             Err(error) => Err(UnlockError { vault: self, error }),
         }
     }
 }
 
 impl Vault {
-    fn new(conn: Connection, keys: Keys) -> Self {
+    fn new(conn: Connection, keys: Keys, key_generation: i64) -> Self {
         Self {
             conn,
             keys,
+            key_generation,
             in_batch: false,
         }
     }
@@ -240,7 +243,11 @@ impl Vault {
             issued_at,
             expires_at: issued_at.saturating_add(duration),
         };
-        let header = read_header(&self.conn)?;
+        let (header, generation) = read_header(&self.conn)?;
+        // The session would give the previous key as if it were the current one.
+        if generation != self.key_generation {
+            return Err(Error::KeyChanged);
+        }
         Ok(self
             .keys
             .vault
@@ -259,7 +266,8 @@ impl Vault {
             .execute_batch("BEGIN IMMEDIATE")
             .map_err(Error::from)?;
         self.in_batch = true;
-        let result = work(self);
+        let is_current = check_key(&self.conn, self.key_generation);
+        let result = is_current.map_err(E::from).and_then(|()| work(self));
         self.in_batch = false;
         let end = if result.is_ok() { "COMMIT" } else { "ROLLBACK" };
         let ended = self.conn.execute_batch(end).map_err(Error::from);
@@ -284,6 +292,7 @@ impl Vault {
         let params = KdfParams::calibrate(UNLOCK_TARGET)?;
         let wrapped = self.keys.vault.wrap_with_password(new, &params)?;
         let (tx, keys) = self.write()?;
+        crate::rotation::make_way(&tx, keys)?;
         tx.execute(
             "UPDATE vault_header SET kdf_params = ?1, wrapped_vk = ?2 WHERE id = 1",
             params![params.to_bytes(), wrapped.to_bytes()],
@@ -291,18 +300,35 @@ impl Vault {
         crate::sync::change_password(&tx, keys, new, &params)?;
         audit::record(&tx, keys, AuditAction::PasswordChanged, AuditObject::Vault)?;
         tx.commit()?;
-        // The WAL may still hold the key wrapped under the old password. The password has already
-        // changed, so a failure here must not look like a failure to change it. SQLite retries for
-        // as long as the busy timeout of the connection, and then answers 1 instead of failing.
+        Ok(self.erase_log())
+    }
+
+    /// Whether another program changed the vault key, so that this one cannot read it any more.
+    pub fn is_outdated(&self) -> bool {
+        matches!(
+            check_key(&self.conn, self.key_generation),
+            Err(Error::KeyChanged)
+        )
+    }
+
+    pub(crate) fn replace_keys(&mut self, keys: Keys) {
+        self.keys = keys;
+        self.key_generation += 1;
+    }
+
+    /// The WAL may still hold the key wrapped under the old password, and what the old key encrypted. The
+    /// change is already done, so a failure here must not look like a failure to do it. SQLite retries
+    /// for as long as the busy timeout of the connection, and then answers 1 instead of failing.
+    pub(crate) fn erase_log(&self) -> OldKey {
         let busy = self
             .conn
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
                 row.get::<_, i64>(0)
             });
-        Ok(match busy {
+        match busy {
             Ok(0) => OldKey::Erased,
             _ => OldKey::InLog,
-        })
+        }
     }
 
     /// Projects.
@@ -351,7 +377,9 @@ impl Vault {
             Write::Nested(self.conn.savepoint()?)
         } else {
             let behavior = TransactionBehavior::Immediate;
-            Write::Alone(self.conn.transaction_with_behavior(behavior)?)
+            let tx = self.conn.transaction_with_behavior(behavior)?;
+            check_key(&tx, self.key_generation)?;
+            Write::Alone(tx)
         };
         Ok((tx, &self.keys))
     }
@@ -384,7 +412,16 @@ impl Deref for Write<'_> {
     }
 }
 
-fn reject_empty(password: &SecretString) -> Result<()> {
+/// What this program would write with a previous key, nobody could read.
+fn check_key(conn: &Connection, expected: i64) -> Result<()> {
+    let sql = "SELECT key_generation FROM vault_header WHERE id = 1";
+    match conn.query_row(sql, [], |row| row.get::<_, i64>(0))? {
+        current if current == expected => Ok(()),
+        _ => Err(Error::KeyChanged),
+    }
+}
+
+pub(crate) fn reject_empty(password: &SecretString) -> Result<()> {
     if password.expose_secret().is_empty() {
         return Err(Error::EmptyPassword);
     }
@@ -399,7 +436,7 @@ pub(crate) fn connect(path: &Path) -> Result<Connection> {
 fn create_file(path: &Path, header: &Header, keys: Keys) -> Result<Vault> {
     kryv_platform::create_private(path)?;
     match initialize(path, header, &keys) {
-        Ok(conn) => Ok(Vault::new(conn, keys)),
+        Ok(conn) => Ok(Vault::new(conn, keys, 1)),
         Err(error) => {
             remove_files(path);
             Err(error)
@@ -431,29 +468,33 @@ fn initialize(path: &Path, header: &Header, keys: &Keys) -> Result<Connection> {
     Ok(conn)
 }
 
-fn read_header(conn: &Connection) -> Result<Header> {
-    let (version, header) = conn
-        .query_row(
-            "SELECT format_version, kdf_params, wrapped_vk, recovery_wrapped_vk
-             FROM vault_header WHERE id = 1",
-            [],
-            |row| {
-                let header = Header {
-                    kdf_params: row.get(1)?,
-                    wrapped_vk: row.get(2)?,
-                    recovery_wrapped_vk: row.get(3)?,
-                };
-                Ok((row.get::<_, i64>(0)?, header))
-            },
-        )
-        .map_err(|error| match error {
-            rusqlite::Error::QueryReturnedNoRows => Error::NotAVault,
-            error => error.into(),
-        })?;
-    if version != FORMAT_VERSION {
-        return Err(Error::UnsupportedVersion);
+/// Works with every version of the schema.
+fn check_format(conn: &Connection) -> Result<()> {
+    let sql = "SELECT format_version FROM vault_header WHERE id = 1";
+    match conn.query_row(sql, [], |row| row.get::<_, i64>(0)) {
+        Ok(FORMAT_VERSION) => Ok(()),
+        Ok(_) => Err(Error::UnsupportedVersion),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Err(Error::NotAVault),
+        Err(error) => Err(error.into()),
     }
-    Ok(header)
+}
+
+/// The wrapped keys, and which key of this vault they hold.
+fn read_header(conn: &Connection) -> Result<(Header, i64)> {
+    check_format(conn)?;
+    Ok(conn.query_row(
+        "SELECT kdf_params, wrapped_vk, recovery_wrapped_vk, key_generation
+         FROM vault_header WHERE id = 1",
+        [],
+        |row| {
+            let header = Header {
+                kdf_params: row.get(0)?,
+                wrapped_vk: row.get(1)?,
+                recovery_wrapped_vk: row.get(2)?,
+            };
+            Ok((header, row.get(3)?))
+        },
+    )?)
 }
 
 /// Best effort: the original error matters more than a leftover file.

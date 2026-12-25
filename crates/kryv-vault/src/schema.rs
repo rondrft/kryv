@@ -27,6 +27,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0002_delivery_mode.sql"),
     include_str!("migrations/0003_missing_tables.sql"),
     include_str!("migrations/0004_sync.sql"),
+    include_str!("migrations/0005_key_rotation.sql"),
 ];
 pub(crate) const LATEST: u32 = MIGRATIONS.len() as u32;
 

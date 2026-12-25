@@ -238,7 +238,10 @@ fn files_that_are_not_vaults_are_rejected_and_left_untouched() {
 
 /// Vaults that earlier builds left without closing them: the last commit of phase 1, the last of
 /// phase 2 and the first one that was installed. Each has two variables with fake values.
-const OLD_VAULTS: [&str; 3] = ["phase-1", "phase-2", "phase-3"];
+const UNCLOSED_VAULTS: [&str; 3] = ["phase-1", "phase-2", "phase-3"];
+
+/// Also the last one before the vault key could change, which was synchronized and closed.
+const OLD_VAULTS: [&str; 4] = ["phase-1", "phase-2", "phase-3", "phase-4"];
 
 fn old_vault(name: &str) -> (TempDir, PathBuf) {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -246,7 +249,9 @@ fn old_vault(name: &str) -> (TempDir, PathBuf) {
         .join(name);
     let folder = tempfile::tempdir().unwrap();
     for file in ["vault.db", "vault.db-wal"] {
-        fs::copy(fixture.join(file), folder.path().join(file)).unwrap();
+        if fixture.join(file).exists() {
+            fs::copy(fixture.join(file), folder.path().join(file)).unwrap();
+        }
     }
     let path = folder.path().join("vault.db");
     (folder, path)
@@ -275,7 +280,7 @@ fn old_values(path: &Path) -> Vec<String> {
 
 #[test]
 fn vaults_of_earlier_builds_open_and_gain_the_identifier() {
-    for name in OLD_VAULTS {
+    for name in UNCLOSED_VAULTS {
         for was_closed in [false, true] {
             let (_folder, path) = old_vault(name);
             assert_eq!(application_id(&path), [0; 4]);
@@ -297,6 +302,20 @@ fn vaults_of_earlier_builds_open_and_gain_the_identifier() {
             }
         }
     }
+}
+
+#[test]
+fn a_vault_that_was_synchronized_goes_on_where_it_was() {
+    let (_folder, path) = old_vault("phase-4");
+    let locked = LockedVault::open(&path).unwrap();
+    let vault = locked.unlock(&password()).unwrap();
+    let account = vault.sync_account().unwrap().unwrap();
+    assert_eq!((account.generation, account.seq), (1, 1));
+    assert!(!account.is_key_changed && !account.is_rotation_due);
+    assert!(vault.rotation().unwrap().is_none());
+    // What changed after the last time, and the value that it had.
+    assert_eq!(vault.sync_overview().unwrap().pending, 2);
+    vault.verify().unwrap();
 }
 
 #[test]
@@ -355,7 +374,7 @@ fn files_that_only_resemble_an_old_vault_are_rejected_and_left_untouched() {
 
 #[test]
 fn an_old_vault_with_another_schema_is_rejected_and_left_untouched() {
-    for name in OLD_VAULTS {
+    for name in UNCLOSED_VAULTS {
         for change in [
             "CREATE TABLE extra (x)",
             "CREATE TRIGGER t AFTER INSERT ON project BEGIN SELECT 1; END",
@@ -513,7 +532,7 @@ fn an_upgrade_cut_at_any_point_loses_nothing() {
             let version: i64 = raw
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .unwrap();
-            assert_eq!(version, 4, "{name} {cut}");
+            assert_eq!(version, 5, "{name} {cut}");
         }
     }
 }
@@ -586,7 +605,7 @@ fn a_partly_upgraded_vault_is_finished_and_a_forged_one_is_refused() {
     }
 
     // Saying that it is older makes the upgrades run again, unless it has what it should not have.
-    for version in [1, 2, 3] {
+    for version in [1, 2, 3, 4] {
         let (_folder, path) = old_vault("phase-3");
         let raw = Connection::open(&path).unwrap();
         raw.pragma_update(None, "user_version", version).unwrap();
@@ -650,7 +669,7 @@ fn an_upgrade_keeps_a_copy_of_the_vault_as_it_was() {
         let (folder, path) = old_vault(name);
         let copy = folder.path().join("before.db");
         let name_copy = |version| {
-            assert_eq!(version, 4);
+            assert_eq!(version, 5);
             copy.clone()
         };
         drop(LockedVault::open_keeping_copy(&path, name_copy).unwrap());
@@ -660,8 +679,8 @@ fn an_upgrade_keeps_a_copy_of_the_vault_as_it_was() {
             raw.pragma_query_value(None, "user_version", |row| row.get(0))
                 .unwrap()
         };
-        assert!(version(&copy) < 4, "{name}");
-        assert_eq!(version(&path), 4, "{name}");
+        assert!(version(&copy) < 5, "{name}");
+        assert_eq!(version(&path), 5, "{name}");
         assert_eq!(old_values(&copy), old_values(&path), "{name}");
         // The next time there is nothing to keep.
         drop(LockedVault::open_keeping_copy(&path, |_| panic!("a second copy")).unwrap());
@@ -674,6 +693,6 @@ fn an_upgrade_keeps_a_copy_of_the_vault_as_it_was() {
         let version: i64 = raw
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert!(version < 4, "{name}");
+        assert!(version < 5, "{name}");
     }
 }

@@ -29,5 +29,5 @@ fn a_vault_that_a_backup_replaces_is_also_kept_as_it_was() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     let has = |prefix: &str| names.iter().any(|name| name.starts_with(prefix));
-    assert!(has("replaced-") && has("before-format-4-"), "{names:?}");
+    assert!(has("replaced-") && has("before-format-5-"), "{names:?}");
 }

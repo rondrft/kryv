@@ -11,9 +11,11 @@ use crate::{Aad, Error, KdfParams, RecoveryKey, Result, SyncKeys};
 const RECORDS_INFO: &[u8] = b"kryv/v1/records";
 const BLIND_INDEX_INFO: &[u8] = b"kryv/v1/blind-index";
 const RECOVERY_KEK_INFO: &[u8] = b"kryv/v1/recovery-kek";
+const NEXT_KEK_INFO: &[u8] = b"kryv/v1/next-kek";
 
 const PASSWORD_WRAP_AAD: &[u8] = b"kryv/v1/wrap/password";
 const RECOVERY_WRAP_AAD: &[u8] = b"kryv/v1/wrap/recovery";
+const NEXT_WRAP_AAD: &[u8] = b"kryv/v1/wrap/next";
 
 const WRAP_VERSION: u8 = 1;
 const SEALED_KEY_LEN: usize = KEY_LEN + OVERHEAD;
@@ -65,6 +67,17 @@ impl VaultKey {
             &subkey(recovery.key(), RECOVERY_KEK_INFO)?,
             RECOVERY_WRAP_AAD,
         )
+    }
+
+    /// Wraps the key that will take the place of this one. It only makes sense inside the vault that this
+    /// one opens.
+    pub fn wrap_next(&self, next: &Self) -> Result<WrappedKey> {
+        next.wrap(&subkey(&self.0, NEXT_KEK_INFO)?, NEXT_WRAP_AAD)
+    }
+
+    /// Recovers the key that will take the place of this one.
+    pub fn unwrap_next(&self, wrapped: &WrappedKey) -> Result<Self> {
+        Self::unwrap(wrapped, &subkey(&self.0, NEXT_KEK_INFO)?, NEXT_WRAP_AAD)
     }
 
     /// Derives the keys that encrypt records and compute blind indexes.

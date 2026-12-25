@@ -325,6 +325,12 @@ pub(super) fn verify(conn: &Connection, keys: &Keys) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn rekey(tx: &Connection, old: &Keys, next: &Keys) -> Result<()> {
+    super::reseal(tx, old, next, TABLE, COLUMNS, |row| {
+        Ok(Sealed::from_row(row)?.aad())
+    })
+}
+
 pub(crate) fn list(conn: &Connection, keys: &Keys, project_id: ProjectId) -> Result<Vec<EnvFile>> {
     Ok(list_any(conn, keys, project_id)?
         .into_iter()

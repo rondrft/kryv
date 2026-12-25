@@ -1,9 +1,9 @@
 use kryv_crypto::Aad;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::env_file;
 use crate::codec::Malformed;
-use crate::seal::now_ms;
+use crate::seal::{Keys, now_ms};
 use crate::{DeviceId, EnvFileId, Result, Vault};
 
 const TABLE: &str = "env_file_state";
@@ -52,6 +52,13 @@ impl FileStates<'_> {
         })
         .transpose()
     }
+}
+
+pub(super) fn rekey(tx: &Connection, old: &Keys, next: &Keys) -> Result<()> {
+    let columns = "env_file_id, device_id, written_at";
+    super::reseal(tx, old, next, TABLE, columns, |row| {
+        Ok(aad(row.get(0)?, row.get(1)?, row.get(2)?))
+    })
 }
 
 fn aad(id: EnvFileId, device_id: DeviceId, written_at: i64) -> Aad {

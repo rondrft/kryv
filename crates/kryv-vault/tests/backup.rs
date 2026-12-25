@@ -222,7 +222,8 @@ fn vaults_from_before_delivery_modes_still_open() {
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute_batch(
         "DROP TABLE sync_account; DROP TABLE sync_state; DROP TABLE sync_conflict;
-         DROP TABLE sync_sending;
+         DROP TABLE sync_sending; DROP TABLE sync_rotation;
+         ALTER TABLE vault_header DROP COLUMN key_generation;
          PRAGMA user_version = 1",
     )
     .unwrap();

@@ -458,6 +458,16 @@ pub(super) fn verify(conn: &Connection, keys: &Keys) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn rekey(tx: &Connection, old: &Keys, next: &Keys) -> Result<()> {
+    super::reseal(tx, old, next, TABLE, COLUMNS, |row| {
+        Ok(Sealed::from_row(row)?.aad())
+    })?;
+    let columns = "id, variable_id, changed_at";
+    super::reseal(tx, old, next, VERSION_TABLE, columns, |row| {
+        Ok(version_aad(row.get(0)?, row.get(1)?, row.get(2)?))
+    })
+}
+
 pub(crate) fn load(
     conn: &Connection,
     keys: &Keys,

@@ -21,6 +21,8 @@ pub enum AuditAction {
     Restored,
     /// The master password was replaced.
     PasswordChanged,
+    /// The vault key was replaced, with the recovery key.
+    KeyChanged,
 }
 
 /// What it happened to.
@@ -98,6 +100,7 @@ pub(crate) fn record(
         AuditAction::Deleted => 3,
         AuditAction::Restored => 4,
         AuditAction::PasswordChanged => 5,
+        AuditAction::KeyChanged => 6,
     }];
     let (kind, object_id) = match &object {
         AuditObject::Vault => ([1], None),
@@ -113,6 +116,12 @@ pub(crate) fn record(
     Ok(())
 }
 
+pub(super) fn rekey(tx: &Connection, old: &Keys, next: &Keys) -> Result<()> {
+    super::reseal(tx, old, next, TABLE, "id, at", |row| {
+        Ok(aad(row.get(0)?, row.get(1)?))
+    })
+}
+
 fn aad(id: i64, at: i64) -> Aad {
     Aad::new(TABLE, &id.to_le_bytes(), 1).int(at)
 }
@@ -124,6 +133,7 @@ fn read([action, kind, id]: [Option<&[u8]>; 3]) -> Result<(AuditAction, AuditObj
         3 => AuditAction::Deleted,
         4 => AuditAction::Restored,
         5 => AuditAction::PasswordChanged,
+        6 => AuditAction::KeyChanged,
         _ => return Err(Malformed),
     };
     let id = id
