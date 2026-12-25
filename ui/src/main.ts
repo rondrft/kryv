@@ -1,6 +1,7 @@
 import { mount } from "svelte";
 import App from "./App.svelte";
 import { applyAppearance } from "./lib/appearance.svelte";
+import { startWithoutSecrets } from "./lib/shield";
 import { updates } from "./lib/updates.svelte";
 import { vault } from "./lib/vault.svelte";
 import "./styles.css";
@@ -9,6 +10,7 @@ import "./styles.css";
 const LONGEST_WAIT = 2000;
 
 applyAppearance();
+startWithoutSecrets();
 mount(App, { target: document.body });
 
 void updates.start();

@@ -10,6 +10,9 @@ function cover(hasSecret: boolean) {
   void invoke("cover_screen", { hasSecret }).catch(() => {});
 }
 
+/** A page that loads again does not know what the previous one was showing. */
+export const startWithoutSecrets = () => cover(false);
+
 function settle() {
   setTimeout(() => {
     if (shown === 0 && asking === 0) cover(false);
