@@ -1,0 +1,29 @@
+<!-- run.ps1 fills in the folders between @ signs. -->
+<Configuration>
+  <Networking>Disable</Networking>
+  <ClipboardRedirection>Disable</ClipboardRedirection>
+  <PrinterRedirection>Disable</PrinterRedirection>
+  <AudioInput>Disable</AudioInput>
+  <VideoInput>Disable</VideoInput>
+  <MemoryInMB>4096</MemoryInMB>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>@SETUP@</HostFolder>
+      <SandboxFolder>C:\kryv-setup</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>@SCRIPTS@</HostFolder>
+      <SandboxFolder>C:\kryv-scripts</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>@RESULTS@</HostFolder>
+      <SandboxFolder>C:\kryv-results</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\kryv-scripts\guest.ps1 -Setup C:\kryv-setup\new.exe -Old C:\kryv-setup\old.exe -Output C:\kryv-results -Shutdown</Command>
+  </LogonCommand>
+</Configuration>
