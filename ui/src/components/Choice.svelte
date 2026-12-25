@@ -33,7 +33,7 @@
   .choice {
     display: grid;
     grid-auto-flow: column;
-    grid-auto-columns: 1fr;
+    grid-auto-columns: minmax(0, 1fr);
     padding: 3px;
     border: 1px solid var(--edge);
     border-radius: 15px;
@@ -43,7 +43,9 @@
   button {
     position: relative;
     min-height: 48px;
-    padding: 4px 14px;
+    min-width: 0;
+    padding: 4px clamp(4px, 1.5vw, 14px);
+    overflow-wrap: break-word;
     border-radius: 12px;
     color: var(--muted);
     font-size: 13.5px;
@@ -70,5 +72,11 @@
     border: 1px solid var(--active-edge);
     border-radius: 12px;
     background: var(--active);
+  }
+
+  @media (forced-colors: active) {
+    i {
+      border: 2px solid Highlight;
+    }
   }
 </style>

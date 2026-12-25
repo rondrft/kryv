@@ -19,14 +19,14 @@
 <style>
   .controls {
     display: flex;
-    margin: -4px;
+    margin: -6px;
   }
 
   button {
     display: grid;
     place-items: center;
-    width: 20px;
-    height: 20px;
+    width: 24px;
+    height: 24px;
     padding: 0;
     border-radius: 50%;
   }
@@ -37,6 +37,7 @@
     height: 12px;
     border-radius: 50%;
     background: var(--color);
+    forced-color-adjust: none;
   }
 
   button:hover::before {

@@ -1,9 +1,13 @@
 <script lang="ts">
+  import { MediaQuery } from "svelte/reactivity";
   import { vault, type Screen } from "../lib/vault.svelte";
   import Countdown from "./Countdown.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import Logo from "./Logo.svelte";
   import WindowControls from "./WindowControls.svelte";
+
+  /** Without room for the names, they are in the tooltips. The style has the same width. */
+  const isNarrow = new MediaQuery("(max-width: 900px)", false);
 
   /** What the user would not notice in the other screens. */
   const alert = $derived.by(() => {
@@ -17,10 +21,11 @@
   <button
     class={["item", { active: isActive }]}
     aria-current={isActive ? "page" : undefined}
+    title={isNarrow.current ? label : undefined}
     onclick={() => (vault.screen = screen)}
   >
     <Icon name={icon} />
-    {label}
+    <span class="name">{label}</span>
     {#if alert}
       <span class="dot warning" title={alert}></span>
       <span class="hidden-text">{alert}</span>
@@ -28,10 +33,10 @@
   </button>
 {/snippet}
 
-<aside class="panel" data-tauri-drag-region>
+<aside class="panel" aria-label="Kryv" data-tauri-drag-region>
   <WindowControls />
-  <div class="brand" data-tauri-drag-region><Logo size={28} /> Kryv</div>
-  <nav>
+  <div class="brand" data-tauri-drag-region><Logo size={28} /> <span class="name">Kryv</span></div>
+  <nav aria-label="Screens">
     <h3>Workspace</h3>
     {@render item(
       "Projects",
@@ -56,12 +61,18 @@
     )}
   </nav>
   <div class="state card">
-    <span class="open"><Icon name="unlock" /></span>
-    <div>
+    <span class="open" title={isNarrow.current ? "Vault unlocked" : undefined}><Icon name="unlock" /></span>
+    <div class="name">
       <strong>Vault unlocked</strong>
       <small class="muted"><Countdown /></small>
     </div>
-    <button class="button" onclick={() => vault.lock()}>Lock now</button>
+    <button
+      class="button"
+      title={isNarrow.current ? "Lock now" : undefined}
+      onclick={() => vault.lock()}
+    >
+      <Icon name="lock" /><span class="name">Lock now</span>
+    </button>
   </div>
 </aside>
 
@@ -72,7 +83,9 @@
     flex-direction: column;
     width: 244px;
     padding: 18px 14px 14px;
+    overflow: hidden auto;
     background: var(--sidebar);
+    scrollbar-width: none;
   }
 
   aside > :global(.controls) {
@@ -83,7 +96,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 20px 10px 22px;
+    padding: clamp(10px, 2.5vh, 20px) 10px clamp(10px, 2.5vh, 22px);
     font-size: 20px;
     font-weight: 650;
     letter-spacing: -0.02em;
@@ -96,6 +109,7 @@
   nav {
     display: grid;
     gap: 4px;
+    margin-bottom: 14px;
   }
 
   h3 {
@@ -124,6 +138,11 @@
 
   .item .dot {
     margin-left: auto;
+  }
+
+  .item .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .item:hover {
@@ -171,5 +190,93 @@
     min-height: 33px;
     margin-top: 11px;
     border-radius: 12px;
+  }
+
+  .state .button :global(svg) {
+    display: none;
+  }
+
+  @media (max-width: 900px) {
+    aside {
+      align-items: center;
+      width: 84px;
+      padding: 18px 5px 10px;
+    }
+
+    aside > :global(.controls) {
+      margin: -6px 0;
+    }
+
+    /* Still read by screen readers. */
+    .name,
+    h3 {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    .item {
+      position: relative;
+      justify-content: center;
+      width: 48px;
+      padding: 0;
+    }
+
+    .item .dot {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+    }
+
+    .state {
+      display: grid;
+      grid-template-columns: auto;
+      justify-items: center;
+      padding: 10px 6px 6px;
+      border-radius: 16px;
+    }
+
+    .state .button {
+      width: 38px;
+      min-height: 34px;
+      margin-top: 8px;
+      padding: 0;
+    }
+
+    .state .button :global(svg) {
+      display: block;
+    }
+  }
+
+  @media (max-width: 900px) and (max-height: 400px) {
+    .brand,
+    .open {
+      display: none;
+    }
+
+    nav {
+      margin-top: 12px;
+    }
+
+    .state {
+      padding: 0;
+      border: 0;
+      background: none;
+    }
+
+    .state .button {
+      margin-top: 0;
+    }
+  }
+
+  @media (max-width: 480px) {
+    aside {
+      width: 74px;
+      padding-inline: 0;
+    }
   }
 </style>

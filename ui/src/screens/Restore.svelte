@@ -281,6 +281,7 @@
 <style>
   form {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     width: 100%;
     margin-bottom: 14px;
@@ -290,7 +291,14 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 10px;
     cursor: default;
+  }
+
+  .file span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .faint {
@@ -308,6 +316,7 @@
 
   .page {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 11px;
     max-width: 840px;
     margin: 0 auto;
@@ -315,9 +324,10 @@
 
   header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 11px;
-    margin-bottom: 27px;
+    margin-bottom: clamp(6px, 3vh, 27px);
   }
 
   .brand {
@@ -332,8 +342,8 @@
   }
 
   h1 {
-    font-size: 46px;
-    letter-spacing: -0.05em;
+    font-size: clamp(26px, 5vw, 46px);
+    letter-spacing: -0.045em;
   }
 
   .intro {
@@ -379,13 +389,14 @@
   .match {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 12px;
     min-height: 67px;
-    padding: 12px 20px;
+    padding: 12px clamp(12px, 2.5vw, 20px);
   }
 
   .about {
-    flex: 1;
+    flex: 1 1 200px;
     min-width: 0;
     margin-left: 4px;
     overflow-wrap: anywhere;
@@ -415,7 +426,7 @@
   }
 
   select {
-    max-width: 260px;
+    max-width: min(260px, 100%);
     height: 38px;
     padding: 0 10px;
     border: 1px solid var(--outline);
@@ -434,5 +445,11 @@
 
   footer .link {
     margin-right: auto;
+  }
+
+  @media (max-width: 560px) {
+    header .pill {
+      display: none;
+    }
   }
 </style>

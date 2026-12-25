@@ -119,6 +119,18 @@
 
   <section class="card">
     <h2>Appearance</h2>
+    <div class="theme">
+      <Choice
+        label="Theme"
+        options={[
+          { value: "system", label: "Like Windows" },
+          { value: "light", label: "Light" },
+          { value: "dark", label: "Dark" },
+        ]}
+        value={appearance.current.theme ?? "system"}
+        onchoose={(theme) => setAppearance({ theme: theme === "system" ? null : theme })}
+      />
+    </div>
     <div class="switch">
       <Switch
         label="Translucent background"
@@ -161,6 +173,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 12px;
     margin-bottom: 22px;
   }
 
@@ -183,13 +196,15 @@
   }
 
   section {
-    padding: 22px;
+    min-width: 0;
+    padding: clamp(14px, 3vw, 22px);
   }
 
   .password {
     grid-row: span 2;
   }
 
+  .theme,
   .switch {
     margin-top: 14px;
   }

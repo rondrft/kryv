@@ -59,6 +59,7 @@
   }
 
   function open(project: string) {
+    vault.lastProject = project;
     vault.screen = { name: "detail", project };
   }
 
@@ -118,7 +119,7 @@
     </span>
     <label class="search">
       <Icon name="search" size={16} />
-      <input type="search" placeholder="Search projects" spellcheck="false" bind:value={search} />
+      <input type="search" aria-label="Search projects" placeholder="Search projects" spellcheck="false" bind:value={search} />
     </label>
   {/if}
   <ThemeToggle />
@@ -169,10 +170,11 @@
       {const { tone, text } = $derived(status(project, now))}
       <button
         class="project card"
+        data-opened={project.id === vault.lastProject ? "" : undefined}
         style:--order={Math.min(index, 8)}
         onclick={() => open(project.id)}>
         <Folder size={51} />
-        <h2>{project.name}</h2>
+        <h2 title={project.name}>{project.name}</h2>
         <span class="remote mono">{project.remote ?? "No remote · linked by kryv-id"}</span>
         <span class="files">
           {#each project.files as file (file)}<span class="chip">{file}</span>{/each}
@@ -185,7 +187,9 @@
     <!-- A new one each time, because an observer does not report what it still sees. -->
     {#key limit}<div {@attach more}></div>{/key}
   {/if}
-  {#if shown.length === 0}<p class="empty muted">No project matches “{search}”</p>{/if}
+  <p class="nothing muted" role="status">
+    {#if shown.length === 0}No project matches “{search}”{/if}
+  </p>
 {:else if vault.version > 0}
   <section class="empty">
     <Folder size={85} />
@@ -241,8 +245,8 @@
   }
 
   .title {
-    flex: 1;
-    min-width: 250px;
+    flex: 1 1 250px;
+    min-width: 0;
   }
 
   .title p {
@@ -259,7 +263,8 @@
     display: flex;
     align-items: center;
     gap: 9px;
-    width: 198px;
+    flex: 0 1 198px;
+    min-width: 120px;
     height: 36px;
     padding: 0 14px;
     border: 1px solid var(--edge);
@@ -274,6 +279,8 @@
 
   .search input {
     width: 100%;
+    height: 100%;
+    min-width: 0;
     border: 0;
     outline: 0;
     background: none;
@@ -286,15 +293,16 @@
 
   .banner {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px;
     margin-bottom: 22px;
-    padding: 17px 22px;
+    padding: 17px clamp(14px, 3vw, 22px);
     animation: enter 200ms var(--ease);
   }
 
   .banner div {
-    flex: 1;
+    flex: 1 1 260px;
     min-width: 0;
     overflow-wrap: anywhere;
   }
@@ -316,9 +324,15 @@
     color: var(--link);
   }
 
+  @media (max-width: 640px) {
+    .badge {
+      display: none;
+    }
+  }
+
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr));
     gap: 16px;
   }
 
@@ -390,6 +404,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 5px 6px;
+    max-width: 100%;
     margin: 10px 0;
   }
 
@@ -415,8 +430,18 @@
     display: grid;
     justify-items: center;
     gap: 10px;
-    margin-top: 110px;
+    margin-top: clamp(16px, 12vh, 110px);
+    overflow-wrap: anywhere;
     text-align: center;
+  }
+
+  .nothing {
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+
+  .nothing:not(:empty) {
+    margin-top: clamp(16px, 12vh, 110px);
   }
 
   .empty p {

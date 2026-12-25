@@ -104,7 +104,7 @@
 
   textarea {
     height: auto;
-    max-height: 240px;
+    max-height: min(240px, 40vh);
     color: inherit;
     resize: vertical;
     overflow-wrap: anywhere;

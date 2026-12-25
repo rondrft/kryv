@@ -16,6 +16,11 @@ export type Screen =
 /** Activity closer together than this renews the session once. */
 const TOUCH_INTERVAL = 30_000;
 
+/** A long message needs longer to be read. */
+export function noticeTime(text: string, isError: boolean): number {
+  return Math.max(isError ? 8000 : 4000, text.length * 70);
+}
+
 class Vault {
   /** What the page shows, which follows `screen` with a transition. */
   shown = $state.raw<Screen>({ name: "loading" });
@@ -29,6 +34,8 @@ class Vault {
   deadline = $state(0);
   /** The recovery key has just been used, so the password can be replaced without it. */
   canResetPassword = $state(false);
+  /** The project that the user opened last, where the focus goes on the way back. */
+  lastProject = $state("");
   /** Grows when the folders change, for the screens that show them. */
   version = $state(0);
 
@@ -135,6 +142,7 @@ class Vault {
       this.projects = [];
       this.detections = [];
       this.account = null;
+      this.lastProject = "";
       this.isConcealed = false;
     });
   }
@@ -142,7 +150,7 @@ class Vault {
   say(text: string, isError = false) {
     clearTimeout(this.#noticeTimer);
     this.notice = { text, isError };
-    this.#noticeTimer = window.setTimeout(() => (this.notice = null), isError ? 8000 : 4000);
+    this.#noticeTimer = window.setTimeout(() => (this.notice = null), noticeTime(text, isError));
   }
 
   /** Runs something and reports its failure, unless `handle` takes care of it. */

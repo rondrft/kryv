@@ -300,6 +300,7 @@
   .step,
   .waiting {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     width: 100%;
     text-align: left;
@@ -330,8 +331,9 @@
   li {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     justify-content: space-between;
-    gap: 12px;
+    gap: 8px 12px;
     padding: 10px 0;
     border-top: 1px solid var(--line);
   }

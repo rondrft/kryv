@@ -175,6 +175,7 @@
 <style>
   form {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 18px;
     padding-top: 6px;
   }
@@ -183,7 +184,17 @@
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: 14px;
+    gap: 6px 14px;
+  }
+
+  @media (max-width: 560px) {
+    .version {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .version > span {
+      grid-column: 1 / -1;
+    }
   }
 
   .mono {
