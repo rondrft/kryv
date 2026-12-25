@@ -1,0 +1,29 @@
+name: Bug
+description: Something does not work as it should
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. **Do not include values, env files, keys or your vault.** For a security problem use the private form instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected, and what happened instead. Copy the error as it is, without private names.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Diagnostic report
+      description: The output of `kryv doctor --report`, or "Show the report" in the Security screen. It has no values, names or folders.
+      render: text
+    validations:
+      required: true
+  - type: checkboxes
+    id: secrets
+    attributes:
+      label: Before sending
+      options:
+        - label: I read what I am sending, and it has no secrets.
+          required: true

@@ -17,6 +17,7 @@ computers. There is no public server yet.
 - **Synchronization is new.** It needs a server that you run yourself.
 - **Not externally audited.** Neither the cryptography nor the code has had an external audit. Do not
   use Kryv as the only copy of a secret, or for secrets whose exposure you could not tolerate.
+- **It never updates by itself.** A build from this source does not look for new versions.
 
 ## Security model
 
@@ -38,7 +39,8 @@ It does not protect against:
 - A weak master password. Argon2id only makes each guess slower.
 - Replacing the vault, or a record, with an older valid copy, or deleting records.
 - Old copies of the vault after a password change. They still open with the old password.
-- With an account, a computer that you revoke. It receives nothing new, but keeps what it had.
+- With an account, a computer that you revoke. It receives nothing new, but keeps what it had. `kryv account new-key` changes the key, so that it cannot read what
+  comes later either.
 
 [SECURITY.md](SECURITY.md) has the complete threat model and its limits.
 
@@ -225,7 +227,7 @@ The tests use temporary folders and never open the default vault.
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) lists the checks to run and the rules of the code. Report security
+[ROADMAP.md](ROADMAP.md) says what is missing. [CONTRIBUTING.md](CONTRIBUTING.md) lists the checks to run and the rules of the code. Report security
 problems privately, as [SECURITY.md](SECURITY.md#reporting-a-vulnerability) explains, not in a public
 issue.
 

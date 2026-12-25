@@ -6,6 +6,10 @@ Please do not open a public issue. Use **Report a vulnerability** in the reposit
 **Security** tab on GitHub to reach the maintainers privately. Include the affected version or
 commit, the impact and the steps to reproduce it. Never include real secrets.
 
+A maintainer answers as soon as possible and tells you what happens next. This is a small project, so there is no
+promised time and no reward. Please wait for a fix before publishing the details; if 90 days pass without one,
+publish them. The notice of the fix names you if you want.
+
 There is no stable release yet; only the latest commit on `main` receives fixes. Kryv has not been
 externally audited.
 

@@ -3,6 +3,9 @@
 Thank you for helping. Report security problems privately, as [SECURITY.md](SECURITY.md) explains,
 not in a public issue.
 
+Everybody follows the [code of conduct](CODE_OF_CONDUCT.md). The [roadmap](ROADMAP.md) says what is missing; for a large
+change, open an issue before writing it.
+
 ## Before a pull request
 
 Run what CI runs, which only starts by hand (see [README.md](README.md#building-and-testing) for the tools):
@@ -17,6 +20,8 @@ cargo deny --locked --manifest-path crates/kryv-vault/Cargo.toml --config deny-v
 cargo audit --deny warnings
 cd ui && pnpm audit && pnpm check && pnpm test
 ```
+
+If the change touches the synchronization, run also the [tests with a server](docs/development.md#tests-with-a-server).
 
 ## Rules
 

@@ -160,13 +160,16 @@ server on this computer, with a simulated GitHub and a database that disappears.
 server, start it:
 
 ```sh
-./mvnw test-compile exec:java     # http://localhost:8080
+./mvnw test-compile exec:java     # prints its address after READY
 ```
 
 Then, here:
 
 ```sh
-KRYV_TEST_SERVER=http://localhost:8080 cargo test --workspace --all-features --locked -- --include-ignored
+export KRYV_TEST_SERVER=http://localhost:PORT
+cargo test -p kryv-core --test server -- --ignored
+cargo test -p kryv-cli --test commands -- --ignored
+cargo test -p kryv-app --test account -- --ignored
 ```
 
 They create their own accounts and use temporary folders.
@@ -184,7 +187,7 @@ PROPTEST_CASES=1000000 cargo test --release -p kryv-vault --lib
 The fuzz targets cover the env file parser (`dotenv`), changing the values of a file (`edit`), the record
 payload decoder (`payload`), opening a backup up to the password (`backup`), the files that identify a
 project (`signals`), remote URLs (`remote`), the settings of a repository (`settings`), the rules of an
-example file (`example`), writing a value in other formats and finding it in a repository (`values`), and
+example file (`example`), writing a value in other formats and finding it in a repository (`values`),
 the text of `PATH` that the installer changes (`path`), and the place of the window (`window`). Five more read what comes from a server or from
 the browser: the answers (`answer`), the links and records (`link`), the wrapped keys (`keys`), the return
 of a sign-in (`callback`) and the list of versions (`update`). They use a pinned nightly toolchain. On Windows, run them from a Developer PowerShell,

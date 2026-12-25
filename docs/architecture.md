@@ -223,5 +223,5 @@ after asking. Two different vaults are never mixed.
 ### Open questions
 
 - **Notices of new devices.** The list shows them, but nothing calls attention to one.
-- **Signed releases and updates**, which should exist before any public server.
+- **The key of the updates and the certificate**, which do not exist yet. The code that needs them does.
 - **An external review** of the protocol, before opening it to other people.
