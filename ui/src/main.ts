@@ -1,6 +1,7 @@
 import { mount } from "svelte";
 import App from "./App.svelte";
 import { applyAppearance } from "./lib/appearance.svelte";
+import { updates } from "./lib/updates.svelte";
 import { vault } from "./lib/vault.svelte";
 import "./styles.css";
 
@@ -9,6 +10,8 @@ const LONGEST_WAIT = 2000;
 
 applyAppearance();
 mount(App, { target: document.body });
+
+void updates.start();
 
 const fonts = document.fonts.load("16px 'Inter Variable'");
 const isReady = Promise.allSettled([vault.start(), fonts]);

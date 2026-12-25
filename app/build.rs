@@ -68,6 +68,10 @@ const COMMANDS: &[&str] = &[
     "conflicts",
     "reveal_conflict",
     "resolve_conflict",
+    "updates",
+    "check_updates",
+    "set_automatic_updates",
+    "install_update",
 ];
 
 fn main() {

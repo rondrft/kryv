@@ -76,13 +76,17 @@ control the session of a user whose vault is unlocked.
 - **Planted DLLs.** The application and `kryv` load the DLLs they name from System32 only, never
   from their own folder, the current folder or `PATH`. This holds for the imports that Windows
   resolves before the program starts, set when it is linked, and for those loaded later.
+- **False updates.** Looking for a new version is off until the user turns it on. The list of versions needs a
+  signature of a key that the build has, cannot be older than the last one seen or offer an older version, and
+  names the exact installer. The request says nothing about the user or the vault, and nothing is installed
+  until the user accepts it. A build without a key, as the ones from this source are, never looks.
 - **Vaults from a newer version.** Kryv refuses to open them, and does not write to the file.
 - **Files that are not vaults.** Kryv reads the first 100 bytes before giving a file to SQLite. If
   they do not identify a vault, it refuses the file and creates nothing next to it.
 
 ### With an account
 
-An account is optional. Without one, no network code runs. With one, the server is an attacker too: it may read
+An account is optional, and the vault uses no network without one. With one, the server is an attacker too: it may read
 everything that it stores, and answer anything.
 
 - **A stolen or curious server.** It has encrypted records and the vault key wrapped by the password and the

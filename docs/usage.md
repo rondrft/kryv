@@ -160,7 +160,7 @@ still has its id.
 
 ## Account
 
-An account is optional, and nothing uses the network without one. It keeps the vault, encrypted, in a server
+An account is optional, and the vault uses no network without one. It keeps the vault, encrypted, in a server
 that cannot read it, to use the same projects from several computers.
 
 ```sh
@@ -275,6 +275,11 @@ The window opens where you left it, with its size. `window.json`, in the same fo
 screen is smaller now, or is no longer there, the window moves to where it can be seen. It works down to
 640x420, where the side bar only shows icons. Ctrl and + or - change the zoom, and Ctrl+0 undoes it. The
 text size of Windows works too.
+
+A build with a key for updates has an Updates section in the Security screen. "Check now" asks for the list of
+versions, and "Check once a day", which is off at first, does it by itself. If there is a new one, Kryv shows what
+changes, and downloads and opens the installer only when you accept. Without network it says so and nothing else
+happens. The choice is in `updates.json`, next to `window.json`. `KRYV_UPDATES=off` turns everything off.
 
 The installer works without administrator rights and puts the program in
 `%LOCALAPPDATA%\Programs\Kryv`, apart from the vault. Updating keeps the vault and the settings,

@@ -196,6 +196,17 @@ export interface Account {
   problem: string | null;
 }
 
+/** What is known about new versions of Kryv. */
+export interface Updates {
+  /** Whether this build can look for them. */
+  isSupported: boolean;
+  isAutomatic: boolean;
+  version: string;
+  lastCheck: number | null;
+  found: { version: string; published: number; size: number; notes: string[] } | null;
+  problem: string | null;
+}
+
 export interface SyncedProject {
   id: string;
   name: string;
@@ -324,6 +335,13 @@ export const api = {
   restoreMatches: () => invoke<Match[]>("restore_matches"),
   loadProjects: (choices: [string, number][]) => invoke<Loaded[]>("load_projects", { choices }),
   exportBackup: () => invoke<boolean>("export_backup"),
+
+  /** Does not use the network. */
+  updates: () => invoke<Updates>("updates"),
+  checkUpdates: () => invoke<void>("check_updates"),
+  setAutomaticUpdates: (automatic: boolean) => invoke<void>("set_automatic_updates", { automatic }),
+  /** Only the version that the user saw. */
+  installUpdate: (version: string) => invoke<void>("install_update", { version }),
 
   /** Does not use the network. */
   account: () => invoke<Account | null>("account"),

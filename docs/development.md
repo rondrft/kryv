@@ -185,9 +185,9 @@ The fuzz targets cover the env file parser (`dotenv`), changing the values of a 
 payload decoder (`payload`), opening a backup up to the password (`backup`), the files that identify a
 project (`signals`), remote URLs (`remote`), the settings of a repository (`settings`), the rules of an
 example file (`example`), writing a value in other formats and finding it in a repository (`values`), and
-the text of `PATH` that the installer changes (`path`). Four more read what comes from a server or from
-the browser: the answers (`answer`), the links and records (`link`), the wrapped keys (`keys`) and the return
-of a sign-in (`callback`). They use a pinned nightly toolchain. On Windows, run them from a Developer PowerShell,
+the text of `PATH` that the installer changes (`path`), and the place of the window (`window`). Five more read what comes from a server or from
+the browser: the answers (`answer`), the links and records (`link`), the wrapped keys (`keys`), the return
+of a sign-in (`callback`) and the list of versions (`update`). They use a pinned nightly toolchain. On Windows, run them from a Developer PowerShell,
 which puts the sanitizer library in `PATH`:
 
 ```sh

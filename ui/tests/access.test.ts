@@ -77,7 +77,7 @@ test("every control shows the focus, in the order of the screen", { timeout: 30_
     "button Maximize",
     "button Projects",
     "button Restore",
-    "button Security",
+    "button Security There is a new version of Kryv",
     "button Account There are variables to decide",
     "button Lock now",
     "input Search projects",

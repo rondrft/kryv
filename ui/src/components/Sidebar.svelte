@@ -1,5 +1,6 @@
 <script lang="ts">
   import { MediaQuery } from "svelte/reactivity";
+  import { updates } from "../lib/updates.svelte";
   import { vault, type Screen } from "../lib/vault.svelte";
   import Countdown from "./Countdown.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
@@ -51,7 +52,13 @@
       false,
     )}
     <h3>Account</h3>
-    {@render item("Security", "shield", { name: "security" }, vault.shown.name === "security")}
+    {@render item(
+      "Security",
+      "shield",
+      { name: "security" },
+      vault.shown.name === "security",
+      updates.current?.found ? "There is a new version of Kryv" : "",
+    )}
     {@render item(
       "Account",
       "sync",

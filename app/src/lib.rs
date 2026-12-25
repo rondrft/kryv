@@ -16,6 +16,7 @@ mod quit;
 mod settings;
 mod timer;
 mod tray_icon;
+mod updates;
 mod window;
 
 use std::process::ExitCode;
@@ -28,6 +29,7 @@ pub use app::{App, Event};
 pub use appearance::{Appearance, Material, SavedAppearance, Theme};
 pub use error::{Failure, Kind};
 use memory::WindowMemory;
+pub use updates::{Updates, UpdatesView};
 
 const NO_WEBVIEW: &str = "Kryv needs Microsoft Edge WebView2 to show its window, and this computer does not \
     have it.\n\nRun the installer of Kryv again to add it. Your vault was not touched.";
@@ -61,6 +63,11 @@ pub fn run() -> tauri::Result<ExitCode> {
             app.manage(App::new(kryv, move |event| window::emit(&handle, &event)));
             let settings = app.path().app_local_data_dir()?;
             app.manage(WindowMemory::load(settings.join("window.json")));
+            let handle = app.handle().clone();
+            let version = app.package_info().version.to_string();
+            app.manage(Updates::load(&settings, &version, move || {
+                window::emit(&handle, &Event::UpdatesChecked);
+            }));
             let saved = SavedAppearance::load(settings.join("appearance.json"));
             let appearance = saved.get();
             app.manage(saved);

@@ -426,9 +426,12 @@ dependencies = [
  "kryv-platform",
  "kryv-project",
  "kryv-sync",
+ "kryv-update",
  "kryv-vault",
  "libfuzzer-sys",
  "secrecy",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -473,6 +476,18 @@ dependencies = [
  "thiserror",
  "ureq",
  "zeroize",
+]
+
+[[package]]
+name = "kryv-update"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "kryv-crypto",
+ "kryv-sync",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

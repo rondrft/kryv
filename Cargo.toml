@@ -17,6 +17,7 @@ kryv-inject = { path = "crates/kryv-inject" }
 kryv-platform = { path = "crates/kryv-platform" }
 kryv-project = { path = "crates/kryv-project" }
 kryv-sync = { path = "crates/kryv-sync" }
+kryv-update = { path = "crates/kryv-update" }
 kryv-vault = { path = "crates/kryv-vault" }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 base64 = "0.23.1"

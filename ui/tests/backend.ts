@@ -229,6 +229,19 @@ export const answers: Answers = {
       { id: "e", name: "project-e" },
     ],
   },
+  updates: {
+    isSupported: true,
+    isAutomatic: false,
+    version: "0.1.0",
+    lastCheck: now - DAY,
+    found: {
+      version: "10.20.30",
+      published: now,
+      size: 12_400_000,
+      notes: ["- Fixes", "", `- ${LONG_WORD}`, ...Array.from({ length: 20 }, (_, at) => `- Change ${at}`)],
+    },
+    problem: null,
+  },
   change_secret_key: "FAKE-1111-2222-3333-4444-5555-6666-LAST",
   prepare_new_key: {
     secretKey: "FAKE-1111-2222-3333-4444-5555-6666-ONE",

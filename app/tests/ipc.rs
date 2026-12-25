@@ -8,7 +8,7 @@ use std::fs;
 use std::time::Duration;
 
 use common::{Machine, PASSWORD, unlocked};
-use kryv_app::{Appearance, SavedAppearance, commands};
+use kryv_app::{Appearance, SavedAppearance, Updates, commands};
 use serde_json::{Value, json};
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
@@ -28,6 +28,11 @@ fn window() -> Window {
     let app = mock_builder()
         .invoke_handler(commands::handler())
         .manage(machine.app.clone())
+        .manage(Updates::load(
+            &machine.dir.path().join("settings"),
+            "0.1.0",
+            || (),
+        ))
         .manage(SavedAppearance::load(
             machine.dir.path().join("settings/appearance.json"),
         ))
@@ -677,6 +682,17 @@ fn comparisons_examples_and_leaks_have_no_values() {
     for response in [&detail, &comparison, &leaks] {
         assert!(!response.to_string().contains("fake-"), "{response}");
     }
+}
+
+#[test]
+fn the_page_can_ask_about_updates() {
+    let window = window();
+    let updates = window.send("updates", json!({})).unwrap();
+    assert_eq!(updates["version"], "0.1.0");
+    assert_eq!(updates["isAutomatic"], false);
+    let version = json!({ "version": "9.9.9" });
+    let error = window.send("install_update", version).unwrap_err();
+    assert_eq!(error["kind"], "stale");
 }
 
 #[test]

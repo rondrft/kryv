@@ -103,6 +103,10 @@ export const scenes: Scene[] = [
     await press(page, "Search the repository");
   } },
   { name: "security", go: (page) => press(page, /^Security/) },
+  { name: "update", go: async (page) => {
+    await press(page, /^Security/);
+    await press(page, /^See Kryv/);
+  } },
   { name: "account", go: async (page) => {
     await account(page);
     await press(page, /^Reveal .* of this PC/);

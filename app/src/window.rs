@@ -410,6 +410,7 @@ pub fn emit<R: Runtime>(app: &AppHandle<R>, event: &Event) {
     let _ = match event {
         Event::Locked => app.emit("vault-locked", ()),
         Event::Synchronized => app.emit("synchronized", ()),
+        Event::UpdatesChecked => app.emit("updates-checked", ()),
         Event::Changed => app.emit("projects-changed", ()),
         Event::Detected(names) => {
             let text = format!("Kryv: variables ready for {}", names.join(", "));

@@ -4,6 +4,7 @@
   import NewPassword from "../components/NewPassword.svelte";
   import PasswordField from "../components/PasswordField.svelte";
   import Switch from "../components/Switch.svelte";
+  import UpdatesCard from "../components/UpdatesCard.svelte";
   import ThemeToggle from "../components/ThemeToggle.svelte";
   import { api, type Proof } from "../lib/api";
   import { appearance, setAppearance } from "../lib/appearance.svelte";
@@ -160,6 +161,8 @@
       onchoose={(material) => setAppearance({ material })}
     />
   </section>
+
+  <UpdatesCard />
 
   <section class="card">
     <h2>{LABELS.replayTitle}</h2>

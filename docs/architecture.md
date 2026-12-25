@@ -6,7 +6,7 @@ The parts of Kryv, and how accounts and synchronization work. The formats are in
 ## Parts
 
 Kryv is a Rust workspace with a page in Svelte. Nothing connects to the network until the user signs in
-to an account.
+to an account, or asks for new versions.
 
 | Part | Does |
 | --- | --- |
@@ -16,7 +16,8 @@ to an account.
 | `kryv-inject` | Reads and writes env files, and starts programs with variables. |
 | `kryv-platform` | Calls to the operating system. The only crate with `unsafe`. |
 | `kryv-sync` | The client of the server, and the only crate that uses the network. It cannot decrypt anything. |
-| `kryv-core` | Use cases. The only crate that the programs use. |
+| `kryv-update` | Checks the signed list of versions, and downloads an installer. It knows nothing about the vault. |
+| `kryv-core` | Use cases, for both programs. |
 | `kryv-cli`, `app` and `ui` | The `kryv` command, and the desktop application with its page. |
 
 Values reach a program or the page only when the user asks for them, and the vault is opened for each

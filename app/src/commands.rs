@@ -18,6 +18,7 @@ use crate::output::{
     DeviceView, JoinedView, LeaksView, Loaded, MatchView, NewKeyView, NextView, ProjectView,
     Revealed, StrengthView, VaultState, VersionView, WaysInView,
 };
+use crate::updates::{Updates, UpdatesView};
 use crate::window;
 
 type Shared<'a> = State<'a, Arc<App>>;
@@ -90,6 +91,10 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         conflicts,
         reveal_conflict,
         resolve_conflict,
+        updates,
+        check_updates,
+        set_automatic_updates,
+        install_update,
     ]
 }
 
@@ -102,6 +107,26 @@ fn set_appearance<R: Runtime>(
     saved.set(appearance)?;
     window::apply(&window, appearance);
     Ok(())
+}
+
+#[tauri::command(async)]
+fn updates(updates: State<'_, Arc<Updates>>) -> UpdatesView {
+    updates.view()
+}
+
+#[tauri::command(async)]
+fn check_updates(updates: State<'_, Arc<Updates>>) -> Result<()> {
+    updates.check()
+}
+
+#[tauri::command(async)]
+fn set_automatic_updates(updates: State<'_, Arc<Updates>>, automatic: bool) -> Result<()> {
+    updates.set_automatic(automatic)
+}
+
+#[tauri::command(async)]
+fn install_update(updates: State<'_, Arc<Updates>>, version: &str) -> Result<()> {
+    updates.install(version)
 }
 
 #[tauri::command(async)]

@@ -16,9 +16,12 @@ kryv-inject = { path = "../crates/kryv-inject" }
 kryv-platform = { path = "../crates/kryv-platform" }
 kryv-project = { path = "../crates/kryv-project" }
 kryv-sync = { path = "../crates/kryv-sync" }
+kryv-update = { path = "../crates/kryv-update" }
 kryv-vault = { path = "../crates/kryv-vault" }
 libfuzzer-sys = "0.4.13"
 secrecy = "0.10.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 
 [[bin]]
 name = "dotenv"
@@ -114,6 +117,20 @@ bench = false
 [[bin]]
 name = "callback"
 path = "fuzz_targets/callback.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "update"
+path = "fuzz_targets/update.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "window"
+path = "fuzz_targets/window.rs"
 test = false
 doc = false
 bench = false

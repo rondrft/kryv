@@ -64,12 +64,28 @@ impl HttpTransport {
         Self::with_proxy(ureq::Proxy::try_from_env())
     }
 
+    /// For public files, which can be large and in another place. It follows an address over TLS to others
+    /// over TLS. Nothing that identifies the user may go through it.
+    pub fn for_downloads() -> Self {
+        let config = Self::config(ureq::Proxy::try_from_env())
+            .max_redirects(5)
+            .timeout_global(Some(Duration::from_secs(15 * 60)))
+            .build();
+        Self(config.into())
+    }
+
     fn with_proxy(proxy: Option<ureq::Proxy>) -> Self {
+        Self(Self::config(proxy).build().into())
+    }
+
+    fn config(
+        proxy: Option<ureq::Proxy>,
+    ) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
         let tls = TlsConfig::builder()
             .provider(TlsProvider::NativeTls)
             .root_certs(RootCerts::PlatformVerifier)
             .build();
-        let config = Agent::config_builder()
+        Agent::config_builder()
             .tls_config(tls)
             // Following one would send the token to wherever the answer says.
             .max_redirects(0)
@@ -80,8 +96,6 @@ impl HttpTransport {
             .timeout_global(Some(Duration::from_secs(180)))
             .user_agent("kryv")
             .proxy(proxy)
-            .build();
-        Self(config.into())
     }
 }
 
@@ -94,10 +108,11 @@ impl HttpTransport {
         // Without TLS a proxy would read the tokens. Only this computer is used without it.
         let is_local = request.uri().scheme_str() != Some("https");
         let sent = if is_local {
-            let request = self.0.configure_request(request).proxy(None).build();
-            self.0.run(request)
+            let request = self.0.configure_request(request).proxy(None);
+            self.0.run(request.max_redirects(0).build())
         } else {
-            self.0.run(request)
+            let request = self.0.configure_request(request);
+            self.0.run(request.https_only(true).build())
         };
         sent.map_err(failed)
     }

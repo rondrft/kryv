@@ -1,6 +1,6 @@
 //! Keys that only exist when the vault is synchronized.
 
-use ed25519_dalek::{Signer, SigningKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
 use secrecy::{ExposeSecret, ExposeSecretMut, SecretBox, SecretString};
@@ -27,6 +27,18 @@ pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
         hash.update(part);
     }
     hash.finalize().into()
+}
+
+/// Whether an Ed25519 public key made a signature. Keys and signatures that could be valid for more than
+/// one message are refused.
+pub fn is_signed_by(key: &[u8; KEY_LEN], message: &[u8], signature: &[u8]) -> bool {
+    let (Ok(key), Ok(signature)) = (
+        VerifyingKey::from_bytes(key),
+        Signature::from_slice(signature),
+    ) else {
+        return false;
+    };
+    key.verify_strict(message, &signature).is_ok()
 }
 
 /// 128 random bits that are mixed with the password in the copy of the vault key that a server

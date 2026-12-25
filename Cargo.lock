@@ -2047,8 +2047,13 @@ name = "kryv-app"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "base64 0.23.1",
+ "ed25519-dalek",
  "kryv-core",
+ "kryv-crypto",
  "kryv-platform",
+ "kryv-sync",
+ "kryv-update",
  "raw-window-handle",
  "rfd",
  "secrecy",
@@ -2170,6 +2175,21 @@ dependencies = [
  "thiserror 2.0.21",
  "ureq",
  "zeroize",
+]
+
+[[package]]
+name = "kryv-update"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "ed25519-dalek",
+ "kryv-crypto",
+ "kryv-sync",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -26,4 +26,4 @@ pub use keys::{IndexField, IndexKey, RecordKey, VaultKey, WrappedKey};
 pub use random::random_bytes;
 pub use recovery::RecoveryKey;
 pub use session::{SessionKey, SessionWindow};
-pub use sync::{DeviceKey, SecretKey, ServerKeys, SyncKeys, sha256};
+pub use sync::{DeviceKey, SecretKey, ServerKeys, SyncKeys, is_signed_by, sha256};

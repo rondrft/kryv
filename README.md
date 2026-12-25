@@ -187,6 +187,7 @@ kryv init
 | [`crates/kryv-project`](crates/kryv-project) | Project identification and folder scanning |
 | [`crates/kryv-inject`](crates/kryv-inject) | Env file parsing and writing, and running programs |
 | [`crates/kryv-sync`](crates/kryv-sync) | The client of the server, and the only network code |
+| [`crates/kryv-update`](crates/kryv-update) | The signed list of versions |
 | [`crates/kryv-core`](crates/kryv-core) | Use cases shared by both programs |
 | [`crates/kryv-cli`](crates/kryv-cli) | The `kryv` command |
 | [`app`](app) | The desktop application (Tauri) and its installer |

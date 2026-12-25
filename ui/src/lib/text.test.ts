@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Project } from "./api";
-import { ago, count, countdown, list, status, untilNextTick } from "./text";
+import { ago, count, countdown, list, megabytes, status, untilNextTick } from "./text";
 
 test("counts and lists read naturally", () => {
   expect(count(1, "file")).toBe("1 file");
@@ -8,6 +8,7 @@ test("counts and lists read naturally", () => {
   expect(list([])).toBe("");
   expect(list([".env"])).toBe(".env");
   expect(list([".env", ".env.local", ".env.test"])).toBe(".env, .env.local and .env.test");
+  expect([megabytes(12_400_000), megabytes(1)]).toEqual(["12 MB", "1 MB"]);
 });
 
 test("times are relative", () => {

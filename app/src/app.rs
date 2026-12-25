@@ -42,6 +42,8 @@ pub enum Event {
     Detected(Vec<String>),
     /// A synchronization ended, well or not.
     Synchronized,
+    /// The daily search for a new version ended, well or not.
+    UpdatesChecked,
 }
 
 type Browse = Box<dyn Fn(&str) -> io::Result<()> + Send + Sync>;

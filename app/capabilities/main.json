@@ -74,6 +74,10 @@
     "allow-set-synchronized",
     "allow-conflicts",
     "allow-reveal-conflict",
-    "allow-resolve-conflict"
+    "allow-resolve-conflict",
+    "allow-updates",
+    "allow-check-updates",
+    "allow-set-automatic-updates",
+    "allow-install-update"
   ]
 }
