@@ -2,7 +2,7 @@
 //!
 //! This is the only crate with unsafe code. It exposes a few safe operations and nothing else:
 //! creating a file that only the current user can open, keeping a secret for the current logon
-//! session, encrypting one for the current user, opening a page in the browser, leaving Ctrl+C to a child process, loading DLLs from System32 only, keeping the heap out
+//! session, encrypting one for the current user, opening a page in the browser, leaving Ctrl+C to a child process, measuring the terminal, loading DLLs from System32 only, keeping the heap out
 //! of crash reports, preparing the window of the application, waiting for changes in a registry
 //! key, and asking the running application to close. The text of `PATH` is here too, because only
 //! Windows writes it like this.
@@ -71,6 +71,21 @@ pub fn protect(purpose: &str, secret: &[u8]) -> io::Result<Vec<u8>> {
 /// Reads a secret encrypted by [`protect`].
 pub fn unprotect(purpose: &str, protected: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
     imp::unprotect(purpose, protected)
+}
+
+/// Where a program writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Output {
+    /// The results.
+    Standard,
+    /// The notices and the errors.
+    Error,
+}
+
+/// Columns of the terminal that shows an output. `None` if it is not a terminal, or if it does not
+/// say.
+pub fn terminal_width(output: Output) -> Option<usize> {
+    imp::terminal_width(output)
 }
 
 /// Opens a page in the browser of the user. Refuses anything that is not a web address, because the

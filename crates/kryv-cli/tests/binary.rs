@@ -95,3 +95,41 @@ fn usage_errors_and_help_have_their_codes() {
     assert_eq!(run(&["run"]), Some(2));
     assert_eq!(run(&["status"]), Some(4));
 }
+
+#[test]
+fn another_program_gets_plain_text_and_whole_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    // Neither variable adds colors, because there are none to add.
+    let forced = |arguments: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kryv"))
+            .args(arguments)
+            .env("KRYV_HOME", dir.path())
+            .env("CLICOLOR_FORCE", "1")
+            .env("FORCE_COLOR", "1")
+            .env("COLUMNS", "30")
+            .current_dir(dir.path())
+            .stdin(Stdio::null())
+            .creation_flags(DETACHED_PROCESS)
+            .output()
+            .unwrap()
+    };
+    for arguments in [
+        &["--help"][..],
+        &["account", "--help"],
+        &["login", "--help"],
+        &["export", "--help"],
+        &["doctor"],
+        &["status"],
+        &["no-such-command"],
+    ] {
+        let output = forced(arguments);
+        let text = [output.stdout, output.stderr].concat();
+        assert!(!text.is_empty(), "{arguments:?}");
+        // Consoles with an old font or code page have nothing else.
+        let is_plain = |byte: &u8| matches!(byte, b' '..=b'~' | b'\n' | b'\r');
+        assert!(text.iter().all(is_plain), "{arguments:?}");
+    }
+    let output = forced(&["status"]);
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(errors.lines().count(), 2, "{errors}");
+}

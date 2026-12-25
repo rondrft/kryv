@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 
-const EXIT_CODES: &str = "\
+pub const EXIT_CODES: &str = "\
 Exit codes:
   0    success
   1    unexpected failure
@@ -20,7 +20,7 @@ Exit codes:
 
 /// Encrypted vault for the .env files of your projects.
 #[derive(Debug, Parser)]
-#[command(name = "kryv", version, after_help = EXIT_CODES)]
+#[command(name = "kryv", version)]
 pub struct Args {
     /// Folder to work in, instead of the current one
     #[arg(short = 'C', long = "dir", value_name = "FOLDER", global = true)]

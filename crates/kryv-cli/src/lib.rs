@@ -7,13 +7,14 @@ mod args;
 mod commands;
 mod failure;
 mod json;
+mod layout;
 mod terminal;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use clap::Parser;
 use clap::error::ErrorKind;
+use clap::{CommandFactory, FromArgMatches};
 use kryv_core::SecretStore;
 
 use args::{Args, Command};
@@ -21,6 +22,9 @@ use failure::{Failure, code};
 pub use terminal::{Console, Terminal};
 
 type Result<T> = std::result::Result<T, Failure>;
+
+/// Columns of the help when nobody knows how many there are.
+const DEFAULT_WIDTH: usize = 100;
 
 /// Runs a command line, program name included, and returns the exit code. `home` is the data
 /// folder.
@@ -30,7 +34,12 @@ pub fn execute(
     store: Box<dyn SecretStore>,
     terminal: &mut dyn Terminal,
 ) -> i32 {
-    let args = match Args::try_parse_from(arguments) {
+    let width = terminal.width().unwrap_or(DEFAULT_WIDTH);
+    let command = Args::command()
+        .term_width(width)
+        .after_help(layout::wrap(args::EXIT_CODES, width));
+    let parsed = command.try_get_matches_from(arguments);
+    let args = match parsed.and_then(|found| Args::from_arg_matches(&found)) {
         Ok(args) => args,
         Err(error) => {
             let text = error.render().to_string();

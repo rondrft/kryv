@@ -131,6 +131,11 @@ impl Context<'_> {
         self.terminal.print(&display_text(line));
     }
 
+    /// Like [`say`](Self::say), for a value, which has to be copied as it is.
+    pub(crate) fn show(&mut self, line: &str) {
+        self.terminal.verbatim(&display_text(line));
+    }
+
     /// Like [`say`](Self::say), for notices.
     pub(crate) fn note(&mut self, line: &str) {
         self.terminal.warn(&display_text(line));
@@ -138,7 +143,7 @@ impl Context<'_> {
 
     /// Prints data for other programs.
     pub(crate) fn print_json(&mut self, value: &Value) {
-        self.terminal.print(&json::text(value));
+        self.terminal.verbatim(&json::text(value));
     }
 
     fn doctor(&mut self, json: bool) -> Result<i32> {
@@ -184,10 +189,11 @@ impl Context<'_> {
         let recovery = self.kryv.init(&password)?;
         self.terminal
             .print("Vault created. Your recovery key is:\n");
-        self.terminal.print(recovery.to_display().expose_secret());
+        self.terminal
+            .verbatim(recovery.to_display().expose_secret());
         self.terminal.print(
             "\nWrite it down and keep it away from this computer. It opens the vault if you \
-             forget the\npassword, and it is not shown again. Without one of them, nobody can \
+             forget the password, and it is not shown again. Without one of them, nobody can \
              recover your data.\n\nNext: `kryv unlock`, and then `kryv project add` in a project.",
         );
         Ok(())
@@ -498,7 +504,7 @@ impl Context<'_> {
             for (sign, value) in [('-', left), ('+', right)] {
                 if let Some(value) = value {
                     let text = Zeroizing::new(format!("      {sign} {}", value.expose_secret()));
-                    self.say(&text);
+                    self.show(&text);
                 }
             }
         }
@@ -640,7 +646,7 @@ impl Context<'_> {
             self.terminal.print(
                 "\nChange these values where they are used, and then in the vault: whoever has a copy \
                  of the repository has them.\nDeleting them from the files is not enough, because they \
-                 stay in the history. Rewriting it, for example with\n`git filter-repo`, does not \
+                 stay in the history. Rewriting it, for example with `git filter-repo`, does not \
                  reach the copies that others already have.",
             );
         }
@@ -723,7 +729,7 @@ impl Context<'_> {
         for (number, until, value) in &lines {
             self.say(&format!("  {number}  until {until}"));
             if let Some(value) = value {
-                self.say(&Zeroizing::new(format!("     {}", value.expose_secret())));
+                self.show(&Zeroizing::new(format!("     {}", value.expose_secret())));
             }
         }
         Ok(())

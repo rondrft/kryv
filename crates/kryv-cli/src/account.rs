@@ -102,7 +102,7 @@ impl Context<'_> {
             "Continue in your browser. If it does not open, go to this page{hint}:"
         ));
         self.say("");
-        self.say(&format!("  {url}"));
+        self.show(&format!("  {url}"));
         self.say("");
         // The address is already on the screen.
         let _ = self.terminal.browse(url);
@@ -164,10 +164,10 @@ impl Context<'_> {
         kit: Option<&Path>,
     ) -> Result<()> {
         self.terminal.print("\nYour Secret Key is:\n");
-        self.terminal.print(key.expose_secret());
+        self.terminal.verbatim(key.expose_secret());
         self.terminal.print(
             "\nYou need it, together with your password, to open the vault in another computer. \
-             Without it,\nnobody who gets the copy of the server can even try passwords. It is not \
+             Without it, nobody who gets the copy of the server can even try passwords. It is not \
              shown again.",
         );
         if let Some(kit) = kit {
@@ -246,7 +246,7 @@ impl Context<'_> {
         }
         self.terminal.print(
             "This computer now has the vault of your account. To find the folders of its projects, \
-             use\n`kryv project scan FOLDER`, and then `kryv project link NAME` and `kryv pull` in \
+             use `kryv project scan FOLDER`, and then `kryv project link NAME` and `kryv pull` in \
              each one.",
         );
         Ok(())
@@ -577,7 +577,7 @@ impl Context<'_> {
                     context.kryv.create_recovery_codes(workspace)
                 })?;
                 for code in codes {
-                    self.terminal.print(code.expose_secret());
+                    self.terminal.verbatim(code.expose_secret());
                 }
                 self.say(
                     "Each one signs in once, and they are not shown again. The previous ones stop \
@@ -685,11 +685,11 @@ impl Context<'_> {
                 self.say(&format!("  here it was called {}", conflict.mine.key));
             }
             if values {
-                self.say(&format!(
+                self.show(&format!(
                     "  this computer:  {}",
                     conflict.mine.value.expose_secret()
                 ));
-                self.say(&format!(
+                self.show(&format!(
                     "  other computer: {}",
                     conflict.theirs.value.expose_secret()
                 ));

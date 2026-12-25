@@ -44,6 +44,11 @@ pub(crate) fn open_in_browser(_: &str) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
+pub(crate) fn terminal_width(_: crate::Output) -> Option<usize> {
+    // Shells that know it can export it. Without it, the terminal breaks the lines.
+    std::env::var("COLUMNS").ok()?.parse().ok()
+}
+
 pub(crate) fn leave_ctrl_c_to_children() -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
