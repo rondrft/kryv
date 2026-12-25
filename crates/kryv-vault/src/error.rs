@@ -1,3 +1,7 @@
+use std::io::{self, ErrorKind};
+
+use rusqlite::ErrorCode;
+
 use crate::LockedVault;
 
 /// Result alias for this crate.
@@ -59,10 +63,26 @@ pub enum Error {
     Crypto(#[from] kryv_crypto::Error),
     /// The database failed.
     #[error("database error")]
-    Database(#[from] rusqlite::Error),
+    Database(#[source] rusqlite::Error),
     /// The vault file could not be accessed.
     #[error("cannot access the vault file")]
-    Io(#[from] std::io::Error),
+    Io(#[from] io::Error),
+}
+
+/// The failures of the disk are the same whether SQLite or the standard library finds them.
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        let kind = match error.sqlite_error_code() {
+            Some(ErrorCode::DiskFull) => ErrorKind::StorageFull,
+            // Kryv has read the start of the file before, so if SQLite cannot open it, it is because it cannot write.
+            Some(ErrorCode::ReadOnly | ErrorCode::PermissionDenied | ErrorCode::CannotOpen) => {
+                ErrorKind::PermissionDenied
+            }
+            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => ErrorKind::ResourceBusy,
+            _ => return Self::Database(error),
+        };
+        Self::Io(io::Error::new(kind, error))
+    }
 }
 
 /// A failed unlock. Gives the vault back so the caller can try again.

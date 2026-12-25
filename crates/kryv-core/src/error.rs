@@ -1,3 +1,4 @@
+use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use kryv_inject::Duplicate;
@@ -160,9 +161,16 @@ fn advice(error: &std::io::Error) -> Option<&'static str> {
         return Some("another program is using the file; close it and try again");
     }
     match error.kind() {
-        std::io::ErrorKind::PermissionDenied => Some(
+        ErrorKind::PermissionDenied => Some(
             "the system refused access to the file; if it is read-only, clear that in its \
              properties and try again",
+        ),
+        ErrorKind::ReadOnlyFilesystem => Some("the disk does not allow changes; use another one"),
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => {
+            Some("the disk is full, so nothing was changed; free some space and try again")
+        }
+        ErrorKind::ResourceBusy => Some(
+            "another program is using the vault for too long; close other windows of Kryv and try again",
         ),
         _ => None,
     }

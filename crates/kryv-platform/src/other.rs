@@ -20,6 +20,11 @@ pub(crate) fn is_private(path: &Path) -> io::Result<bool> {
     Ok(metadata.is_file())
 }
 
+/// The systems that are not Windows have no common way to ask.
+pub(crate) fn is_remote(_: &Path) -> bool {
+    false
+}
+
 pub(crate) fn store_secret(_: &str, _: &[u8]) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }

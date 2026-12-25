@@ -68,10 +68,7 @@ impl Kryv {
     /// `PATH`.
     pub fn diagnose(&self, program: &Path, path: Option<&OsStr>) -> Vec<Check> {
         let mut checks = vec![command(program, path), git_program()];
-        checks.push(Check::good(
-            "Data folder",
-            self.home().display().to_string(),
-        ));
+        checks.push(data_folder(self.home(), &synced_folders()));
         match self.exists() {
             Ok(true) => {}
             Ok(false) => {
@@ -169,6 +166,30 @@ impl Kryv {
             ));
         }
         checks
+    }
+}
+
+/// Folders that OneDrive copies to other computers. Others do not say where theirs are.
+fn synced_folders() -> Vec<PathBuf> {
+    ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"]
+        .iter()
+        .filter_map(|name| env::var_os(name))
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+        .collect()
+}
+
+fn data_folder(home: &Path, synced: &[PathBuf]) -> Check {
+    let name = "Data folder";
+    let text = home.display().to_string();
+    let advice = "copies made while Kryv works can damage the vault; use a folder of this computer, and an account or \
+                  `kryv export` to take the vault elsewhere";
+    if kryv_platform::is_remote(home) {
+        Check::problem(name, format!("{text} is in the network"), advice)
+    } else if synced.iter().any(|folder| home.starts_with(folder)) {
+        Check::problem(name, format!("{text} is in a folder of OneDrive"), advice)
+    } else {
+        Check::good(name, text)
     }
 }
 
@@ -303,4 +324,20 @@ fn with_sources(error: &Error) -> String {
         source = error.source();
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn a_vault_that_something_else_copies_is_a_problem() {
+        let synced = [PathBuf::from(r"C:\Users\Ana\OneDrive")];
+        let level = |home: &str| data_folder(Path::new(home), &synced).level;
+        assert_eq!(level(r"C:\Users\Ana\Kryv"), Level::Good);
+        assert_eq!(level(r"C:\Users\Ana\OneDrive\Kryv"), Level::Problem);
+        assert_eq!(level(r"C:\Users\Ana\OneDrive 2\Kryv"), Level::Good);
+        assert_eq!(level(r"\\server\share\Kryv"), Level::Problem);
+    }
 }

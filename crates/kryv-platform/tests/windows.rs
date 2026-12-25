@@ -3,9 +3,10 @@
 
 use std::fs;
 use std::io::{ErrorKind, Write};
+use std::path::Path;
 use std::process::Command;
 
-use kryv_platform::{create_private, delete_secret, load_secret, store_secret};
+use kryv_platform::{create_private, delete_secret, is_remote, load_secret, store_secret};
 
 #[test]
 fn private_files_grant_access_to_the_user_and_the_system_only() {
@@ -34,6 +35,22 @@ fn private_files_grant_access_to_the_user_and_the_system_only() {
     let output = String::from_utf8(output.stdout).unwrap();
     let lines: Vec<_> = output.lines().map(str::trim).collect();
     assert_eq!(lines, ["True", "me", "S-1-5-18"]);
+}
+
+#[test]
+fn network_folders_are_recognized() {
+    for path in [r"\\server\share\x", r"\\?\UNC\server\share"] {
+        assert!(is_remote(Path::new(path)), "{path}");
+    }
+    let here = std::env::temp_dir();
+    for path in [
+        here.as_path(),
+        Path::new(r"C:\"),
+        Path::new("x"),
+        Path::new(""),
+    ] {
+        assert!(!is_remote(path), "{path:?}");
+    }
 }
 
 #[test]

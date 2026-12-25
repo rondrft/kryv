@@ -53,6 +53,11 @@ pub fn is_private(path: &Path) -> io::Result<bool> {
     imp::is_private(path)
 }
 
+/// Whether the path is in a drive of another computer.
+pub fn is_remote(path: &Path) -> bool {
+    imp::is_remote(path)
+}
+
 /// Keeps a secret under `name` until the user logs off. It is never written to disk.
 pub fn store_secret(name: &str, secret: &[u8]) -> io::Result<()> {
     imp::store_secret(name, secret)

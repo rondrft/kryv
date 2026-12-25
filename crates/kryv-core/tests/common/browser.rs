@@ -39,7 +39,8 @@ fn header(answer: &str, name: &str) -> Option<String> {
 fn request(method: &str, url: &str, cookie: &str, body: &str) -> String {
     let rest = url.strip_prefix("http://").expect("not a local address");
     let (host, path) = rest.split_once('/').unwrap();
-    let mut stream = TcpStream::connect(host).unwrap();
+    // Windows takes two seconds to try the other address of `localhost`, where nobody listens.
+    let mut stream = TcpStream::connect(host.replace("localhost", "127.0.0.1")).unwrap();
     write!(
         stream,
         "{method} /{path} HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\nConnection: close\r\n\

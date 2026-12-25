@@ -1716,3 +1716,165 @@ fn a_change_of_key_needs_a_recent_sign_in_and_the_password() {
     two.sync();
     assert_eq!(one.values(), two.values());
 }
+
+/// Keeps the secrets in a file, so that another process of the same test finds them.
+#[derive(Clone)]
+struct FileStore(std::path::PathBuf);
+
+impl FileStore {
+    fn with<T>(&self, run: impl FnOnce(&MemoryStore) -> T) -> T {
+        let saved = fs::read(&self.0).map_or_else(
+            |_| std::collections::HashMap::new(),
+            |bytes| serde_json::from_slice(&bytes).unwrap(),
+        );
+        let store = MemoryStore(Arc::new(Mutex::new(saved)));
+        let result = run(&store);
+        let now = serde_json::to_vec(&*store.0.lock().unwrap()).unwrap();
+        if fs::read(&self.0).ok().as_ref() != Some(&now) {
+            let new = self.0.with_extension("new");
+            fs::write(&new, now).unwrap();
+            fs::rename(new, &self.0).unwrap();
+        }
+        result
+    }
+}
+
+impl kryv_core::SecretStore for FileStore {
+    fn store(&self, name: &str, secret: &[u8]) -> std::io::Result<()> {
+        self.with(|store| store.store(name, secret))
+    }
+    fn load(&self, name: &str) -> std::io::Result<Option<zeroize::Zeroizing<Vec<u8>>>> {
+        self.with(|store| store.load(name))
+    }
+    fn delete(&self, name: &str) -> std::io::Result<()> {
+        self.with(|store| store.delete(name))
+    }
+    fn protect(&self, purpose: &str, secret: &[u8]) -> std::io::Result<Vec<u8>> {
+        self.with(|store| store.protect(purpose, secret))
+    }
+    fn unprotect(
+        &self,
+        purpose: &str,
+        data: &[u8],
+    ) -> std::io::Result<zeroize::Zeroizing<Vec<u8>>> {
+        self.with(|store| store.unprotect(purpose, data))
+    }
+}
+
+impl Pc {
+    /// The computer whose files are in `dir`, in any process.
+    fn of(dir: TempDir) -> Self {
+        let spy = Arc::new(Spy::default());
+        let store = FileStore(dir.path().join("secrets.json"));
+        let kryv = Kryv::new(dir.path().join("home"), Box::new(store)).with_transport(spy.clone());
+        Self {
+            dir,
+            kryv,
+            store: MemoryStore::default(),
+            spy,
+        }
+    }
+}
+
+const CRASH_DIR: &str = "KRYV_CRASH_DIR";
+
+/// Not a test: what the next one starts and ends.
+#[test]
+#[ignore = "needs a server"]
+fn child_that_synchronizes() {
+    let Some(dir) = std::env::var_os(CRASH_DIR) else {
+        return;
+    };
+    // The other process deletes the folder.
+    let link = tempfile::tempdir().unwrap();
+    let mut pc = Pc::of(link);
+    let store = FileStore(Path::new(&dir).join("secrets.json"));
+    pc.kryv = Kryv::new(Path::new(&dir).join("home"), Box::new(store));
+    println!("\nready");
+    for turn in 0.. {
+        for key in 0..30 {
+            pc.set("carrito", &format!("KEY_{key}"), &format!("{turn}"));
+        }
+        pc.sync();
+    }
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn ending_the_process_while_it_synchronizes_loses_and_repeats_nothing() {
+    use std::io::BufRead;
+    let user = new_user();
+    let one = Pc::of(tempfile::tempdir().unwrap());
+    one.kryv.init(&password()).unwrap();
+    one.kryv.unlock(Credential::Password(&password())).unwrap();
+    let env: String = (0..30).map(|key| format!("KEY_{key}=first\n")).collect();
+    one.project("carrito", &env);
+    let secret_key = one.turn_on(&user);
+    one.sync();
+    let two = Pc::new();
+    two.join(&user, &secret_key);
+    two.sync();
+    for round in 0..12 {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "child_that_synchronizes",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(CRASH_DIR, one.dir.path())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = std::io::BufReader::new(child.stdout.take().unwrap());
+        assert!(output.lines().any(|line| line.unwrap() == "ready"));
+        std::thread::sleep(std::time::Duration::from_millis(150 + round * 47));
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        let before = one.values();
+        one.open().verify().unwrap();
+        assert_eq!(one.sync().conflicts, 0);
+        assert_eq!(
+            one.values(),
+            before,
+            "the synchronization changed something"
+        );
+        assert_eq!(two.sync().conflicts, 0);
+        assert_eq!(two.values(), before);
+        assert_eq!(one.sync(), SyncReport::default());
+    }
+    assert!(!one.values().contains(&"carrito KEY_0=first".to_owned()));
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn a_large_vault_synchronizes_in_seconds() {
+    let time = |what: &str, run: &mut dyn FnMut()| {
+        let start = std::time::Instant::now();
+        run();
+        println!("{what}: {} ms", start.elapsed().as_millis());
+        assert!(start.elapsed().as_secs() < 60, "{what}");
+    };
+    let user = new_user();
+    let (one, _) = Pc::with_vault();
+    let env: String = (0..5000)
+        .map(|key| format!("KEY_{key}=fake-{key}\n"))
+        .collect();
+    one.project("large", &env);
+    let mut secret_key = None;
+    time("turn on, 5000 variables", &mut || {
+        secret_key = Some(one.turn_on(&user))
+    });
+    time("send 5000 variables", &mut || drop(one.sync()));
+    let two = Pc::new();
+    time("join", &mut || {
+        two.join(&user, secret_key.as_ref().unwrap())
+    });
+    time("receive 5000 variables", &mut || drop(two.sync()));
+    assert_eq!(two.open().summaries().unwrap()[0].variables, 5000);
+    one.set("large", "KEY_7", "changed");
+    time("send one change", &mut || drop(one.sync()));
+    time("receive one change", &mut || drop(two.sync()));
+    time("nothing to do", &mut || drop(two.sync()));
+}
