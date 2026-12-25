@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 
 import { embedded } from "./nsis.mjs";
-import { certificate, isMicrosoft, problem, signArguments } from "./sign.mjs";
+import { certificate, isWebviewInstaller, problem, signArguments } from "./sign.mjs";
 
 const THUMBPRINT = "0123456789ABCDEF0123456789ABCDEF01234567";
 const here = fileURLToPath(import.meta.url);
@@ -69,11 +69,17 @@ test("finds the programs in the data of an installer", () => {
   expect(embedded(data).map(({ name, bytes }) => [name, bytes.length])).toEqual([["program", 300], ["library", 300]]);
 });
 
-test("only takes a program of Microsoft with a valid signature", () => {
-  const subject = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US";
-  expect(isMicrosoft({ status: "Valid", subject })).toBe(true);
-  expect(isMicrosoft({ status: "HashMismatch", subject })).toBe(false);
-  expect(isMicrosoft({ status: "UnknownError", subject })).toBe(false);
-  expect(isMicrosoft({ status: "Valid", subject: "CN=O=Microsoft Corporation Tools, O=Somebody" })).toBe(false);
-  expect(isMicrosoft({ status: "NotSigned", subject: null })).toBe(false);
+test("only takes the installer of WebView2, with a valid signature of Microsoft", () => {
+  const good = {
+    status: "Valid",
+    subject: "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    original: "MicrosoftEdgeUpdateSetup.exe",
+  };
+  expect(isWebviewInstaller(good)).toBe(true);
+  expect(isWebviewInstaller({ ...good, status: "HashMismatch" })).toBe(false);
+  expect(isWebviewInstaller({ ...good, status: "UnknownError" })).toBe(false);
+  expect(isWebviewInstaller({ ...good, subject: "CN=O=Microsoft Corporation Tools, O=Somebody" })).toBe(false);
+  expect(isWebviewInstaller({ ...good, original: "signtool.exe" })).toBe(false);
+  expect(isWebviewInstaller({ ...good, original: null })).toBe(false);
+  expect(isWebviewInstaller({ status: "NotSigned", subject: null, original: null })).toBe(false);
 });
