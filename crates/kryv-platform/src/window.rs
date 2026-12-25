@@ -10,7 +10,8 @@ use windows_sys::Win32::Graphics::Dwm::{
 use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, HCBT_ACTIVATE, HHOOK, SetWindowsHookExW, UnhookWindowsHookEx, WH_CBT,
+    CallNextHookEx, GUI_INMOVESIZE, GUITHREADINFO, GetGUIThreadInfo, HCBT_ACTIVATE, HHOOK,
+    IsIconic, IsZoomed, SetWindowsHookExW, UnhookWindowsHookEx, WH_CBT,
 };
 
 struct Pending {
@@ -49,6 +50,48 @@ unsafe extern "system" fn on_event(code: i32, window: WPARAM, details: LPARAM) -
     }
     // SAFETY: passes on the arguments of the system unchanged.
     unsafe { CallNextHookEx(ptr::null_mut(), code, window, details) }
+}
+
+/// How the window takes the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowShape {
+    /// With the size and the place that the user gave it.
+    Normal,
+    /// Over the whole monitor.
+    Maximized,
+    /// Only in the taskbar.
+    Minimized,
+}
+
+/// Asks the system for the shape of the window. What the libraries remember is late while it
+/// changes.
+pub fn window_shape(window: WindowHandle<'_>) -> Option<WindowShape> {
+    let RawWindowHandle::Win32(window) = window.as_raw() else {
+        return None;
+    };
+    let window = window.hwnd.get() as HWND;
+    // SAFETY: the window is borrowed, so it is open, and the call only reads its state.
+    let is_minimized = unsafe { IsIconic(window) } != 0;
+    // SAFETY: as above.
+    let is_maximized = unsafe { IsZoomed(window) } != 0;
+    Some(match (is_minimized, is_maximized) {
+        (true, _) => WindowShape::Minimized,
+        (_, true) => WindowShape::Maximized,
+        _ => WindowShape::Normal,
+    })
+}
+
+/// Whether the user is moving or resizing a window of this thread.
+pub fn is_being_moved() -> bool {
+    // SAFETY: takes no arguments and cannot fail.
+    let thread = unsafe { GetCurrentThreadId() };
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the structure has its size and outlives the call.
+    let is_known = unsafe { GetGUIThreadInfo(thread, &mut info) } != 0;
+    is_known && info.flags & GUI_INMOVESIZE != 0
 }
 
 /// Lets the system material show wherever the window paints nothing.

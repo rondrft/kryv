@@ -35,7 +35,7 @@ pub use registry::watch_user_key;
 #[cfg(all(windows, feature = "window"))]
 pub use signal::{Signal, send_signal};
 #[cfg(all(windows, feature = "window"))]
-pub use window::{before_first_window, show_through};
+pub use window::{WindowShape, before_first_window, is_being_moved, show_through, window_shape};
 
 /// Creates a file that only the current user and the system can open. Fails if it exists.
 pub fn create_private(path: &Path) -> io::Result<File> {
