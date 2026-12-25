@@ -365,8 +365,13 @@ struct Remote {
     id: [u8; 16],
     project: ProjectId,
     server_rev: u64,
+    /// Revision that it had under the previous vault key, if it has not changed since then.
+    previous_rev: Option<u64>,
     contents: Contents,
 }
+
+/// Revisions that this vault had seen under the previous vault key.
+pub(crate) type Seen = HashMap<(Kind, [u8; 16]), u64>;
 
 /// A record of this vault and its revision.
 pub(crate) struct Local {
@@ -885,7 +890,7 @@ impl Vault {
                 }
                 continue;
             }
-            if !group.add(&Local { rev, ..local }, base, &contents)? {
+            if !group.add(&Local { rev, ..local }, base, None, &contents)? {
                 break;
             }
         }
@@ -1048,7 +1053,13 @@ impl<'a> Group<'a> {
     }
 
     /// Adds a record. Returns whether there was room.
-    pub(crate) fn add(&mut self, local: &Local, base: u64, contents: &Contents) -> Result<bool> {
+    pub(crate) fn add(
+        &mut self,
+        local: &Local,
+        base: u64,
+        previous_rev: Option<u64>,
+        contents: &Contents,
+    ) -> Result<bool> {
         let mut entry = Entry {
             id: self.public(local.kind, &local.id),
             project: self.public(Kind::Project, local.project.as_bytes()),
@@ -1060,7 +1071,7 @@ impl<'a> Group<'a> {
             },
             hash: [0; 32],
         };
-        let plain = pad(local, contents)?;
+        let plain = pad(local, previous_rev, contents)?;
         let payload = self
             .sync
             .records()
@@ -1223,13 +1234,25 @@ fn name(conn: &Connection, keys: &Keys, kind: Kind, contents: &Contents) -> Resu
 /// Everything in the plaintext of a record except its body and its padding.
 const FIXED: usize = 1 + (5 + 1) + (5 + 16) * 3 + (5 + 8) + 5 + 5;
 
+/// What the revision under the previous vault key adds to it.
+pub(crate) const PREVIOUS_REV: usize = 5 + 8;
+
 pub(crate) fn fits(contents: &Contents) -> bool {
-    const OVERHEAD: usize = 40;
-    (FIXED + contents.body.len()).next_multiple_of(BLOCK) + OVERHEAD <= MAX_RECORD
+    fits_with(contents, 0)
 }
 
-fn pad(local: &Local, contents: &Contents) -> Result<Zeroizing<Vec<u8>>> {
-    let size = FIXED + contents.body.len();
+pub(crate) fn fits_with(contents: &Contents, more: usize) -> bool {
+    const OVERHEAD: usize = 40;
+    (FIXED + more + contents.body.len()).next_multiple_of(BLOCK) + OVERHEAD <= MAX_RECORD
+}
+
+fn pad(
+    local: &Local,
+    previous_rev: Option<u64>,
+    contents: &Contents,
+) -> Result<Zeroizing<Vec<u8>>> {
+    let previous_rev = previous_rev.map(u64::to_le_bytes);
+    let size = FIXED + previous_rev.map_or(0, |_| PREVIOUS_REV) + contents.body.len();
     let padding = vec![0; size.next_multiple_of(BLOCK) - size];
     // The only kind without a parent, which would otherwise be shorter than the rest.
     let parent = contents.parent.unwrap_or(local.id);
@@ -1241,6 +1264,7 @@ fn pad(local: &Local, contents: &Contents) -> Result<Zeroizing<Vec<u8>>> {
         Some(&contents.updated_at.to_le_bytes()),
         Some(&contents.body),
         Some(&padding),
+        previous_rev.as_ref().map(<[u8; 8]>::as_slice),
     ])
     .map_err(|_| kryv_crypto::Error::Encrypt.into())
 }
@@ -1327,7 +1351,7 @@ impl Vault {
         if account.head != incoming.start || account.id != incoming.account {
             return Err(Error::ChangedMeanwhile);
         }
-        let received = store(&tx, keys, account, incoming)?;
+        let received = store(&tx, keys, account, incoming, Seen::new())?;
         tx.commit()?;
         Ok(received)
     }
@@ -1387,6 +1411,7 @@ pub(crate) fn store(
     keys: &Keys,
     mut account: Account,
     incoming: Incoming,
+    seen: Seen,
 ) -> Result<Received> {
     let sync = &incoming.sync;
     let mut remotes = Vec::with_capacity(incoming.records.len());
@@ -1409,6 +1434,7 @@ pub(crate) fn store(
         tx,
         keys,
         states: load_states(tx, keys)?,
+        seen,
         excluded: account.excluded.iter().copied().collect(),
         files: HashSet::new(),
         projects: HashSet::new(),
@@ -1480,7 +1506,16 @@ fn open(sync: &SyncKeys, account: &[u8; 16], entry: &Entry, payload: &[u8]) -> R
 }
 
 fn read_record(plain: &[u8], entry: &Entry) -> Result<Remote, Malformed> {
-    let [kind, id, project, parent, updated_at, body, padding] = codec::decode(plain)?;
+    let [
+        kind,
+        id,
+        project,
+        parent,
+        updated_at,
+        body,
+        padding,
+        previous_rev,
+    ] = codec::decode(plain)?;
     let kind = Kind::from_byte(codec::byte(kind)?).ok_or(Malformed)?;
     let id = array(id)?;
     let project = array(project)?;
@@ -1501,6 +1536,9 @@ fn read_record(plain: &[u8], entry: &Entry) -> Result<Remote, Malformed> {
         id,
         project: ProjectId::from_bytes(project),
         server_rev: entry.rev,
+        previous_rev: previous_rev
+            .map(|rev| Ok(u64::from_le_bytes(array(Some(rev))?)))
+            .transpose()?,
         contents: Contents {
             parent: (kind != Kind::Project).then_some(parent),
             updated_at: i64::from_le_bytes(array(updated_at)?),
@@ -1515,6 +1553,7 @@ struct Merge<'a> {
     tx: &'a Connection,
     keys: &'a Keys,
     states: States,
+    seen: Seen,
     excluded: HashSet<ProjectId>,
     /// Env files whose variables changed.
     files: HashSet<EnvFileId>,
@@ -1670,6 +1709,16 @@ impl Merge<'_> {
         let is_changed = state.is_none_or(|state| state.synced_rev != rev);
         let is_same =
             local.is_deleted == remote.contents.is_deleted && *local.body == *remote.contents.body;
+        let seen = self.seen.get(&(remote.kind, remote.id));
+        if let Some(state) = state
+            && is_changed
+            && remote.previous_rev.is_some()
+            && remote.previous_rev.as_ref() == seen
+        {
+            // Only the key changed there, so the change of this device goes on top.
+            next.synced_rev = state.synced_rev;
+            return self.set_state(next);
+        }
         next.synced_rev = rev;
         if is_same || remote.kind == Kind::Version {
             return self.set_state(next);

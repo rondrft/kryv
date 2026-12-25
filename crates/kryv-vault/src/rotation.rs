@@ -25,8 +25,8 @@ use crate::repo::audit::{AuditAction, AuditObject};
 use crate::repo::{self, Contents, audit};
 use crate::seal::{Keys, now_ms};
 use crate::sync::{
-    self, Batch, Group, Incoming, Kind, Local, Received, STATE, State, States, read_state,
-    write_state,
+    self, Batch, Group, Incoming, Kind, Local, PREVIOUS_REV, Received, STATE, Seen, State, States,
+    fits_with, read_state, write_state,
 };
 use crate::vault::{Header, OldKey, UNLOCK_TARGET, reject_empty};
 use crate::{Distrust, Error, ProjectId, Result, Vault};
@@ -73,6 +73,7 @@ pub struct Upload {
     seq: u64,
     head: [u8; 32],
     remaining: VecDeque<Local>,
+    states: States,
     /// Records that do not fit, with what is inside them.
     absent: HashSet<[u8; 16]>,
     sent: Vec<State>,
@@ -242,6 +243,7 @@ impl Vault {
             seq: 0,
             head: [0; 32],
             remaining,
+            states,
             absent: HashSet::new(),
             sent: Vec::new(),
         })
@@ -266,7 +268,12 @@ impl Vault {
                 upload.remaining.pop_front();
                 continue;
             }
-            if !group.add(&Local { rev, ..*local }, 0, &contents)? {
+            // For a device that has a change of its own to know that nobody else changed it.
+            let state = upload.states.get(&(local.kind, local.id));
+            let previous_rev = state
+                .filter(|it| it.synced_rev == rev && fits_with(&contents, PREVIOUS_REV))
+                .map(|it| it.server_rev);
+            if !group.add(&Local { rev, ..*local }, 0, previous_rev, &contents)? {
                 break;
             }
             upload.remaining.pop_front();
@@ -391,7 +398,13 @@ impl Vault {
             return Err(Distrust::Rollback.into());
         }
         let is_own = adoption.sent.is_some();
-        let (states, gone) = carry_over(sync::load_states(&tx, old)?, adoption.sent, &incoming);
+        let states = sync::load_states(&tx, old)?;
+        // The numbers of an earlier key mean something else.
+        let seen: Seen = match account.generation + 1 == generation {
+            true => states.iter().map(|(at, it)| (*at, it.server_rev)).collect(),
+            false => Seen::new(),
+        };
+        let (states, gone) = carry_over(states, adoption.sent, &incoming);
         if !is_own {
             // Whoever changed the key had everything that the server had, so what is missing is what
             // somebody stopped synchronizing. Sending it again would be against that.
@@ -422,7 +435,7 @@ impl Vault {
         account.is_password_elsewhere = false;
         account.is_key_changed = false;
         account.is_rotation_due = false;
-        let received = sync::store(&tx, &next, account, incoming)?;
+        let received = sync::store(&tx, &next, account, incoming, seen)?;
         audit::record(&tx, &next, AuditAction::KeyChanged, AuditObject::Vault)?;
         // The previous key is about to disappear, so this is the last moment to notice a mistake.
         repo::verify(&tx, &next)?;

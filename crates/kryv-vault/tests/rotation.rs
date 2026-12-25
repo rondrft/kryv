@@ -220,6 +220,8 @@ fn what_changed_in_the_meantime_is_neither_lost_nor_a_conflict() {
     let mut server = Server::default();
     let (_, file) = one.project("Carrito");
     let id = one.add(file, "KEY", "before");
+    let kept = one.add(file, "OTHER", "before");
+    let removed = one.add(file, "REMOVED", "before");
     one.sync(&mut server);
     two.sync(&mut server);
     let secrets = one
@@ -231,6 +233,9 @@ fn what_changed_in_the_meantime_is_neither_lost_nor_a_conflict() {
     one.set(id, "KEY", "while it was being sent");
     one.add(file, "ANOTHER", "one");
     assert!(server.swap(staged, &swap));
+    two.set(kept, "OTHER", "there");
+    let gone = two.vault.variables().get(removed).unwrap();
+    two.vault.variables().delete(removed, gone.rev).unwrap();
     let added = two.project("Only there").1;
     two.add(added, "THEIRS", "two");
     let adoption = one.vault.adopt_own().unwrap();
@@ -243,6 +248,7 @@ fn what_changed_in_the_meantime_is_neither_lost_nor_a_conflict() {
     let expected = [
         "Carrito .env ANOTHER=one",
         "Carrito .env KEY=while it was being sent",
+        "Carrito .env OTHER=there",
         "Only there .env THEIRS=two",
     ];
     assert_eq!(one.content(), expected);
