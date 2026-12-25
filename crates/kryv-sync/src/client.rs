@@ -7,12 +7,12 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
 
 use crate::wire::{
-    self, Codes, Devices, Failure, Id, NewKeys, NewName, PageToOpen, Passkeys, Session, Version,
-    encode,
+    self, Codes, Devices, Failure, Id, NewName, PageToOpen, Passkeys, PutKeys, Session, Start,
+    Started, Version, encode,
 };
 use crate::{
-    AccountInfo, Device, Error, Head, Page, Passkey, Push, Request, Response, Result, Server,
-    StoredKeys, Transport,
+    AccountInfo, Commit, Committed, Device, Error, Head, Page, Passkey, Push, Request, Response,
+    Result, Server, StoredKeys, Transport,
 };
 
 /// Everything but a page of changes is small.
@@ -170,16 +170,21 @@ impl Client {
 
     /// Returns the wrapped keys, if there are any.
     pub fn keys(&self) -> Result<Option<StoredKeys>> {
-        match self.get("/v1/keys", SMALL) {
+        match self.get::<StoredKeys>("/v1/keys", SMALL) {
             Err(Error::NotFound) => Ok(None),
-            Ok(StoredKeys { version: 0, .. }) => Err(Error::BadAnswer),
+            Ok(keys) if keys.version == 0 || keys.generation == 0 => Err(Error::BadAnswer),
             result => result.map(Some),
         }
     }
 
-    /// Replaces the wrapped keys if their version is still `base`, and returns the new version.
-    pub fn put_keys(&self, base: u64, contents: &[u8]) -> Result<u64> {
-        let body = json(&NewKeys { base, contents })?;
+    /// Replaces the wrapped keys if their version is still `base` and they are of the vault key that the
+    /// account uses, and returns the new version.
+    pub fn put_keys(&self, base: u64, generation: u64, contents: &[u8]) -> Result<u64> {
+        let body = json(&PutKeys {
+            base,
+            generation,
+            contents,
+        })?;
         let answer = self.call("PUT", "/v1/keys", body, SMALL, &self.tokens.access)?;
         let version = wire::read::<Version>(&answer)?.version;
         if version <= base {
@@ -190,19 +195,40 @@ impl Client {
 
     /// Sends a group of changes, which has to be on top of the last one.
     pub fn push(&self, push: &Push) -> Result<Head> {
-        let answer = self.call(
-            "POST",
-            "/v1/sync/push",
-            json(push)?,
-            SMALL,
-            &self.tokens.access,
-        )?;
-        wire::read(&answer)
+        self.post("/v1/sync/push", push)
     }
 
     /// Returns what comes after a link.
-    pub fn pull(&self, after: u64) -> Result<Page> {
-        self.get(&format!("/v1/sync/pull?after={after}"), LARGE)
+    pub fn pull(&self, generation: u64, after: u64) -> Result<Page> {
+        let path = format!("/v1/sync/pull?generation={generation}&after={after}");
+        self.get(&path, LARGE)
+    }
+
+    /// Starts changing the vault key, and returns the id of the change. What an earlier one had sent is
+    /// forgotten. Needs a recent sign-in.
+    pub fn start_rotation(&self, generation: u64) -> Result<[u8; 16]> {
+        let started: Started = self.post("/v1/sync/rotation", &Start { generation })?;
+        match started.generation == generation.saturating_add(1) {
+            true => Ok(started.rotation),
+            false => Err(Error::BadAnswer),
+        }
+    }
+
+    /// Sends a group under the new key, which nobody sees until the change ends.
+    pub fn push_rotation(&self, rotation: &[u8; 16], push: &Push) -> Result<Head> {
+        self.post(
+            &format!("/v1/sync/rotation/{}/push", encode(rotation)),
+            push,
+        )
+    }
+
+    /// Changes everything at once.
+    pub fn commit_rotation(&self, commit: &Commit) -> Result<Committed> {
+        self.post("/v1/sync/rotation/commit", commit)
+    }
+
+    fn post<T: DeserializeOwned>(&self, path: &str, body: &impl serde::Serialize) -> Result<T> {
+        wire::read(&self.call("POST", path, json(body)?, SMALL, &self.tokens.access)?)
     }
 
     fn get<T: DeserializeOwned>(&self, path: &str, most: usize) -> Result<T> {

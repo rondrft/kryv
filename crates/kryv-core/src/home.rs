@@ -184,7 +184,11 @@ impl Kryv {
         Ok(old_key)
     }
 
-    fn start_session(&self, vault: &Vault) -> Result<()> {
+    pub(crate) fn has_session(&self) -> Result<bool> {
+        Ok(self.home.join(SESSION_FILE).try_exists()?)
+    }
+
+    pub(crate) fn start_session(&self, vault: &Vault) -> Result<()> {
         let key = SessionKey::generate()?;
         let sealed = vault.seal_session(&key, self.session)?;
         // Key first: a session without its key is useless, and the opposite order could leave

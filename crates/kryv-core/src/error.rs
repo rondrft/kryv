@@ -108,6 +108,9 @@ pub enum Error {
     /// The server says that the account has no Secret Key, and the user did not say so.
     #[error("the server says that this account has no Secret Key")]
     UnexpectedlyNoSecretKey,
+    /// The server does not have another vault key.
+    #[error("the vault key of the account has not changed")]
+    KeyNotChanged,
     /// The password would have to hold on its own.
     #[error("this password is not strong enough to protect the account without a Secret Key")]
     NeedsSecretKey,

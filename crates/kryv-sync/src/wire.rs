@@ -251,16 +251,66 @@ pub(crate) struct Devices {
 pub struct StoredKeys {
     /// Counts the times that they have changed.
     pub version: u64,
+    /// Counts the vault keys that the account has had.
+    pub generation: u64,
     /// The keys, which only their owner can open.
     #[serde(deserialize_with = "bytes::deserialize")]
     pub contents: Vec<u8>,
 }
 
 #[derive(Serialize)]
-pub(crate) struct NewKeys<'a> {
+pub(crate) struct PutKeys<'a> {
     pub(crate) base: u64,
+    pub(crate) generation: u64,
     #[serde(serialize_with = "bytes::serialize")]
     pub(crate) contents: &'a [u8],
+}
+
+/// The wrapped keys that end a change of the vault key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NewKeys {
+    /// Version that they replace.
+    pub base: u64,
+    /// The keys.
+    #[serde(serialize_with = "bytes::serialize")]
+    pub contents: Vec<u8>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Start {
+    pub(crate) generation: u64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Started {
+    #[serde(deserialize_with = "bytes::deserialize")]
+    pub(crate) rotation: [u8; 16],
+    pub(crate) generation: u64,
+}
+
+/// The end of a change of the vault key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Commit {
+    /// The change.
+    #[serde(serialize_with = "bytes::serialize")]
+    pub rotation: [u8; 16],
+    /// End of the chain that the new one takes the place of.
+    #[serde(serialize_with = "bytes::serialize")]
+    pub replaced: [u8; 32],
+    /// End of the new one.
+    #[serde(serialize_with = "bytes::serialize")]
+    pub head: [u8; 32],
+    /// The new keys.
+    pub keys: NewKeys,
+}
+
+/// What a change of the vault key left in the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct Committed {
+    /// Counts the vault keys that the account has had.
+    pub generation: u64,
+    /// Version of the wrapped keys.
+    pub version: u64,
 }
 
 #[derive(Deserialize)]
@@ -271,6 +321,8 @@ pub(crate) struct Version {
 /// A group of changes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Push {
+    /// Which vault key of the account encrypts it.
+    pub generation: u64,
     /// Hash of the link that this one follows.
     #[serde(serialize_with = "bytes::serialize")]
     pub previous: [u8; 32],
@@ -386,6 +438,7 @@ impl Failure {
             (403, "sign_in_again", _) => Error::SignInAgain,
             (404, ..) => Error::NotFound,
             (409, "last_way_in", _) => Error::LastWayIn,
+            (409, "rotated", _) => Error::Rotated,
             (409, "conflict" | "chain", _) => Error::Conflict,
             (400, "code", _) | (409, "device_key", _) => Error::NotSignedIn,
             (429, ..) => Error::SlowDown(self.seconds.clamp(1, 3600)),
@@ -407,6 +460,8 @@ pub fn fuzz_answer(bytes: &[u8]) {
     let _ = read::<Session>(bytes);
     let _ = read::<StoredKeys>(bytes);
     let _ = read::<Head>(bytes);
+    let _ = read::<Started>(bytes);
+    let _ = read::<Committed>(bytes);
     let _ = read::<Passkeys>(bytes);
     let _ = read::<Codes>(bytes);
     if let Ok(account) = read::<AccountInfo>(bytes) {

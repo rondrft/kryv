@@ -5,7 +5,7 @@ use std::fs::File;
 use std::path::PathBuf;
 
 use kryv_crypto::{DeviceKey, RecoveryKey, SecretKey, ServerKeys};
-use kryv_sync::{AccountInfo, Cancel, Login, Provider, Server, SignedIn};
+use kryv_sync::{AccountInfo, Cancel, Login, Provider, Server, SignedIn, StoredKeys};
 use kryv_vault::{Account, Distrust, LockedVault, PendingKeys, Session, Vault};
 use secrecy::SecretString;
 
@@ -28,8 +28,28 @@ pub struct Access {
     server: Server,
     signed_in: Option<SignedIn>,
     info: AccountInfo,
-    keys: Option<(u64, ServerKeys)>,
+    keys: Option<StoredCopy>,
     is_new_device: bool,
+    /// Whether another device left its place to this one. It still has the vault key.
+    has_removed: bool,
+}
+
+/// The vault key as the server has it.
+#[derive(Debug)]
+struct StoredCopy {
+    version: u64,
+    generation: u64,
+    keys: ServerKeys,
+}
+
+impl StoredCopy {
+    fn read(stored: &StoredKeys) -> Result<Self> {
+        Ok(Self {
+            version: stored.version,
+            generation: stored.generation,
+            keys: read_keys(stored)?,
+        })
+    }
 }
 
 /// What to do after signing in.
@@ -141,6 +161,7 @@ impl SignIn {
             signed_in: Some(signed_in),
             keys: None,
             is_new_device,
+            has_removed: replace.is_some(),
         };
         let account = access.signed_in()?.account;
         if access.info.id != account {
@@ -152,9 +173,7 @@ impl SignIn {
             return Err(Error::OtherAccount);
         }
         let stored = access.signed_in()?.client.keys()?;
-        access.keys = stored
-            .map(|stored| Ok::<_, Error>((stored.version, read_keys(&stored)?)))
-            .transpose()?;
+        access.keys = stored.as_ref().map(StoredCopy::read).transpose()?;
         Ok(access)
     }
 }
@@ -202,6 +221,9 @@ impl Access {
             keys_version,
             is_key_unsaved: false,
             is_password_elsewhere: false,
+            generation: self.keys.as_ref().map_or(1, |copy| copy.generation),
+            is_key_changed: false,
+            is_rotation_due: self.has_removed,
             pending_keys: None,
             seq: 0,
             head: [0; 32],
@@ -277,7 +299,7 @@ impl Kryv {
         let is_waiting = known.is_some_and(|account| {
             account.seq == 0 && account.keys_version == 0 && account.pending_keys.is_some()
         });
-        let Some((_, keys)) = &access.keys else {
+        let Some(StoredCopy { keys, .. }) = &access.keys else {
             return match vault {
                 Some(_) if is_waiting => Ok(NextStep::Reconnect),
                 // It had the vault. Starting again would forget what this computer has seen, which is
@@ -310,7 +332,9 @@ impl Kryv {
         let session = access.session(self)?;
         let limits = limits(&access.info);
         let login = access.info.login.clone();
+        let has_removed = access.has_removed;
         workspace.vault.update_sync_account(|account| {
+            account.is_rotation_due |= has_removed;
             account.session = Some(session);
             account.limits = Some(limits);
             account.login = login;
@@ -347,7 +371,7 @@ impl Kryv {
         account.pending_keys = Some(pending.clone());
         let previous = workspace.vault.set_sync_account(&account)?;
         let client = &access.signed_in()?.client;
-        let put = match client.put_keys(0, &pending.contents) {
+        let put = match client.put_keys(0, 1, &pending.contents) {
             Ok(version) => Ok(Put::Done(version)),
             Err(error) => Put::after(
                 error.into(),
@@ -391,8 +415,8 @@ impl Kryv {
         replace: bool,
     ) -> Result<Arrival> {
         let id = access.info.id;
-        let (version, keys) = access.keys.as_ref().ok_or(Error::EmptyAccount)?;
-        let version = *version;
+        let copy = access.keys.as_ref().ok_or(Error::EmptyAccount)?;
+        let (version, keys) = (copy.version, &copy.keys);
         if let AccountProof::Password {
             is_without_secret_key: false,
             ..
@@ -519,13 +543,14 @@ impl Kryv {
                 let secret_key = SecretKey::generate()?;
                 let id = access.info.id;
                 let keys = vault.server_keys(new_password, Some(&secret_key), &id)?;
+                let generation = access.keys.as_ref().map_or(1, |copy| copy.generation);
                 let client = &access.signed_in()?.client;
                 let pending = PendingKeys {
                     contents: keys.to_bytes(),
                     secret_key: Some(secret_key.to_display()),
                     replaced: Vec::new(),
                 };
-                let put = match client.put_keys(version, &pending.contents) {
+                let put = match client.put_keys(version, generation, &pending.contents) {
                     Ok(version) => Ok(Put::Done(version)),
                     Err(error) => {
                         let stored = client.keys().map_err(Error::from);
@@ -540,12 +565,16 @@ impl Kryv {
                     Err(error) => {
                         // To try again on top of what there is now.
                         if let Ok(Some(stored)) = client.keys() {
-                            access.keys = Some((stored.version, read_keys(&stored)?));
+                            access.keys = Some(StoredCopy::read(&stored)?);
                         }
                         return Err(error);
                     }
                 };
-                access.keys = Some((version, keys));
+                access.keys = Some(StoredCopy {
+                    version,
+                    generation,
+                    keys,
+                });
                 (Some(secret_key.to_display()), version, true, pending)
             }
         };

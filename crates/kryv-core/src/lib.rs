@@ -15,6 +15,7 @@ mod leaks;
 mod panics;
 mod plan;
 mod projects;
+mod rotation;
 mod sign_in;
 mod sync;
 mod text;
@@ -48,13 +49,14 @@ pub use kryv_sync::{
     Response, Result as SyncResult, Transport,
 };
 pub use kryv_vault::{
-    Delivery, Distrust, EnvFileId, Error as VaultError, MalformedId, OldKey, Project, ProjectId,
-    VariableId, VersionId,
+    Delivery, Distrust, EnvFileId, Error as VaultError, MalformedId, NewSecrets, OldKey, Project,
+    ProjectId, VariableId, VersionId,
 };
 pub use leaks::{Leak, LeakReport, LeakSearch};
 pub use panics::hide_panic_messages;
 pub use plan::{Entitlements, Limit, Plan};
 pub use projects::{Candidates, Found};
+pub use rotation::KeyChange;
 pub use sign_in::{Access, AccountProof, Arrival, Joined, NextStep, SignIn};
 pub use sync::{Drift, FilePlan, FileState, PullReport, Pulled, PushPlan, Review};
 pub use text::display_text;

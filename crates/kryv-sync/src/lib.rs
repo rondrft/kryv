@@ -23,5 +23,6 @@ pub use transport::{HttpTransport, Request, Response, Transport};
 #[cfg(fuzzing)]
 pub use wire::fuzz_answer;
 pub use wire::{
-    AccountInfo, Change, Device, Head, Limits, Link, Page, Passkey, Push, Record, StoredKeys, Usage,
+    AccountInfo, Change, Commit, Committed, Device, Head, Limits, Link, NewKeys, Page, Passkey,
+    Push, Record, StoredKeys, Usage,
 };

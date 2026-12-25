@@ -11,13 +11,15 @@ use std::time::{Duration, Instant};
 use kryv_crypto::{DeviceKey, SecretKey, ServerKeys};
 use kryv_sync::{AccountInfo, Client, Passkey, Server, StoredKeys, Tokens, Transport};
 use kryv_vault::{
-    Account, Batch, PendingKeys, ProjectId, Session, SyncConflict, VariableData, VariableId,
+    Account, Batch, PendingKeys, ProjectId, Received, Session, SyncConflict, VariableData,
+    VariableId,
 };
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::home::{SESSION_FILE, now_ms};
 use crate::{
-    Credential, Entitlements, Error, Kryv, Limit, Plan, Result, Workspace, password_strength,
+    Credential, Entitlements, Error, KeyChange, Kryv, Limit, Plan, Result, Workspace,
+    password_strength,
 };
 
 /// How the user can sign in to the account.
@@ -40,7 +42,7 @@ const LOCK_PATIENCE: Duration = Duration::from_secs(30);
 /// Access tokens are renewed when they are about to end, in milliseconds.
 const RENEW_BEFORE: i64 = 30_000;
 /// Other devices can keep sending changes, but not forever.
-const MAX_ATTEMPTS: usize = 5;
+pub(crate) const MAX_ATTEMPTS: usize = 5;
 /// Passwords that hold on their own, without a Secret Key.
 pub(crate) const STRONG_ALONE: u8 = 4;
 
@@ -65,6 +67,13 @@ pub struct AccountStatus {
     /// Whether another computer changed the password of the account first, so the one of here may not
     /// be the one of the account.
     pub is_password_elsewhere: bool,
+    /// Whether another computer changed the vault key, so this one needs the password and the new Secret Key
+    /// to go on synchronizing.
+    pub is_key_changed: bool,
+    /// Whether a computer was removed and could still read what the server has and will have.
+    pub is_rotation_due: bool,
+    /// A change of the vault key that started here and has not ended.
+    pub key_change: Option<KeyChange>,
     /// When the last synchronization ended, in Unix milliseconds.
     pub last_sync: Option<i64>,
     /// When something last changed in any device, and whether it was this one.
@@ -116,6 +125,26 @@ pub struct SyncReport {
     pub is_full: bool,
     /// Another computer changed the password of the account before this one could.
     pub is_password_elsewhere: bool,
+}
+
+impl SyncReport {
+    pub(crate) fn receive(&mut self, received: Received) {
+        self.received += received.changed;
+        self.conflicts += received.conflicts;
+        self.replaced += received.replaced;
+        self.not_restored.extend(received.not_restored);
+    }
+
+    pub(crate) fn add(&mut self, other: Self) {
+        self.received += other.received;
+        self.sent += other.sent;
+        self.conflicts += other.conflicts;
+        self.replaced += other.replaced;
+        self.not_restored.extend(other.not_restored);
+        self.left_out = other.left_out;
+        self.is_full |= other.is_full;
+        self.is_password_elsewhere |= other.is_password_elsewhere;
+    }
 }
 
 /// A variable that this computer and another one changed at the same time.
@@ -191,7 +220,7 @@ impl Put {
 /// The connection of this computer to its account, for one operation. No other program of this
 /// computer uses the account in the meantime.
 pub(crate) struct Online<'a> {
-    workspace: &'a mut Workspace,
+    pub(crate) workspace: &'a mut Workspace,
     pub(crate) client: Client,
     pub(crate) account: Account,
     session: PathBuf,
@@ -239,7 +268,7 @@ impl Kryv {
         }
     }
 
-    fn online<'a>(&self, workspace: &'a mut Workspace) -> Result<Online<'a>> {
+    pub(crate) fn online<'a>(&self, workspace: &'a mut Workspace) -> Result<Online<'a>> {
         // Before reading the tokens, which another program may be renewing.
         let lock = self.lock_account()?;
         let account = workspace.vault.sync_account()?.ok_or(Error::NotSignedIn)?;
@@ -263,7 +292,12 @@ impl Kryv {
     /// Exchanges changes with the server. Whatever fails, the vault keeps working and the next time
     /// continues from there.
     pub fn sync(&self, workspace: &mut Workspace) -> Result<SyncReport> {
-        self.online(workspace)?.sync()
+        let had_key = workspace.vault.rotation()?.is_some_and(|it| it.is_sent);
+        let result = self.online(workspace)?.sync();
+        if had_key {
+            self.keep_session(workspace)?;
+        }
+        result
     }
 
     /// Asks the server for the plan and what is in use.
@@ -288,9 +322,14 @@ impl Kryv {
             .collect())
     }
 
-    /// Takes another device out of the account, at once. Needs a recent sign-in.
+    /// Takes another device out of the account, at once. Needs a recent sign-in. The device still has the
+    /// vault key, until [`prepare_new_key`](Self::prepare_new_key) and what follows change it.
     pub fn revoke_device(&self, workspace: &mut Workspace, id: &[u8; 16]) -> Result<()> {
-        self.online(workspace)?.call(|client| client.revoke(id))
+        self.online(workspace)?.call(|client| client.revoke(id))?;
+        workspace
+            .vault
+            .update_sync_account(|account| account.is_rotation_due = true)?;
+        Ok(())
     }
 
     /// Asks the server how the user can sign in.
@@ -361,6 +400,11 @@ impl Kryv {
         password: &SecretString,
         is_used: bool,
     ) -> Result<Option<SecretString>> {
+        // The next vault key already has its own Secret Key.
+        if workspace.vault.rotation()?.is_some_and(|it| it.is_saved) {
+            return Err(kryv_vault::Error::RotationPending.into());
+        }
+        workspace.vault.cancel_rotation()?;
         let mut online = self.online(workspace)?;
         // After reading the account, to notice another program that changes the password.
         self.check_password_of_vault(password)?;
@@ -475,6 +519,12 @@ impl Online<'_> {
                 return error.into();
             }
         }
+        if matches!(error, kryv_sync::Error::Rotated) {
+            let vault = &mut self.workspace.vault;
+            if let Err(error) = vault.update_sync_account(|account| account.is_key_changed = true) {
+                return error.into();
+            }
+        }
         error.into()
     }
 
@@ -489,6 +539,14 @@ impl Online<'_> {
     }
 
     pub(crate) fn sync(&mut self) -> Result<SyncReport> {
+        let mut report = SyncReport::default();
+        self.settle_key(&mut report)?;
+        report.add(self.exchange()?);
+        Ok(report)
+    }
+
+    /// Receives what the others did and sends what this vault did, with the key that it has.
+    pub(crate) fn exchange(&mut self) -> Result<SyncReport> {
         let mut report = SyncReport::default();
         let info = self.info()?;
         self.send_keys(&mut report)?;
@@ -507,7 +565,8 @@ impl Online<'_> {
     }
 
     fn put_keys(&mut self, base: u64, keys: &PendingKeys) -> Result<Put> {
-        match self.call(|client| client.put_keys(base, &keys.contents)) {
+        let generation = self.account.generation;
+        match self.call(|client| client.put_keys(base, generation, &keys.contents)) {
             Ok(version) => Ok(Put::Done(version)),
             Err(error) => Put::after(error, self.call(Client::keys), base, keys),
         }
@@ -601,7 +660,8 @@ impl Online<'_> {
         let mut incoming = self.workspace.vault.begin_receiving()?;
         loop {
             let after = incoming.seq();
-            let page = self.call(|client| client.pull(after))?;
+            let generation = self.account.generation;
+            let page = self.call(|client| client.pull(generation, after))?;
             let page = page_for_vault(page);
             if !self.workspace.vault.receive(&mut incoming, page)? {
                 break;
@@ -609,10 +669,7 @@ impl Online<'_> {
         }
         match self.workspace.vault.finish_receiving(incoming) {
             Ok(received) => {
-                report.received += received.changed;
-                report.conflicts += received.conflicts;
-                report.replaced += received.replaced;
-                report.not_restored.extend(received.not_restored);
+                report.receive(received);
                 Ok(true)
             }
             Err(kryv_vault::Error::ChangedMeanwhile) => Ok(false),
@@ -645,7 +702,7 @@ impl Online<'_> {
                 break;
             };
             let count = batch.records.len();
-            let push = push_for_server(&batch);
+            let push = push_for_server(&batch, self.account.generation);
             self.workspace.vault.begin_sending(&batch)?;
             let head = match self.call(|client| client.push(&push)) {
                 Ok(head) => head,
@@ -707,6 +764,9 @@ impl Workspace {
             is_key_unsaved: account.is_key_unsaved,
             is_password_pending: account.pending_keys.is_some(),
             is_password_elsewhere: account.is_password_elsewhere,
+            is_key_changed: account.is_key_changed,
+            is_rotation_due: account.is_rotation_due,
+            key_change: self.vault.rotation()?.as_ref().map(KeyChange::of),
             last_sync: account.last_sync,
             last_change: account.last_change.map(|(at, by)| (at, Some(by) == device)),
             entitlements: account.limits.map(entitlements).unwrap_or_default(),
@@ -835,7 +895,7 @@ fn entitlements(limits: kryv_vault::Limits) -> Entitlements {
     }
 }
 
-fn page_for_vault(page: kryv_sync::Page) -> kryv_vault::Page {
+pub(crate) fn page_for_vault(page: kryv_sync::Page) -> kryv_vault::Page {
     kryv_vault::Page {
         links: page
             .links
@@ -861,8 +921,9 @@ fn page_for_vault(page: kryv_sync::Page) -> kryv_vault::Page {
     }
 }
 
-fn push_for_server(batch: &Batch) -> kryv_sync::Push {
+pub(crate) fn push_for_server(batch: &Batch, generation: u64) -> kryv_sync::Push {
     kryv_sync::Push {
+        generation,
         previous: batch.previous,
         link: batch.link.clone(),
         code: batch.code,

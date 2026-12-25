@@ -18,9 +18,10 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::{MemoryStore, add, browser, git, password, push};
 use kryv_core::{
-    Access, AccountProof, Cancel, Credential, Distrust, Error, HttpTransport, Kryv, NextStep,
-    Project, ProjectSync, Provider, RecoveryKey, Request, Response, SecretKey, SyncError,
-    SyncReport, SyncResult, Transport, VaultError, Workspace, password_strength,
+    Access, AccountProof, AccountStatus, Cancel, Credential, Distrust, Error, HttpTransport,
+    KeyChange, Kryv, NewSecrets, NextStep, Project, ProjectSync, Provider, RecoveryKey, Request,
+    Response, SecretKey, SyncError, SyncReport, SyncResult, Transport, VaultError, Workspace,
+    password_strength,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
@@ -826,7 +827,10 @@ fn the_server_never_receives_anything_that_it_can_read() {
             .cloned()
             .collect::<Vec<_>>()
     };
-    assert_eq!(keys(&push), ["code", "link", "previous", "records"]);
+    assert_eq!(
+        keys(&push),
+        ["code", "generation", "link", "previous", "records"]
+    );
     let expected = ["base", "deleted", "history", "id", "payload", "project"];
     assert_eq!(keys(&push["records"][0]), expected);
 }
@@ -1466,4 +1470,249 @@ fn an_account_without_a_secret_key_needs_the_user_to_know_it() {
         is_without_secret_key: true,
     };
     two.kryv.join(&mut access, &proof, false).unwrap();
+}
+
+impl Pc {
+    /// Signs in again with the same account, as some operations need.
+    fn prove(&self, user: &str) {
+        let mut workspace = self.open();
+        let sign_in = self
+            .kryv
+            .sign_in_again(&workspace, Provider::GitHub, "Test PC");
+        let mut sign_in = sign_in.unwrap();
+        let (url, user) = (sign_in.url().to_owned(), user.to_owned());
+        let browser = std::thread::spawn(move || browser::sign_in(&url, &user));
+        sign_in.wait(&Cancel::default()).unwrap();
+        browser.join().unwrap();
+        let access = sign_in.finish(None).unwrap();
+        self.kryv.reconnect(&mut workspace, access).unwrap();
+    }
+
+    fn prepare_new_key(&self) -> NewSecrets {
+        let mut workspace = self.open();
+        let secrets = self.kryv.prepare_new_key(&mut workspace, &password());
+        self.kryv.new_key_saved(&mut workspace).unwrap();
+        secrets.unwrap()
+    }
+
+    fn accept(&self, secrets: &NewSecrets) -> kryv_core::Result<SyncReport> {
+        let key = SecretKey::parse(secrets.secret_key.expose_secret()).unwrap();
+        let mut workspace = self.open();
+        self.kryv
+            .accept_new_key(&mut workspace, &password(), Some(&key), false)
+    }
+
+    fn status(&self) -> AccountStatus {
+        self.open().account_status().unwrap().unwrap()
+    }
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn a_removed_computer_reads_nothing_of_what_comes_later() {
+    let (one, stolen, user, old_key) = two();
+    let mut workspace = one.open();
+    let devices = one.kryv.devices(&mut workspace).unwrap();
+    one.kryv
+        .revoke_device(&mut workspace, &devices[1].id)
+        .unwrap();
+    drop(workspace);
+    assert!(one.status().is_rotation_due);
+    assert_eq!(one.status().key_change, None);
+    let secrets = one.kryv.prepare_new_key(&mut one.open(), &password());
+    let secrets = secrets.unwrap();
+    assert_eq!(one.status().key_change, Some(KeyChange::Prepared));
+    // Nothing happens until the user has them.
+    assert!(one.kryv.finish_new_key(&mut one.open()).is_err());
+    one.kryv.new_key_saved(&mut one.open()).unwrap();
+    assert_eq!(one.status().key_change, Some(KeyChange::Saved));
+    one.kryv.finish_new_key(&mut one.open()).unwrap();
+    let status = one.status();
+    assert!(!status.is_rotation_due && status.key_change.is_none());
+    one.set("carrito", "KEY", "after");
+    one.sync();
+
+    // Even if it signs in again, because it has the password and the previous Secret Key.
+    let mut access = stolen.sign_in(&user);
+    for key in [None, Some(&old_key)] {
+        let mut proof = proof(password(), key);
+        if let AccountProof::Password {
+            is_without_secret_key,
+            ..
+        } = &mut proof
+        {
+            *is_without_secret_key = key.is_none();
+        }
+        let result = stolen.kryv.join(&mut access, &proof, true);
+        assert!(matches!(result, Err(Error::WrongAccountSecret)));
+    }
+    let mut workspace = stolen.open();
+    stolen.kryv.reconnect(&mut workspace, access).unwrap();
+    let result = stolen.kryv.sync(&mut workspace);
+    assert!(matches!(result, Err(Error::Sync(SyncError::Rotated))));
+    drop(workspace);
+    assert_eq!(stolen.values(), ["carrito KEY=old", "carrito OTHER=same"]);
+    assert!(stolen.kryv.sign_out(&mut stolen.open()).unwrap());
+    // A new computer of the user does.
+    let new = Pc::new();
+    new.join(&user, &secrets.secret_key);
+    new.sync();
+    assert_eq!(new.values(), ["carrito KEY=after", "carrito OTHER=same"]);
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn another_computer_receives_the_new_key_with_what_the_user_saved() {
+    let (one, two, user, old_key) = two();
+    one.prove(&user);
+    let secrets = one.prepare_new_key();
+    one.kryv.finish_new_key(&mut one.open()).unwrap();
+    one.set("carrito", "KEY", "after");
+    one.sync();
+
+    // It stops, and says why.
+    let result = two.kryv.sync(&mut two.open());
+    assert!(matches!(result, Err(Error::Sync(SyncError::Rotated))));
+    assert!(two.status().is_key_changed);
+    two.set("carrito", "OTHER", "written while it waited");
+    let previous = NewSecrets {
+        secret_key: old_key,
+        ..secrets.clone()
+    };
+    let result = two.accept(&previous);
+    assert!(matches!(result, Err(Error::WrongAccountSecret)));
+    two.accept(&secrets).unwrap();
+    two.sync();
+    one.sync();
+    let expected = ["carrito KEY=after", "carrito OTHER=written while it waited"];
+    assert_eq!(one.values(), expected);
+    assert_eq!(two.values(), expected);
+    assert!(!two.status().is_key_changed);
+    assert!(matches!(two.accept(&secrets), Err(Error::KeyNotChanged)));
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn a_change_of_key_continues_after_any_cut() {
+    // Counts the requests first, and then cuts each one, before and after the server gets it.
+    let requests = {
+        let (one, _, user, _) = two();
+        one.prove(&user);
+        one.prepare_new_key();
+        one.spy.sent.lock().unwrap().clear();
+        one.kryv.finish_new_key(&mut one.open()).unwrap();
+        one.spy.sent.lock().unwrap().len()
+    };
+    assert!(requests > 5, "{requests}");
+    std::thread::scope(|scope| {
+        for at in 0..requests {
+            for is_received in [false, true] {
+                scope.spawn(move || cut_the_change_of_key(at, is_received));
+            }
+        }
+    });
+}
+
+fn cut_the_change_of_key(at: usize, is_received: bool) {
+    let case = format!("{at} {is_received}");
+    let (one, two, user, _) = two();
+    one.prove(&user);
+    let secrets = one.prepare_new_key();
+    let mut count = 0;
+    // From that moment on there is no network.
+    if is_received {
+        let mut is_down = false;
+        one.spy.tamper(move |_, response| {
+            count += 1;
+            if count > at {
+                response.status = 502;
+                response.body.clear();
+            }
+        });
+        let mut seen = 0;
+        one.spy.cut(move |_| {
+            seen += 1;
+            is_down |= seen > at + 1;
+            is_down
+        });
+    } else {
+        one.spy.cut(move |_| {
+            count += 1;
+            count > at
+        });
+    }
+    let result = one.kryv.finish_new_key(&mut one.open());
+    assert!(result.is_err(), "{case}");
+    // The vault opens and has everything.
+    assert_eq!(
+        one.values(),
+        ["carrito KEY=old", "carrito OTHER=same"],
+        "{case}"
+    );
+    one.set("carrito", "KEY", "without network");
+    one.spy.be_honest();
+    // An ordinary synchronization is enough if the server had changed, and does no harm otherwise.
+    one.sync();
+    if one.status().key_change.is_some() {
+        one.kryv.finish_new_key(&mut one.open()).unwrap();
+    }
+    let status = one.status();
+    assert!(
+        status.key_change.is_none() && !status.is_key_changed,
+        "{case}"
+    );
+    assert_eq!(status.conflicts, 0, "{case}");
+    one.sync();
+    two.accept(&secrets).unwrap();
+    two.sync();
+    let expected = ["carrito KEY=without network", "carrito OTHER=same"];
+    assert_eq!(one.values(), expected, "{case}");
+    assert_eq!(two.values(), expected, "{case}");
+    assert_eq!(two.status().conflicts, 0, "{case}");
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn two_computers_that_change_the_key_at_once_end_with_one() {
+    let (one, two, user, _) = two();
+    one.prove(&user);
+    two.prove(&user);
+    let secrets = [one.prepare_new_key(), two.prepare_new_key()];
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let threads = [&one, &two]
+            .map(|pc| scope.spawn(move || pc.kryv.finish_new_key(&mut pc.open()).map(drop)));
+        threads.into_iter().map(|it| it.join().unwrap()).collect()
+    });
+    let winner = results.iter().position(Result::is_ok).expect("nobody did");
+    let pcs = [&one, &two];
+    let loser = 1 - winner;
+    if results[loser].is_err() {
+        assert!(pcs[loser].kryv.sync(&mut pcs[loser].open()).is_err());
+        pcs[loser].accept(&secrets[winner]).unwrap();
+    }
+    assert!(pcs[loser].status().key_change.is_none());
+    one.set("carrito", "KEY", "new");
+    one.sync();
+    two.sync();
+    assert_eq!(one.values(), two.values());
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn a_change_of_key_needs_a_recent_sign_in_and_the_password() {
+    let (one, two, ..) = two();
+    let wrong = SecretString::from("not the password at all");
+    let result = one.kryv.prepare_new_key(&mut one.open(), &wrong);
+    assert!(result.is_err());
+    one.prepare_new_key();
+    let secret = one
+        .kryv
+        .change_secret_key(&mut one.open(), &password(), true);
+    assert!(secret.is_err());
+    one.kryv.cancel_new_key(&mut one.open()).unwrap();
+    assert!(one.status().key_change.is_none());
+    one.set("carrito", "KEY", "as always");
+    one.sync();
+    two.sync();
+    assert_eq!(one.values(), two.values());
 }

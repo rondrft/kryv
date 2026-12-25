@@ -57,6 +57,9 @@ pub enum Error {
     /// Another device was faster.
     #[error("another device changed the same thing at the same time")]
     Conflict,
+    /// The vault key of the account is another one.
+    #[error("another device changed the vault key of the account")]
+    Rotated,
     /// There is no such thing.
     #[error("the server does not have it")]
     NotFound,
