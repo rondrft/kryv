@@ -265,6 +265,10 @@ The screen of a project also shows what does not agree with `.env.example`, comp
 of the same project or of any other, and searches the repository for leaked values. The previous values
 of a variable are in its Edit dialog. Those of a deleted one only in `kryv history`.
 
+While a value or a key can be read, the window disappears from screenshots, recordings and shared screens. If
+you use Kryv through a remote desktop and cannot see the window then, turn it off in "Screenshots", in the
+Security screen. The choice is in `shield.json`, next to `window.json`.
+
 On Windows 11 the window is translucent. The Security screen has an Appearance section to choose the
 material, Acrylic or Mica Alt, or solid colors. Kryv also uses solid colors on Windows 10 and while
 "Transparency effects" is off in the Windows settings. These choices and the theme are kept in

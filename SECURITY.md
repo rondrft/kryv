@@ -168,6 +168,10 @@ What remains:
   live, but a full dump taken on purpose, for example from Task Manager, contains them. The page
   runs in processes of the browser engine, whose crash reports Kryv does not control. If Kryv itself
   fails unexpectedly, it prints the place in its code and never the message, which could quote data.
+- **Screenshots.** While a value or a key is on the screen, the window of the application is not in screenshots,
+  recordings or shared screens, unless the user turns that off. It is a protection against accidents: a program
+  that runs as the user can ask for the same value in other ways, and a camera sees it. Terminals have nothing
+  like it, so the same does not hold for what `kryv` prints.
 - **Clipboard and screen readers.** Other programs can read a value while it is in the clipboard or
   on the screen. Quitting clears a value that Kryv copied, but if the application is killed or the
   computer loses power within the 30 seconds, nobody clears it. The recovery key, if you select and copy it yourself, is not cleared.
