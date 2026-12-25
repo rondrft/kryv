@@ -202,7 +202,7 @@ importers:
         specifier: 2.13.1
         version: 2.13.1
       '@types/node':
-        specifier: ^26.6.12
+        specifier: 26.6.12
         version: 26.6.12
       axe-core:
         specifier: 4.14.1
