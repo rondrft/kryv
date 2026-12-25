@@ -107,6 +107,11 @@ export const scenes: Scene[] = [
     await press(page, /^Security/);
     await press(page, /^See Kryv/);
   } },
+  { name: "report", go: async (page) => {
+    await press(page, /^Security/);
+    await press(page, "Show the report…");
+    await page.getByRole("region", { name: "Diagnostic report" }).waitFor();
+  } },
   { name: "account", go: async (page) => {
     await account(page);
     await press(page, /^Reveal .* of this PC/);

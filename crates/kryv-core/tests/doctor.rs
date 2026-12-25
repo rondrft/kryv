@@ -6,7 +6,7 @@ use std::env;
 use std::fs;
 use std::path::Path;
 
-use common::{MemoryStore, add, locked, push, unlocked};
+use common::{MemoryStore, add, git, locked, push, unlocked};
 use kryv_core::{Check, Kryv, Level};
 
 fn diagnose(kryv: &Kryv) -> Vec<Check> {
@@ -117,4 +117,72 @@ fn a_vault_that_others_can_open_is_a_problem() {
     assert!(granted.status.success());
     let checks = diagnose(&machine.kryv);
     assert_eq!(find(&checks, "Permissions").level, Level::Problem);
+}
+
+/// The report goes to a public place, so nothing that the user wrote or chose can be in it.
+#[test]
+fn the_report_has_nothing_of_the_user() {
+    let machine = unlocked();
+    let folder = machine.repository("fake-secret-project");
+    git(
+        &folder,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://git.example/fake-owner/fake-repo.git",
+        ],
+    );
+    fs::write(folder.join(".gitignore"), ".env*\n").unwrap();
+    fs::write(
+        folder.join(".env.fakefile"),
+        "FAKE_NAME=fake-value # fake note\nOTHER=x\n",
+    )
+    .unwrap();
+    let mut workspace = machine.open();
+    let project = add(&mut workspace, &folder);
+    push(&mut workspace, &folder, &project);
+    drop(workspace);
+    let secrets = [
+        "fake",
+        "FAKE",
+        "OTHER",
+        "git.example",
+        "home",
+        "Users",
+        "Temp",
+    ];
+    let report = || {
+        let report = machine
+            .kryv
+            .report(&diagnose(&machine.kryv), &[("Program", "test".into())]);
+        for secret in secrets {
+            assert!(!report.contains(secret), "{secret} is in {report}");
+        }
+        if let Some(user) = env::var("USERNAME").ok().filter(|name| name.len() > 3) {
+            assert!(!report.contains(&user), "{report}");
+        }
+        report
+    };
+    let open = report();
+    for line in [
+        "Projects: 1\n",
+        "Variables: 2\n",
+        "Files: 1\n",
+        "Vault: ok\n",
+        "Program: test\n",
+    ] {
+        assert!(open.contains(line), "{line} is not in {open}");
+    }
+
+    // A folder that is gone and a file that was interrupted, whose names the checks do say.
+    fs::rename(&folder, machine.dir.path().join("fake-other")).unwrap();
+    assert!(report().contains("Projects: note\n"));
+    machine.kryv.lock().unwrap();
+    assert!(report().contains("Contents: locked\n"));
+    let vault = machine.dir.path().join("home/vault.db");
+    fs::write(&vault, "fake text that is not a vault").unwrap();
+    assert!(report().contains("Contents: the file is not a vault\n"));
+    fs::remove_dir_all(machine.dir.path().join("home")).unwrap();
+    assert!(report().contains("Vault file: none\n"));
 }

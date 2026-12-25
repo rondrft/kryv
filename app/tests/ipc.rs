@@ -701,6 +701,16 @@ fn the_page_can_show_secrets_in_captures_only_if_the_user_wants() {
 }
 
 #[test]
+fn the_page_can_show_the_report_with_a_locked_vault() {
+    let window = window();
+    window.send("lock", json!({})).unwrap();
+    let report = window.send("diagnostic_report", json!({})).unwrap();
+    let report = report.as_str().unwrap();
+    assert!(report.contains("Program: application\n"), "{report}");
+    assert!(report.contains("Contents: locked\n"), "{report}");
+}
+
+#[test]
 fn the_page_can_ask_about_updates() {
     let window = window();
     let updates = window.send("updates", json!({})).unwrap();

@@ -31,6 +31,8 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         cover_screen,
         hides_secrets,
         set_hides_secrets,
+        diagnostic_report,
+        copy_report,
         vault_state,
         password_strength,
         create_vault,
@@ -144,6 +146,16 @@ fn install_update(updates: State<'_, Arc<Updates>>, version: &str) -> Result<()>
 #[tauri::command]
 fn cover_screen<R: Runtime>(window: WebviewWindow<R>, shield: State<'_, Shield>, has_secret: bool) {
     shield.cover(&window, has_secret);
+}
+
+#[tauri::command(async)]
+fn diagnostic_report(app: Shared<'_>) -> String {
+    app.diagnostic_report()
+}
+
+#[tauri::command(async)]
+fn copy_report(app: Shared<'_>) -> Result<()> {
+    app.copy_report()
 }
 
 #[tauri::command(async)]

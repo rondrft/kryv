@@ -27,7 +27,7 @@ serde_json.workspace = true
 tauri = { version = "2.13.1", default-features = false, features = ["image-png", "tray-icon", "wry"] }
 tauri-plugin-single-instance = { version = "2.5.5", default-features = false }
 window-vibrancy = "0.8.1"
-windows-version = "0.1.7"
+windows-version.workspace = true
 winreg = "0.56.0"
 zeroize.workspace = true
 

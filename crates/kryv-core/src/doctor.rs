@@ -35,6 +35,8 @@ pub struct Check {
     pub text: String,
     /// What to do about it.
     pub advice: Option<&'static str>,
+    /// Why it is not good, without anything of the user, for the report.
+    pub cause: Option<&'static str>,
 }
 
 impl Check {
@@ -44,6 +46,7 @@ impl Check {
             level: Level::Good,
             text: text.into(),
             advice: None,
+            cause: None,
         }
     }
 
@@ -52,6 +55,13 @@ impl Check {
             level: Level::Note,
             advice: Some(advice),
             ..Self::good(name, text)
+        }
+    }
+
+    fn because(self, cause: &'static str) -> Self {
+        Self {
+            cause: Some(cause),
+            ..self
         }
     }
 
@@ -173,7 +183,7 @@ impl Kryv {
 fn synced_folders() -> Vec<PathBuf> {
     ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"]
         .iter()
-        .filter_map(|name| env::var_os(name))
+        .filter_map(env::var_os)
         .map(PathBuf::from)
         .filter(|folder| folder.is_absolute())
         .collect()
@@ -185,9 +195,10 @@ fn data_folder(home: &Path, synced: &[PathBuf]) -> Check {
     let advice = "copies made while Kryv works can damage the vault; use a folder of this computer, and an account or \
                   `kryv export` to take the vault elsewhere";
     if kryv_platform::is_remote(home) {
-        Check::problem(name, format!("{text} is in the network"), advice)
+        Check::problem(name, format!("{text} is in the network"), advice).because("network")
     } else if synced.iter().any(|folder| home.starts_with(folder)) {
         Check::problem(name, format!("{text} is in a folder of OneDrive"), advice)
+            .because("OneDrive")
     } else {
         Check::good(name, text)
     }
@@ -221,7 +232,8 @@ fn command(program: &Path, path: Option<&OsStr>) -> Check {
             format!("{text}, but PATH finds {} first", first.display()),
             "typing `kryv` runs the other one; remove it or its entry in PATH if you did not put \
              it there",
-        ),
+        )
+        .because("another one is first"),
     }
 }
 
@@ -326,12 +338,11 @@ fn with_sources(error: &Error) -> String {
     text
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(windows)]
     fn a_vault_that_something_else_copies_is_a_problem() {
         let synced = [PathBuf::from(r"C:\Users\Ana\OneDrive")];
         let level = |home: &str| data_folder(Path::new(home), &synced).level;

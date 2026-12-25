@@ -490,6 +490,23 @@ impl App {
         clipboard::copy_plain(&detail.run_command).map_err(clipboard_error)
     }
 
+    /// Writes a report for a bug report, without anything of the user.
+    pub fn diagnostic_report(&self) -> String {
+        let program = std::env::current_exe().unwrap_or_default();
+        let command = program.with_file_name("bin").join("kryv.exe");
+        // Without the lock, because checking a large vault takes a while.
+        let kryv = Arc::clone(&self.inner().kryv);
+        let checks = kryv.diagnose(&command, std::env::var_os("PATH").as_deref());
+        let webview = tauri::webview_version().unwrap_or_else(|_| "unknown".to_owned());
+        let facts = [("Program", "application".to_owned()), ("WebView2", webview)];
+        kryv.report(&checks, &facts)
+    }
+
+    /// Copies that report.
+    pub fn copy_report(&self) -> Result<()> {
+        clipboard::copy_plain(&self.diagnostic_report()).map_err(clipboard_error)
+    }
+
     /// Returns the new folders whose project is certain.
     pub fn detections(&self) -> Result<Vec<DetectionView>> {
         let mut inner = self.inner();

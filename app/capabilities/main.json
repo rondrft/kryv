@@ -77,6 +77,8 @@
     "allow-resolve-conflict",
     "allow-cover-screen",
     "allow-hides-secrets",
+    "allow-diagnostic-report",
+    "allow-copy-report",
     "allow-set-hides-secrets",
     "allow-updates",
     "allow-check-updates",

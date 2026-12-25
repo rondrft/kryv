@@ -338,6 +338,10 @@ export const api = {
   loadProjects: (choices: [string, number][]) => invoke<Loaded[]>("load_projects", { choices }),
   exportBackup: () => invoke<boolean>("export_backup"),
 
+  /** Never has anything of the user. */
+  diagnosticReport: () => invoke<string>("diagnostic_report"),
+  copyReport: () => invoke<void>("copy_report"),
+
   hidesSecrets: () => invoke<boolean>("hides_secrets"),
   setHidesSecrets: (isOn: boolean) => invoke<void>("set_hides_secrets", { isOn }),
 

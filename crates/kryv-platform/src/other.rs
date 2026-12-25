@@ -25,6 +25,10 @@ pub(crate) fn is_remote(_: &Path) -> bool {
     false
 }
 
+pub(crate) fn system_version() -> String {
+    std::env::consts::OS.to_owned()
+}
+
 pub(crate) fn store_secret(_: &str, _: &[u8]) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }

@@ -39,7 +39,9 @@ fn child() {
     let mut workspace = open(&home);
     let project = workspace.list_projects().unwrap()[0].0.clone();
     println!("\nready");
-    for turn in 1.. {
+    let mut turn = 0;
+    loop {
+        turn += 1;
         fs::write(folder.join(".env"), env_file(turn)).unwrap();
         push(&mut workspace, &folder, &project);
         println!("saved {turn}");

@@ -1,5 +1,5 @@
-#![cfg(windows)]
 #![allow(clippy::unwrap_used, missing_docs)]
+#![cfg(windows)]
 
 use std::fs;
 use std::io::{ErrorKind, Write};

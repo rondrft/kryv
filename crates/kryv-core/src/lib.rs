@@ -15,6 +15,7 @@ mod leaks;
 mod panics;
 mod plan;
 mod projects;
+mod report;
 mod rotation;
 mod sign_in;
 mod sync;

@@ -203,6 +203,38 @@ Almost no random file passes the first check of a vault, so give `backup` valid 
 cargo run --locked --manifest-path ../Cargo.toml -p kryv-vault --example fuzz_seeds -- corpus/backup
 ```
 
+## Other systems
+
+Kryv only runs on Windows. The workspace without `app` passes `cargo check --all-targets` for
+`x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`, which only says that the Rust code compiles. It was checked
+from Windows with a stand-in for the C compiler, so SQLite was not built, nothing was linked and no test ran there.
+The secrets of the session have no place on those systems yet: `crates/kryv-platform/src/other.rs` returns
+an error for it, so a vault could not stay unlocked. Neither system is supported until the tests run in it.
+
+## Speed and crashes
+
+`cargo bench -p kryv-core` prints how long unlocking, saving, listing and exporting take with thousands of
+variables, in less than a minute. The test `a_large_vault_synchronizes_in_seconds` does it for an account, with
+`--nocapture` and a [server](#tests-with-a-server). On a computer with 12 cores, in December of 2026:
+
+| Operation | Time |
+| --- | --- |
+| Unlock with the password | 0.5 s, on purpose |
+| Save 5000 variables, all of them new | 0.27 s |
+| Show a project of 5000 variables | 0.12 s |
+| List 301 projects, and look at their folders | 0.15 s |
+| Send 5000 variables to a local server, and receive them | 1 s and 0.2 s |
+| Window of the application, and a page that can be read | 0.05 s and 0.4 s, in the virtual machine |
+| Memory of the application | 5 MB, and 108 MB in WebView2 |
+
+`vm-run.ps1 -Setup NEW.exe -Script measure.ps1` takes the last two, and checks that a visible secret hides the
+window from screenshots.
+
+`crates/kryv-core/tests/crash.rs` ends a process at many moments while it saves, and
+`ending_the_process_while_it_synchronizes_loses_and_repeats_nothing` while it synchronizes. The test of a full disk
+needs `KRYV_SMALL_DISK`, a folder in an empty disk of about 64 MB, such as a VHD made for it. The behavior on a real
+network share has not been tested.
+
 `cargo run --release -p kryv-core --example scale_vault -- HOME FOLDERS 200 5000` fills a new vault with
 fake projects and prints how long the usual operations take. It leaves the vault unlocked; run
 `kryv lock` with `KRYV_HOME` set to HOME, or delete HOME, when you are done.

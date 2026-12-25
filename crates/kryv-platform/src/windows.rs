@@ -225,6 +225,12 @@ pub(crate) fn is_remote(path: &Path) -> bool {
     }
 }
 
+pub(crate) fn system_version() -> String {
+    let version = windows_version::OsVersion::current();
+    let (major, minor, build) = (version.major, version.minor, version.build);
+    format!("Windows {major}.{minor}.{build}")
+}
+
 pub(crate) fn store_secret(name: &str, secret: &[u8]) -> io::Result<()> {
     let mut name = wide(OsStr::new(name))?;
     // The API takes a mutable pointer; a copy avoids casting away the const.

@@ -3,7 +3,7 @@
 //! They need the server of the kryv-server repository, so they only run when they are asked for:
 //! start `kryv.server.LocalServer` there, set `KRYV_TEST_SERVER` to its address, and use
 //! `cargo test -p kryv-core --test server -- --ignored`.
-#![allow(clippy::unwrap_used, missing_docs)]
+#![allow(clippy::unwrap_used, clippy::print_stdout, missing_docs)]
 
 mod common;
 
@@ -1791,7 +1791,9 @@ fn child_that_synchronizes() {
     let store = FileStore(Path::new(&dir).join("secrets.json"));
     pc.kryv = Kryv::new(Path::new(&dir).join("home"), Box::new(store));
     println!("\nready");
-    for turn in 0.. {
+    let mut turn = 0;
+    loop {
+        turn += 1;
         for key in 0..30 {
             pc.set("carrito", &format!("KEY_{key}"), &format!("{turn}"));
         }

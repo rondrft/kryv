@@ -52,6 +52,9 @@ pub enum Command {
         /// Print the result as JSON
         #[arg(long)]
         json: bool,
+        /// Print a report for a bug report instead, without names, values or folders
+        #[arg(long, conflicts_with = "json")]
+        report: bool,
     },
     /// Compare the env files of this project with the vault
     Status {

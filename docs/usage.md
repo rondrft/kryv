@@ -21,6 +21,22 @@ is unlocked, the session, and the folders of the projects. Like every command, i
 of a vault of an earlier version. It changes nothing else, says what to do about each
 thing, and returns 8 if something needs attention. Notes, such as a locked vault, do not count.
 
+`kryv doctor --report` prints instead a report for a bug report, and so does "Show the report" in the Security screen
+of the application. It has versions, sizes, counts and the result of each check, and never values, names, folders or
+accounts. Kryv does not send it: read it, and copy it where you want.
+
+### Where to keep the vault
+
+Keep it on a disk of this computer. In a folder of OneDrive, Dropbox or a similar service, or on another
+computer of the network, the files of the vault can be copied while Kryv is changing them, or opened from two
+computers at once, and the vault can be damaged. `kryv doctor` warns about OneDrive and network folders, but cannot
+know every service. To have the vault on several computers use an [account](#account), and to keep a copy use
+`kryv export`, whose file is safe anywhere.
+
+If the program or the computer stops in the middle of a change, the vault keeps either all of that change or
+nothing. The same happens if the disk is full or does not allow writing: Kryv says so and what was saved before is
+still there. If the clock of the computer goes back, or jumps ahead, the vault locks itself.
+
 ## Projects
 
 | Command | Effect |
@@ -316,6 +332,6 @@ uninstall. The old program is renamed to `kryv-old-NUMBER.exe`, which the next u
 | Path | Contents |
 | --- | --- |
 | `%LOCALAPPDATA%\Kryv`, or `KRYV_HOME` | The vault, the session, and the copies made before an upgrade or a replacement |
-| `%LOCALAPPDATA%\dev.kryv.desktop` | Appearance and browser engine data of the application |
+| `%LOCALAPPDATA%\dev.kryv.desktop` | Appearance, place of the window, choices about updates and screenshots, downloaded updates, and browser engine data of the application |
 | `%LOCALAPPDATA%\Programs\Kryv` | The application and the `kryv` command |
 | `.git/kryv-id` or `.kryv-id` in each project | The id of the project |

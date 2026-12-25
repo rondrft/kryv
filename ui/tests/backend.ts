@@ -230,6 +230,7 @@ export const answers: Answers = {
     ],
   },
   hides_secrets: true,
+  diagnostic_report: "Kryv diagnostic report\n\nVersion: 1.2.3\nVault: ok\n",
   updates: {
     isSupported: true,
     isAutomatic: false,

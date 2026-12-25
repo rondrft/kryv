@@ -1,7 +1,7 @@
 //! Changes the `Path` value of temporary registry keys, never the real one.
 
-#![cfg(windows)]
 #![allow(clippy::unwrap_used, missing_docs)]
+#![cfg(windows)]
 
 use std::borrow::Cow;
 use std::ffi::OsStr;

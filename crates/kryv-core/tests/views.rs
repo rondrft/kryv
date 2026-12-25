@@ -5,7 +5,7 @@ mod common;
 use std::fs;
 
 use common::{add, git, push, unlocked};
-use kryv_core::{Delivery, Error, Format, Signal, Status};
+use kryv_core::{Delivery, Error, Signal, Status};
 use secrecy::ExposeSecret;
 
 const REMOTE: &str = "https://github.com/acme/shop.git";
@@ -146,8 +146,12 @@ fn values_are_not_exported_into_a_repository_through_a_link() {
         .output()
         .unwrap();
     assert!(made.status.success());
-    let result =
-        workspace.export_variables(project.id, &[], Format::Json, &link.join("secrets.json"));
+    let result = workspace.export_variables(
+        project.id,
+        &[],
+        kryv_core::Format::Json,
+        &link.join("secrets.json"),
+    );
     assert!(matches!(result, Err(Error::NotIgnored(_))), "{result:?}");
     assert_eq!(fs::read_dir(shop.join("out")).unwrap().count(), 0);
 }

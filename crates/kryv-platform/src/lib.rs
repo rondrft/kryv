@@ -58,6 +58,11 @@ pub fn is_remote(path: &Path) -> bool {
     imp::is_remote(path)
 }
 
+/// Name, version and architecture of the system, without anything about this computer.
+pub fn system_version() -> String {
+    format!("{} {}", imp::system_version(), std::env::consts::ARCH)
+}
+
 /// Keeps a secret under `name` until the user logs off. It is never written to disk.
 pub fn store_secret(name: &str, secret: &[u8]) -> io::Result<()> {
     imp::store_secret(name, secret)

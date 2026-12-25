@@ -1,7 +1,7 @@
 //! Repositories that lead git to a server. The server does not exist, and the check has to refuse
 //! them without looking for it.
-#![cfg(windows)]
 #![allow(clippy::unwrap_used, missing_docs)]
+#![cfg(windows)]
 
 use std::fs;
 use std::os::windows::fs::{symlink_dir, symlink_file};

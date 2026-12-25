@@ -70,6 +70,8 @@ const COMMANDS: &[&str] = &[
     "resolve_conflict",
     "cover_screen",
     "hides_secrets",
+    "diagnostic_report",
+    "copy_report",
     "set_hides_secrets",
     "updates",
     "check_updates",

@@ -49,7 +49,7 @@ pub fn dispatch(
             context.change_password(recovery)?;
         }
         Command::Project(command) => context.project(command)?,
-        Command::Doctor { json } => return context.doctor(json),
+        Command::Doctor { json, report } => return context.doctor(json, report),
         Command::Status { json } => context.status(json)?,
         Command::Diff {
             left,
@@ -146,11 +146,14 @@ impl Context<'_> {
         self.terminal.verbatim(&json::text(value));
     }
 
-    fn doctor(&mut self, json: bool) -> Result<i32> {
+    fn doctor(&mut self, json: bool, report: bool) -> Result<i32> {
         let program = env::current_exe()?;
         let checks = self.kryv.diagnose(&program, env::var_os("PATH").as_deref());
         let has_problem = checks.iter().any(|check| check.level == Level::Problem);
-        if json {
+        if report {
+            let report = self.kryv.report(&checks, &[("Program", "kryv".to_owned())]);
+            report.lines().for_each(|line| self.say(line));
+        } else if json {
             let checks = checks.iter().map(|check| {
                 let level = match check.level {
                     Level::Good => "ok",

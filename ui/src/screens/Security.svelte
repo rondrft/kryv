@@ -4,6 +4,7 @@
   import NewPassword from "../components/NewPassword.svelte";
   import PasswordField from "../components/PasswordField.svelte";
   import Switch from "../components/Switch.svelte";
+  import ReportCard from "../components/ReportCard.svelte";
   import UpdatesCard from "../components/UpdatesCard.svelte";
   import ThemeToggle from "../components/ThemeToggle.svelte";
   import { api, type Proof } from "../lib/api";
@@ -194,6 +195,8 @@
     <p class="muted">{LABELS.replayText}</p>
     <button class="button" onclick={() => welcome.replay()}>{LABELS.replay}</button>
   </section>
+
+  <ReportCard />
 </div>
 
 <style>

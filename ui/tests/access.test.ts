@@ -198,3 +198,47 @@ test("a dialog that scrolls starts at its first field", async () => {
   expect(await focused(page)).toMatch(/^input/);
   await page.context().close();
 });
+
+test.concurrent.for(scenes)(
+  "the keyboard reaches everything in $name, and shows where it is",
+  { timeout: 60_000 },
+  async (it) => {
+    const page = await stage.show(it, { viewport: NARROW });
+    const expected = await page.evaluate(() => {
+      const inside = document.querySelector("dialog[open]") ?? document;
+      const all = inside.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], [tabindex='0']");
+      const usable = [...all].filter(
+        (element) =>
+          element.checkVisibility({ visibilityProperty: true }) &&
+          !element.matches(":disabled, [tabindex='-1']") &&
+          !element.closest("[inert]") &&
+          !(element instanceof HTMLInputElement && element.type === "radio" && !element.checked),
+      );
+      usable.forEach((element, index) => (element.dataset.stop = String(index)));
+      return usable.length;
+    });
+    const seen = new Set<string>();
+    const unseen: string[] = [];
+    for (let at = 0; at < expected + 6 && seen.size < expected; at++) {
+      await page.keyboard.press("Tab");
+      const { stop, isShown, html } = await page.evaluate(() => {
+        const element = document.activeElement as HTMLElement;
+        const boxes = [element, element.closest("label"), element.parentElement, element.nextElementSibling];
+        const isShown = boxes.some((box) => box && getComputedStyle(box).outlineStyle !== "none");
+        return { stop: element.dataset.stop, isShown, html: element.outerHTML.slice(0, 120) };
+      });
+      if (stop === undefined) continue;
+      seen.add(stop);
+      if (!isShown) unseen.push(html);
+    }
+    const missed = await page.evaluate(
+      (seen) =>
+        [...document.querySelectorAll<HTMLElement>("[data-stop]")]
+          .filter((element) => !seen.includes(element.dataset.stop ?? ""))
+          .map((element) => element.outerHTML.slice(0, 120)),
+      [...seen],
+    );
+    await page.context().close();
+    expect({ missed, unseen }).toEqual({ missed: [], unseen: [] });
+  },
+);

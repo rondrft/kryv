@@ -110,6 +110,9 @@ public static class Display {
 
 $Output = (New-Item -ItemType Directory -Force $Output).FullName
 New-Item -ItemType Directory $work | Out-Null
+# Otherwise the window is not in the pictures of the screens with a key.
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\dev.kryv.desktop" | Out-Null
+Set-Content -LiteralPath "$env:LOCALAPPDATA\dev.kryv.desktop\shield.json" '{"hidesSecrets":false}' -Encoding ascii
 $script:others = @()
 $remembered = "$settings\window.json"
 $tree = [Windows.Automation.Condition]::TrueCondition

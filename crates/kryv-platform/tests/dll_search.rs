@@ -1,7 +1,7 @@
 //! Its own test binary, because the restriction applies to the whole process.
 
-#![cfg(windows)]
 #![allow(clippy::unwrap_used, missing_docs)]
+#![cfg(windows)]
 
 use std::ffi::OsStr;
 use std::fs;
