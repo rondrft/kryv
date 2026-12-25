@@ -25,6 +25,7 @@ export function certificate(env = process.env) {
   if (!pfx && !thumbprint) {
     // Otherwise a missing variable would end in a build without a signature that looks right.
     if (env.KRYV_SIGN_PFX_PASSWORD) throw new Error("KRYV_SIGN_PFX_PASSWORD is set, but KRYV_SIGN_PFX is not");
+    if (env.KRYV_SIGN_TIMESTAMP_URL) throw new Error("KRYV_SIGN_TIMESTAMP_URL is set, but there is no certificate");
     return undefined;
   }
   return {
@@ -79,7 +80,7 @@ export function signatures(files) {
     "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; " +
     "ConvertTo-Json -Compress @($env:KRYV_FILES -split '\\|' | ForEach-Object { $s = Get-AuthenticodeSignature -LiteralPath $_; " +
     "@{ status = \"$($s.Status)\"; signer = $s.SignerCertificate.Thumbprint; subject = $s.SignerCertificate.Subject; " +
-    "stamped = $null -ne $s.TimeStamperCertificate } })";
+    "stamped = $null -ne $s.TimeStamperCertificate; original = [Diagnostics.FileVersionInfo]::GetVersionInfo($_).OriginalFilename } })";
   const env = { ...process.env, KRYV_FILES: files.join("|") };
   // PowerShell 7 leaves its own modules here, and Windows PowerShell cannot load them.
   delete env.PSModulePath;
@@ -101,9 +102,15 @@ export function problem({ status, signer, stamped }, { thumbprint, untrusted = f
   return undefined;
 }
 
-/** The installer of WebView2, which only counts if Windows trusts that Microsoft signed it as it is. */
-export const isMicrosoft = ({ status, subject }) =>
-  status === "Valid" && /(?:^|, )O=Microsoft Corporation(?:,|$)/.test(subject ?? "");
+/**
+ * The installer of WebView2, which only counts if Windows trusts that Microsoft signed it as it is. Tauri
+ * takes it from a folder where any program of the user can write, and Microsoft signs many others, so the
+ * signed name counts too.
+ */
+export const isWebviewInstaller = ({ status, subject, original }) =>
+  status === "Valid" &&
+  /(?:^|, )O=Microsoft Corporation(?:,|$)/.test(subject ?? "") &&
+  original?.trim().toLowerCase() === "microsoftedgeupdatesetup.exe";
 
 /** Checks that an installer carries the one of WebView2, which it runs, and that Microsoft signed it. */
 export function verifyWebview(installer) {
@@ -118,8 +125,8 @@ export function verifyWebview(installer) {
         writeFileSync(copy, program);
         return copy;
       });
-    const count = files.length ? signatures(files).filter(isMicrosoft).length : 0;
-    if (count !== 1) throw new Error(`${basename(path)} has ${count} programs signed by Microsoft, and not the one of WebView2`);
+    const count = files.length ? signatures(files).filter(isWebviewInstaller).length : 0;
+    if (count !== 1) throw new Error(`${basename(path)} has ${count} installers of WebView2 signed by Microsoft, and not one`);
     console.log(`${basename(path)}: the installer of WebView2 in it is signed by Microsoft`);
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -137,6 +144,9 @@ export function verify(programs, installers, using = certificate(), untrusted = 
     for (const [path, bytes] of installers) {
       const inside = unpack(bytes).flatMap(([part, data]) => embedded(data).map((program) => [part, program]));
       if (!inside.some(([, { name }]) => name === "uninstaller")) throw new Error(`cannot find a signed uninstaller in ${basename(path)}`);
+      // One that is not found would not be checked. The other one is the installer of WebView2.
+      const count = inside.filter(([, { name }]) => name === "program").length;
+      if (count !== programs.length + 1) throw new Error(`${basename(path)} has ${count} programs, and not ${programs.length + 1}`);
       for (const [part, { name, bytes: program }] of inside) {
         const copy = join(work, `${files.length}.${name === "library" ? "dll" : "exe"}`);
         writeFileSync(copy, program);
@@ -148,7 +158,7 @@ export function verify(programs, installers, using = certificate(), untrusted = 
     let failed = 0;
     files.forEach(([name], i) => {
       // Only one is allowed; see `verifyWebview`.
-      const isWebview = name.includes(" > program of ") && isMicrosoft(found[i]);
+      const isWebview = name.includes(" > program of ") && isWebviewInstaller(found[i]);
       const wrong = isWebview ? undefined : problem(found[i], { thumbprint, untrusted });
       if (wrong) failed++;
       console.log(`${wrong ? "FAIL" : "ok  "} ${name} ${wrong ?? `is signed and timestamped (${found[i].status})`}`);
