@@ -480,7 +480,7 @@ fn check_format(conn: &Connection) -> Result<()> {
 }
 
 /// The wrapped keys, and which key of this vault they hold.
-fn read_header(conn: &Connection) -> Result<(Header, i64)> {
+pub(crate) fn read_header(conn: &Connection) -> Result<(Header, i64)> {
     check_format(conn)?;
     Ok(conn.query_row(
         "SELECT kdf_params, wrapped_vk, recovery_wrapped_vk, key_generation

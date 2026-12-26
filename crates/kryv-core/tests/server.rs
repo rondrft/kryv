@@ -1697,6 +1697,78 @@ fn two_computers_that_change_the_key_at_once_end_with_one() {
     assert_eq!(one.values(), two.values());
 }
 
+/// The first one had asked the server and does not know what happened, so it can neither cancel nor go on.
+#[test]
+#[ignore = "needs a server"]
+fn a_change_that_another_computer_overtook_gives_way() {
+    for is_continued in [false, true] {
+        let (one, two, user, _) = two();
+        one.prove(&user);
+        two.prove(&user);
+        one.prepare_new_key();
+        one.spy.cut(|request| request.url.ends_with("/commit"));
+        assert!(one.kryv.finish_new_key(&mut one.open()).is_err());
+        assert_eq!(one.status().key_change, Some(KeyChange::Sent));
+        let secrets = two.prepare_new_key();
+        two.kryv.finish_new_key(&mut two.open()).unwrap();
+        one.spy.be_honest();
+        one.set("carrito", "KEY", "without network");
+        let result = if is_continued {
+            one.kryv.finish_new_key(&mut one.open())
+        } else {
+            one.kryv.sync(&mut one.open())
+        };
+        assert!(matches!(result, Err(Error::Sync(SyncError::Rotated))));
+        let status = one.status();
+        assert!(status.is_key_changed && status.key_change.is_none());
+        one.accept(&secrets).unwrap();
+        one.sync();
+        two.sync();
+        let expected = ["carrito KEY=without network", "carrito OTHER=same"];
+        assert_eq!(one.values(), expected);
+        assert_eq!(two.values(), expected);
+        assert_eq!(one.status().conflicts, 0);
+    }
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn removing_a_computer_is_remembered_even_if_the_answer_is_lost() {
+    let (one, ..) = two();
+    let mut workspace = one.open();
+    let devices = one.kryv.devices(&mut workspace).unwrap();
+    let other = devices.iter().find(|it| !it.is_current).unwrap().id;
+    let mut is_first = true;
+    one.spy.tamper(move |request, response| {
+        if request.method == "DELETE" && std::mem::take(&mut is_first) {
+            response.status = 502;
+            response.body.clear();
+        }
+    });
+    one.kryv.revoke_device(&mut workspace, &other).unwrap();
+    drop(workspace);
+    assert!(one.status().is_rotation_due);
+}
+
+/// A large vault sends more than what the server accepts at once.
+#[test]
+#[ignore = "needs a server"]
+fn a_change_of_key_waits_when_the_server_asks_for_it() {
+    let (one, _, user, _) = two();
+    one.prove(&user);
+    one.prepare_new_key();
+    let mut waits = 2;
+    one.spy.tamper(move |request, response| {
+        if request.url.contains("/sync/rotation/") && request.url.ends_with("/push") && waits > 0 {
+            waits -= 1;
+            response.status = 429;
+            response.body.clear();
+        }
+    });
+    one.kryv.finish_new_key(&mut one.open()).unwrap();
+    assert!(one.status().key_change.is_none());
+}
+
 #[test]
 #[ignore = "needs a server"]
 fn a_change_of_key_needs_a_recent_sign_in_and_the_password() {

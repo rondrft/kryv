@@ -325,7 +325,29 @@ impl Kryv {
     /// Takes another device out of the account, at once. Needs a recent sign-in. The device still has the
     /// vault key, until [`prepare_new_key`](Self::prepare_new_key) and what follows change it.
     pub fn revoke_device(&self, workspace: &mut Workspace, id: &[u8; 16]) -> Result<()> {
-        self.online(workspace)?.call(|client| client.revoke(id))?;
+        let mut online = self.online(workspace)?;
+        // A change that had already ended does not protect from this device, which could have received it. If this
+        // fails, leaving the device out is still what matters.
+        let _ = online.settle_key(&mut SyncReport::default());
+        let result = online.call(|client| client.revoke(id));
+        // It can have worked, now or in an earlier attempt, and only the answer was lost.
+        let is_gone = result.is_ok()
+            || matches!(
+                result,
+                Err(Error::Sync(
+                    kryv_sync::Error::NotFound
+                        | kryv_sync::Error::Unreachable(_)
+                        | kryv_sync::Error::BadAnswer
+                        | kryv_sync::Error::ServerFailed
+                ))
+            ) && online
+                .call(Client::devices)
+                .is_ok_and(|devices| devices.iter().all(|it| it.id != *id));
+        drop(online);
+        self.keep_session(workspace)?;
+        if !is_gone {
+            return result;
+        }
         workspace
             .vault
             .update_sync_account(|account| account.is_rotation_due = true)?;

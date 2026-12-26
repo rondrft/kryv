@@ -1,6 +1,8 @@
 //! Changing the vault key of an account, which is what leaves out for good a device that was removed: it
 //! keeps what it had, and cannot read anything that comes later.
 
+use std::time::Duration;
+
 use kryv_crypto::SecretKey;
 use kryv_sync::Client;
 use kryv_vault::{Adoption, NewSecrets, Swap};
@@ -10,6 +12,11 @@ use crate::account::{
     MAX_ATTEMPTS, Online, SyncReport, page_for_vault, push_for_server, read_keys,
 };
 use crate::{Error, Kryv, Result, Workspace};
+
+/// How many times in a row a large vault waits for the server, and for how many seconds at most. Usually it is
+/// one second.
+const MOST_WAITS: usize = 5;
+const LONGEST_WAIT: u64 = 15;
 
 /// Where a change of the vault key is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +55,6 @@ impl Kryv {
         if account.is_key_changed {
             return Err(kryv_sync::Error::Rotated.into());
         }
-        self.check_password_of_vault(password)?;
         Ok(workspace.vault.prepare_rotation(password)?)
     }
 
@@ -110,6 +116,9 @@ impl Online<'_> {
             if self.settle_key(&mut report)? {
                 return Ok(report);
             }
+            if self.workspace.vault.rotation()?.is_none() {
+                return Err(kryv_sync::Error::Rotated.into());
+            }
             // The new contents have to include whatever the others have sent.
             report.add(self.exchange()?);
             let generation = self.account.generation;
@@ -163,7 +172,7 @@ impl Online<'_> {
         let mut upload = self.workspace.vault.begin_upload()?;
         while let Some(batch) = self.workspace.vault.next_upload(&mut upload)? {
             let push = push_for_server(&batch, generation);
-            match self.call(|client| client.push_rotation(id, &push)) {
+            match self.push_patiently(id, &push) {
                 Ok(head) if (head.seq, head.head) == (batch.seq(), batch.head()) => {
                     upload.accept(batch);
                 }
@@ -180,12 +189,28 @@ impl Online<'_> {
         Ok(Some(self.workspace.vault.finish_upload(upload)?))
     }
 
+    /// A large vault is more than what the server accepts at once, and starting again would never end.
+    fn push_patiently(&mut self, id: &[u8; 16], push: &kryv_sync::Push) -> Result<kryv_sync::Head> {
+        for _ in 0..MOST_WAITS {
+            match self.call(|client| client.push_rotation(id, push)) {
+                Err(Error::Sync(kryv_sync::Error::SlowDown(seconds)))
+                    if seconds <= LONGEST_WAIT =>
+                {
+                    std::thread::sleep(Duration::from_secs(seconds));
+                }
+                result => return result,
+            }
+        }
+        self.call(|client| client.push_rotation(id, push))
+    }
+
     fn is_key_sent(&self) -> Result<bool> {
         let secrets = self.workspace.vault.rotation()?;
         Ok(secrets.is_some_and(|secrets| secrets.is_sent))
     }
 
-    /// If the server already uses the key that this computer sent, so does this computer from now on.
+    /// If the server already uses the key that this computer sent, so does this computer from now on. If it uses
+    /// another one, the change of this computer is over.
     pub(crate) fn settle_key(&mut self, report: &mut SyncReport) -> Result<bool> {
         if !self.is_key_sent()? {
             return Ok(false);
@@ -194,7 +219,12 @@ impl Online<'_> {
             return Ok(false);
         };
         let vault = &self.workspace.vault;
-        if stored.generation <= self.account.generation || !vault.is_next_key(&stored.contents)? {
+        if stored.generation <= self.account.generation {
+            return Ok(false);
+        }
+        if !vault.is_next_key(&stored.contents)? {
+            // Another device was first, or changed the copy of the server after receiving this key.
+            self.workspace.vault.lose_rotation()?;
             return Ok(false);
         }
         let adoption = vault.adopt_own()?;

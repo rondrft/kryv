@@ -279,6 +279,107 @@ fn a_change_that_another_device_sent_stops_it_and_then_it_starts_again() {
     assert_eq!(one.content(), ["Carrito .env THEIRS=fake"]);
 }
 
+#[test]
+fn a_change_that_lost_against_another_one_can_be_left() {
+    let [mut one, mut two] = devices();
+    let mut server = Server::default();
+    let (_, file) = one.project("Carrito");
+    let id = one.add(file, "KEY", "before");
+    one.sync(&mut server);
+    two.sync(&mut server);
+    one.vault
+        .prepare_rotation_with_params(&password(), &floor())
+        .unwrap();
+    one.vault.confirm_rotation().unwrap();
+    // It never arrives, and the other device changes the key.
+    upload(&mut one);
+    let secrets = rotate(&mut two, &mut server);
+    one.set(id, "KEY", "without network");
+    assert!(!one.vault.is_next_key(&server.contents).unwrap());
+    one.vault.lose_rotation().unwrap();
+    assert!(one.vault.rotation().unwrap().is_none());
+    assert!(one.vault.sync_account().unwrap().unwrap().is_key_changed);
+    assert_eq!(adopt(&mut one, &server, &secrets).unwrap().conflicts, 0);
+    assert!(!one.vault.sync_account().unwrap().unwrap().is_key_changed);
+    one.sync(&mut server);
+    two.sync(&mut server);
+    assert_eq!(one.content(), ["Carrito .env KEY=without network"]);
+    assert_eq!(two.content(), one.content());
+}
+
+#[test]
+fn only_its_own_change_ends_the_reminder() {
+    let [mut one, mut two] = devices();
+    let mut server = Server::default();
+    one.project("Carrito");
+    one.sync(&mut server);
+    two.sync(&mut server);
+    let is_due = |device: &Device| {
+        device
+            .vault
+            .sync_account()
+            .unwrap()
+            .unwrap()
+            .is_rotation_due
+    };
+    for device in [&mut one, &mut two] {
+        device
+            .vault
+            .update_sync_account(|account| account.is_rotation_due = true)
+            .unwrap();
+    }
+    let secrets = rotate(&mut one, &mut server);
+    adopt(&mut two, &server, &secrets).unwrap();
+    // The device that was left out may have received this one.
+    assert!(!is_due(&one) && is_due(&two));
+    rotate(&mut two, &mut server);
+    assert!(!is_due(&two));
+}
+
+/// The server says how many times the key changed, so it can hide one to pass a real conflict for none.
+#[test]
+fn a_hidden_change_of_key_does_not_hide_a_conflict() {
+    let [mut one, mut two] = devices();
+    let mut server = Server::default();
+    let (_, file) = one.project("Carrito");
+    let id = one.add(file, "KEY", "1");
+    one.sync(&mut server);
+    one.set(id, "KEY", "2");
+    one.sync(&mut server);
+    two.sync(&mut server);
+    rotate(&mut one, &mut server);
+    // It has the same revision that the other device had seen, with another content.
+    one.set(id, "KEY", "theirs");
+    one.sync(&mut server);
+    let secrets = rotate(&mut one, &mut server);
+    two.set(id, "KEY", "mine");
+    // `adopt` counts one change.
+    assert_eq!(adopt(&mut two, &server, &secrets).unwrap().conflicts, 1);
+}
+
+#[test]
+fn the_new_key_opens_only_with_the_password_of_the_vault() {
+    let [mut one] = devices();
+    let mut server = Server::default();
+    one.project("Carrito");
+    one.sync(&mut server);
+    let mut other = LockedVault::open(&one.path())
+        .unwrap()
+        .unlock(&password())
+        .unwrap();
+    for is_pending in [false, true] {
+        if is_pending {
+            one.vault.prepare_rotation(&password()).unwrap();
+        }
+        let result = one.vault.prepare_rotation(&next_password());
+        assert!(matches!(result, Err(Error::InvalidCredentials)));
+    }
+    let _ = other.change_password(&next_password()).unwrap();
+    let result = one.vault.prepare_rotation(&password());
+    assert!(matches!(result, Err(Error::InvalidCredentials)));
+    one.vault.prepare_rotation(&next_password()).unwrap();
+}
+
 /// Closes the program after each step, as when the computer turns off, and goes on with what is stored.
 #[test]
 fn it_continues_from_wherever_it_stopped() {
@@ -516,6 +617,17 @@ fn the_password_cannot_change_halfway() {
     one.vault.reopen_rotation().unwrap();
     one.vault.cancel_rotation().unwrap();
     let _ = one.vault.change_password(&next_password()).unwrap();
+    // Without a session it may never end, and that is no reason to keep a password forever.
+    one.vault
+        .prepare_rotation_with_params(&next_password(), &floor())
+        .unwrap();
+    one.vault.confirm_rotation().unwrap();
+    upload(&mut one);
+    one.vault
+        .update_sync_account(|account| account.session = None)
+        .unwrap();
+    let _ = one.vault.change_password(&password()).unwrap();
+    assert!(one.vault.rotation().unwrap().is_none());
 }
 
 #[test]

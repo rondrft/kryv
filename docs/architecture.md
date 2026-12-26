@@ -97,17 +97,22 @@ computer                                server
 ```
 
 - **It is a decision of the user** and not automatic, because it makes new secrets that have to be saved. The
-  reminder stays until it is done.
+  reminder stays until this computer makes a change of its own. A change that comes from another computer does
+  not end it, because the removed one may have received that change too.
 - **Nothing changes until both secrets are saved.** The password is the same.
 - **The server swaps everything in one transaction**, and only if nobody sent anything in the meantime;
   otherwise the computer receives that and starts again. Requests name the number of the key that they use, and
   the ones of the previous key are refused. The previous contents are deleted.
-- **A cut at any point is safe.** Before the swap, the server forgets what was sent after a day. After it, the
-  computer finds that the server already has its key, and finishes. See [format.md](format.md).
+- **A cut at any point leaves a vault that opens and a way to go on.** Before the swap, the server forgets what
+  was sent after a day, and the user continues the change or forgets it. After it, the computer finds that the
+  server already has its key, and finishes. If it finds another key, its own change is over and it asks for the
+  secrets of the other one. See [format.md](format.md).
 - **The other computers cannot learn the new key by themselves**, because anything that they could do, the
   removed one could do too. They ask for the password of the account and the new Secret Key, once. What they
   had not sent is kept and sent under the new key.
-- With two computers changing it at once, one wins and the other accepts its key.
+- With two computers changing it at once, one wins. The other drops its own change, whose secrets are then
+  worth nothing, and asks for the ones that the first one showed.
+- Everything is sent again, so the server counts again from zero the days that it keeps previous values.
 
 What it does not do:
 
@@ -190,7 +195,9 @@ shows newer ones of another device. In that case the vault remembers that the pa
 here are not the ones of the account, and says so until the user creates another Secret Key.
 
 A group is written down before it is sent. If the answer is lost, the device recognizes its own changes when they
-come back, instead of taking them for the ones of another.
+come back, instead of taking them for the ones of another. There is one exception: if another computer changed the
+vault key before that, and the record was modified here once more, it can show a conflict that is not one, or bring
+back something that was deleted here. Nothing is lost.
 
 ### A server that lies
 

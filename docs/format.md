@@ -37,6 +37,7 @@ tables emptied. This document describes format version 1, schema version 5.
 | Sent record key | HKDF-SHA256(vault key, `kryv/v1/sync-records`) | Encrypts what is sent |
 | Chain key | HKDF-SHA256(vault key, `kryv/v1/sync-chain`) | HMAC-SHA256 of each link |
 | Id key | HKDF-SHA256(vault key, `kryv/v1/sync-ids`) | HMAC-SHA256 of the ids that the server sees |
+| Key name | First 16 bytes of HKDF-SHA256(vault key, `kryv/v1/sync-name`) | Tells which vault key a revision belongs to. Not secret by itself, but it is only sent encrypted |
 
 `kdf_params` is 30 bytes: version `1`, a reserved `0`, then memory in KiB, passes and lanes as
 little-endian `u32`, then a 16-byte salt. Accepted costs are 64 MiB to 1 GiB, 3 to 64 passes and 1
@@ -99,9 +100,12 @@ opens and a change that continues:
 1. **Prepared.** `sync_rotation` holds, encrypted under the current record key: the new vault key wrapped by the
    next key (associated data `kryv/v1/wrap/next`), the new header with both of its wrapped keys, the copy for
    the server, the new Secret Key and the new recovery key. Nothing else has changed.
-2. **Saved.** The user said that both secrets are safe. A new password is refused until the change ends.
+2. **Saved.** The user said that both secrets are safe. A new password is refused until
+   the change ends or is forgotten. If the computer has no session with the server, a new password forgets it,
+   because it may never end.
 3. **Sent.** Before asking the server to change, the row also gets the end of the new chain and the revision of
-   each record in it, to recognize the change if the answer is lost. It can no longer be cancelled.
+   each record in it, to recognize the change if the answer is lost. It can no longer be cancelled. If the server
+   turns out to have another key, the row is deleted and that key is asked for, as in the other computers.
 4. **Done.** One transaction encrypts every row again under the new record key, computes the blind indexes
    again, replaces the header, adds 1 to `vault_header.key_generation`, removes `sync_rotation` and ends the
    session. The application and the command line start another session at once.
@@ -110,9 +114,11 @@ A program that opened the vault before the last step compares `key_generation` b
 It may also report that a record is damaged if it reads in that moment; opening the vault again is enough.
 
 The other computers receive the whole chain under the new key, check it, and do the last step with what they
-had not sent on top. A record that the change sent carries the revision that it had under the previous key
-(field 8), if the computer that changed the key had not modified it. With it, another computer that modified the
-same record without network knows that nobody else did, so that is not a conflict.
+had not sent on top. A record that the change sent carries the name of the previous key and the revision that
+it had under it (field 8), if the computer that changed the key had not modified it. With it, another computer that modified the
+same record without network knows that nobody else did, so that is not a conflict. The name keeps
+a server from hiding one of two changes, which would give the same number to another content. A computer that
+missed more than one change compares nothing, and may show a conflict that is not one.
 
 A backup or a copy of the file made before the change opens with the password and the recovery key of then,
 and has the previous vault key.
@@ -131,7 +137,8 @@ under a password that it guessed, which is why the user has to confirm that no S
 below the minimum of Kryv, or above 256 MiB, 64 passes or 4 lanes, is refused.
 
 **Record.** The plaintext has the fields of any other record: type, id, project, parent, date, contents,
-zeros up to a multiple of 256 bytes, and the revision under the previous vault key when there is one. The contents are those of the local record. The associated data is
+zeros up to a multiple of 256 bytes, and, when there is one, the name of the previous vault key (16) followed by
+the revision under it (8). The contents are those of the local record. The associated data is
 `sync_record`, the id that the server sees, the revision in the server, the account, the project that the
 server sees and the flags. That id is the first 16 bytes of HMAC-SHA256(id key, type || id).
 

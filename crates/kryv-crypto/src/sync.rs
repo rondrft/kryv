@@ -14,6 +14,7 @@ use crate::{Error, KdfParams, RecordKey, RecoveryKey, Result, VaultKey, WrappedK
 const SYNC_RECORDS_INFO: &[u8] = b"kryv/v1/sync-records";
 const SYNC_CHAIN_INFO: &[u8] = b"kryv/v1/sync-chain";
 const SYNC_IDS_INFO: &[u8] = b"kryv/v1/sync-ids";
+const SYNC_NAME_INFO: &[u8] = b"kryv/v1/sync-name";
 const SYNC_KEK_INFO: &[u8] = b"kryv/v1/sync-kek";
 const SERVER_WRAP_AAD: &[u8] = b"kryv/v1/wrap/server";
 
@@ -212,20 +213,29 @@ pub struct SyncKeys {
     records: RecordKey,
     chain: Key,
     ids: Key,
+    name: [u8; ID_LEN],
 }
 
 impl SyncKeys {
     pub(crate) fn derive(vault: &Key) -> Result<Self> {
+        let mut name = [0; ID_LEN];
+        name.copy_from_slice(&subkey(vault, SYNC_NAME_INFO)?.expose_secret()[..ID_LEN]);
         Ok(Self {
             records: RecordKey(subkey(vault, SYNC_RECORDS_INFO)?),
             chain: subkey(vault, SYNC_CHAIN_INFO)?,
             ids: subkey(vault, SYNC_IDS_INFO)?,
+            name,
         })
     }
 
     /// Encrypts records.
     pub fn records(&self) -> &RecordKey {
         &self.records
+    }
+
+    /// Tells the vault key from any other one, without saying anything about it.
+    pub fn name(&self) -> [u8; ID_LEN] {
+        self.name
     }
 
     /// The id that the server sees instead of a local one, which also appears in repositories.

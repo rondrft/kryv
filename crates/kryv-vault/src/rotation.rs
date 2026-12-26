@@ -25,10 +25,10 @@ use crate::repo::audit::{AuditAction, AuditObject};
 use crate::repo::{self, Contents, audit};
 use crate::seal::{Keys, now_ms};
 use crate::sync::{
-    self, Batch, Group, Incoming, Kind, Local, PREVIOUS_REV, Received, STATE, Seen, State, States,
-    fits_with, read_state, write_state,
+    self, Batch, Group, Incoming, Kind, Local, PREVIOUS, Previous, Received, STATE, Seen, State,
+    States, fits_with, read_state, write_state,
 };
-use crate::vault::{Header, OldKey, UNLOCK_TARGET, reject_empty};
+use crate::vault::{Header, OldKey, UNLOCK_TARGET, read_header, reject_empty};
 use crate::{Distrust, Error, ProjectId, Result, Vault};
 
 const TABLE: &str = "sync_rotation";
@@ -67,6 +67,8 @@ struct Sent {
 /// Everything that goes to the server under the new key.
 pub struct Upload {
     sync: SyncKeys,
+    /// The one of the key that ends.
+    name: [u8; 16],
     account: [u8; 16],
     device: [u8; 16],
     replaced: [u8; 32],
@@ -124,7 +126,10 @@ impl Vault {
     /// there was one already, returns that one. The password is the one of this vault.
     pub fn prepare_rotation(&mut self, password: &SecretString) -> Result<NewSecrets> {
         match self.rotation()? {
-            Some(secrets) => Ok(secrets),
+            Some(secrets) => {
+                self.header_of(password)?;
+                Ok(secrets)
+            }
             None => {
                 self.prepare_rotation_with_params(password, &KdfParams::calibrate(UNLOCK_TARGET)?)
             }
@@ -138,6 +143,7 @@ impl Vault {
         params: &KdfParams,
     ) -> Result<NewSecrets> {
         reject_empty(password)?;
+        let current = self.header_of(password)?;
         let id = self.sync_account()?.ok_or(Error::NotSynchronized)?.id;
         let key = VaultKey::generate()?;
         let recovery = RecoveryKey::generate()?;
@@ -165,6 +171,10 @@ impl Vault {
             key,
         };
         let (tx, keys) = self.write()?;
+        // All of it opens with this password, so it has to be the one of the vault still.
+        if read_header(&tx)?.0.wrapped_vk != current.wrapped_vk {
+            return Err(Error::ChangedMeanwhile);
+        }
         // Another program can have been faster.
         let secrets = match load(&tx, keys)? {
             Some(other) => other.secrets,
@@ -175,6 +185,18 @@ impl Vault {
         };
         tx.commit()?;
         Ok(secrets)
+    }
+
+    /// The header of this vault, if the password is the one that opens it.
+    fn header_of(&self, password: &SecretString) -> Result<Header> {
+        let (header, _) = read_header(self.read().0)?;
+        let params = KdfParams::from_bytes(&header.kdf_params)?;
+        let wrapped = WrappedKey::from_bytes(&header.wrapped_vk)?;
+        match VaultKey::unwrap_with_password(&wrapped, password, &params) {
+            Ok(_) => Ok(header),
+            Err(kryv_crypto::Error::Decrypt) => Err(Error::InvalidCredentials),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// The user has the new Secret Key and the new recovery key, so the change can go on.
@@ -191,6 +213,17 @@ impl Vault {
         if load(&tx, keys)?.is_some_and(|pending| pending.secrets.is_sent) {
             return Err(Error::RotationPending);
         }
+        tx.execute("DELETE FROM sync_rotation", [])?;
+        tx.commit()
+    }
+
+    /// The server has a key that is not the next one of this vault, so this change can never end. The one of
+    /// the server has to be received.
+    pub fn lose_rotation(&mut self) -> Result<()> {
+        let (tx, keys) = self.write()?;
+        let mut account = sync::require_account(&tx, keys)?;
+        account.is_key_changed = true;
+        sync::save_account(&tx, keys, &account)?;
         tx.execute("DELETE FROM sync_rotation", [])?;
         tx.commit()
     }
@@ -237,6 +270,7 @@ impl Vault {
         });
         Ok(Upload {
             sync: pending.key.sync_keys()?,
+            name: keys.vault.sync_keys()?.name(),
             account: account.id,
             device: session.device,
             replaced: account.head,
@@ -270,10 +304,13 @@ impl Vault {
             }
             // For a device that has a change of its own to know that nobody else changed it.
             let state = upload.states.get(&(local.kind, local.id));
-            let previous_rev = state
-                .filter(|it| it.synced_rev == rev && fits_with(&contents, PREVIOUS_REV))
-                .map(|it| it.server_rev);
-            if !group.add(&Local { rev, ..*local }, 0, previous_rev, &contents)? {
+            let previous = state
+                .filter(|it| it.synced_rev == rev && fits_with(&contents, PREVIOUS))
+                .map(|it| Previous {
+                    key: upload.name,
+                    rev: it.server_rev,
+                });
+            if !group.add(&Local { rev, ..*local }, 0, previous, &contents)? {
                 break;
             }
             upload.remaining.pop_front();
@@ -399,11 +436,7 @@ impl Vault {
         }
         let is_own = adoption.sent.is_some();
         let states = sync::load_states(&tx, old)?;
-        // The numbers of an earlier key mean something else.
-        let seen: Seen = match account.generation + 1 == generation {
-            true => states.iter().map(|(at, it)| (*at, it.server_rev)).collect(),
-            false => Seen::new(),
-        };
+        let seen = Seen::load(&tx, old)?;
         let (states, gone) = carry_over(states, adoption.sent, &incoming);
         if !is_own {
             // Whoever changed the key had everything that the server had, so what is missing is what
@@ -434,7 +467,8 @@ impl Vault {
         account.is_key_unsaved = false;
         account.is_password_elsewhere = false;
         account.is_key_changed = false;
-        account.is_rotation_due = false;
+        // Somebody else can have changed it before this vault left a device out.
+        account.is_rotation_due &= !is_own;
         let received = sync::store(&tx, &next, account, incoming, seen)?;
         audit::record(&tx, &next, AuditAction::KeyChanged, AuditObject::Vault)?;
         // The previous key is about to disappear, so this is the last moment to notice a mistake.
@@ -644,7 +678,9 @@ pub(crate) fn verify(conn: &Connection, keys: &Keys) -> Result<()> {
 /// The password or the Secret Key are about to change, and a change of the vault key has the current ones.
 /// If the user never kept its secrets it can be forgotten, and otherwise it has to end first.
 pub(crate) fn make_way(tx: &Connection, keys: &Keys) -> Result<()> {
-    if load(tx, keys)?.is_some_and(|pending| pending.secrets.is_saved) {
+    // Without a session it may never end. The user has its secrets, so if it did, this vault can receive it.
+    let can_end = sync::load_account(tx, keys)?.is_some_and(|account| account.session.is_some());
+    if can_end && load(tx, keys)?.is_some_and(|pending| pending.secrets.is_saved) {
         return Err(Error::RotationPending);
     }
     tx.execute("DELETE FROM sync_rotation", [])?;

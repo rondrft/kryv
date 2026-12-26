@@ -365,13 +365,43 @@ struct Remote {
     id: [u8; 16],
     project: ProjectId,
     server_rev: u64,
-    /// Revision that it had under the previous vault key, if it has not changed since then.
-    previous_rev: Option<u64>,
+    /// What it was under the previous vault key, if it has not changed since then.
+    previous: Option<Previous>,
     contents: Contents,
 }
 
-/// Revisions that this vault had seen under the previous vault key.
-pub(crate) type Seen = HashMap<(Kind, [u8; 16]), u64>;
+/// Which revision a record had before the vault key changed, and under which key. The server counts the
+/// changes of key, so its word is not enough to know which one that was.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Previous {
+    pub(crate) key: [u8; 16],
+    pub(crate) rev: u64,
+}
+
+/// What the server had of this vault under the previous vault key.
+#[derive(Default)]
+pub(crate) struct Seen {
+    key: [u8; 16],
+    states: States,
+}
+
+impl Seen {
+    /// Reads it before the key changes. What was sent without an answer does not count, because another device
+    /// can have taken that revision.
+    pub(crate) fn load(conn: &Connection, keys: &Keys) -> Result<Self> {
+        Ok(Self {
+            key: keys.vault.sync_keys()?.name(),
+            states: load_states(conn, keys)?,
+        })
+    }
+
+    /// The state of this vault that a record comes from, if nobody else changed it in the meantime.
+    fn origin(&self, remote: &Remote) -> Option<State> {
+        let previous = remote.previous.filter(|it| it.key == self.key)?;
+        let state = self.states.get(&(remote.kind, remote.id))?;
+        (state.server_rev == previous.rev).then_some(*state)
+    }
+}
 
 /// A record of this vault and its revision.
 pub(crate) struct Local {
@@ -534,7 +564,7 @@ pub(crate) fn require_account(conn: &Connection, keys: &Keys) -> Result<Account>
     load_account(conn, keys)?.ok_or(Error::NotSynchronized)
 }
 
-fn load_account(conn: &Connection, keys: &Keys) -> Result<Option<Account>> {
+pub(crate) fn load_account(conn: &Connection, keys: &Keys) -> Result<Option<Account>> {
     let payload: Option<Vec<u8>> = conn
         .query_row("SELECT payload FROM sync_account WHERE id = 1", [], |row| {
             row.get(0)
@@ -545,7 +575,7 @@ fn load_account(conn: &Connection, keys: &Keys) -> Result<Option<Account>> {
         .transpose()
 }
 
-fn save_account(tx: &Connection, keys: &Keys, account: &Account) -> Result<()> {
+pub(crate) fn save_account(tx: &Connection, keys: &Keys, account: &Account) -> Result<()> {
     let session = account.session.as_ref();
     let access_until = session.map(|it| it.access_until.to_le_bytes());
     let keys_version = account.keys_version.to_le_bytes();
@@ -1057,7 +1087,7 @@ impl<'a> Group<'a> {
         &mut self,
         local: &Local,
         base: u64,
-        previous_rev: Option<u64>,
+        previous: Option<Previous>,
         contents: &Contents,
     ) -> Result<bool> {
         let mut entry = Entry {
@@ -1071,7 +1101,7 @@ impl<'a> Group<'a> {
             },
             hash: [0; 32],
         };
-        let plain = pad(local, previous_rev, contents)?;
+        let plain = pad(local, previous, contents)?;
         let payload = self
             .sync
             .records()
@@ -1234,8 +1264,8 @@ fn name(conn: &Connection, keys: &Keys, kind: Kind, contents: &Contents) -> Resu
 /// Everything in the plaintext of a record except its body and its padding.
 const FIXED: usize = 1 + (5 + 1) + (5 + 16) * 3 + (5 + 8) + 5 + 5;
 
-/// What the revision under the previous vault key adds to it.
-pub(crate) const PREVIOUS_REV: usize = 5 + 8;
+/// What the key and the revision of before add to it.
+pub(crate) const PREVIOUS: usize = 5 + 16 + 8;
 
 pub(crate) fn fits(contents: &Contents) -> bool {
     fits_with(contents, 0)
@@ -1248,11 +1278,11 @@ pub(crate) fn fits_with(contents: &Contents, more: usize) -> bool {
 
 fn pad(
     local: &Local,
-    previous_rev: Option<u64>,
+    previous: Option<Previous>,
     contents: &Contents,
 ) -> Result<Zeroizing<Vec<u8>>> {
-    let previous_rev = previous_rev.map(u64::to_le_bytes);
-    let size = FIXED + previous_rev.map_or(0, |_| PREVIOUS_REV) + contents.body.len();
+    let previous = previous.map(|it| [it.key.as_slice(), &it.rev.to_le_bytes()].concat());
+    let size = FIXED + previous.as_ref().map_or(0, |_| PREVIOUS) + contents.body.len();
     let padding = vec![0; size.next_multiple_of(BLOCK) - size];
     // The only kind without a parent, which would otherwise be shorter than the rest.
     let parent = contents.parent.unwrap_or(local.id);
@@ -1264,7 +1294,7 @@ fn pad(
         Some(&contents.updated_at.to_le_bytes()),
         Some(&contents.body),
         Some(&padding),
-        previous_rev.as_ref().map(<[u8; 8]>::as_slice),
+        previous.as_deref(),
     ])
     .map_err(|_| kryv_crypto::Error::Encrypt.into())
 }
@@ -1351,7 +1381,7 @@ impl Vault {
         if account.head != incoming.start || account.id != incoming.account {
             return Err(Error::ChangedMeanwhile);
         }
-        let received = store(&tx, keys, account, incoming, Seen::new())?;
+        let received = store(&tx, keys, account, incoming, Seen::default())?;
         tx.commit()?;
         Ok(received)
     }
@@ -1514,7 +1544,7 @@ fn read_record(plain: &[u8], entry: &Entry) -> Result<Remote, Malformed> {
         updated_at,
         body,
         padding,
-        previous_rev,
+        previous,
     ] = codec::decode(plain)?;
     let kind = Kind::from_byte(codec::byte(kind)?).ok_or(Malformed)?;
     let id = array(id)?;
@@ -1536,8 +1566,14 @@ fn read_record(plain: &[u8], entry: &Entry) -> Result<Remote, Malformed> {
         id,
         project: ProjectId::from_bytes(project),
         server_rev: entry.rev,
-        previous_rev: previous_rev
-            .map(|rev| Ok(u64::from_le_bytes(array(Some(rev))?)))
+        previous: previous
+            .map(|bytes| {
+                let (key, rev) = bytes.split_at_checked(16).ok_or(Malformed)?;
+                Ok(Previous {
+                    key: array(Some(key))?,
+                    rev: u64::from_le_bytes(array(Some(rev))?),
+                })
+            })
             .transpose()?,
         contents: Contents {
             parent: (kind != Kind::Project).then_some(parent),
@@ -1709,14 +1745,11 @@ impl Merge<'_> {
         let is_changed = state.is_none_or(|state| state.synced_rev != rev);
         let is_same =
             local.is_deleted == remote.contents.is_deleted && *local.body == *remote.contents.body;
-        let seen = self.seen.get(&(remote.kind, remote.id));
-        if let Some(state) = state
-            && is_changed
-            && remote.previous_rev.is_some()
-            && remote.previous_rev.as_ref() == seen
+        if let Some(origin) = self.seen.origin(&remote)
+            && origin.synced_rev != rev
         {
             // Only the key changed there, so the change of this device goes on top.
-            next.synced_rev = state.synced_rev;
+            next.synced_rev = origin.synced_rev;
             return self.set_state(next);
         }
         next.synced_rev = rev;
