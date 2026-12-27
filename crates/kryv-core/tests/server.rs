@@ -2151,6 +2151,45 @@ fn a_user_with_only_the_new_recovery_key_goes_on() {
     new.kryv.join(&mut access, &account, false).unwrap();
 }
 
+/// The backup keeps its own key, so it opens with what the user had then, and joins with what they have now.
+#[test]
+#[ignore = "needs a server"]
+fn a_backup_from_before_a_change_of_key_can_be_restored_after_it() {
+    let (one, two, user, old_key) = two();
+    let backup = one.dir.path().join("before.kryv");
+    one.open().export(&backup).unwrap();
+    let before = one.values();
+    one.prove(&user);
+    let secrets = one.prepare_new_key();
+    one.kryv.finish_new_key(&mut one.open()).unwrap();
+    one.set("carrito", "KEY", "after");
+    one.sync();
+    assert!(two.kryv.sign_out(&mut two.open()).unwrap());
+
+    // In another computer, and over the vault that made the change.
+    let new = Pc::new();
+    for (pc, is_over) in [(&new, false), (&one, true)] {
+        if is_over {
+            assert!(new.kryv.sign_out(&mut new.open()).unwrap());
+        }
+        let credential = Credential::Password(&password());
+        pc.kryv.import(&backup, credential, is_over).unwrap();
+        pc.kryv.unlock(Credential::Password(&password())).unwrap();
+        assert_eq!(pc.values(), before);
+        assert!(pc.open().account_status().unwrap().is_none());
+        let mut access = pc.try_sign_in(&user, Some(0)).unwrap();
+        let old = proof(password(), Some(&old_key));
+        let result = pc.kryv.join(&mut access, &old, true);
+        assert!(matches!(result, Err(Error::WrongAccountSecret)));
+        assert_eq!(pc.values(), before);
+        let right = proof(password(), Some(&secrets.secret_key));
+        pc.kryv.join(&mut access, &right, true).unwrap();
+        pc.sync();
+        assert!(pc.values().contains(&"carrito KEY=after".to_owned()));
+        assert!(!pc.status().is_key_changed);
+    }
+}
+
 /// After a change of key, an old backup of the server has another key too.
 #[test]
 #[ignore = "needs a server"]
