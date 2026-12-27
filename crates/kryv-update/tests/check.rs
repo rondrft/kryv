@@ -206,6 +206,38 @@ fn the_same_or_an_older_version_is_never_offered() {
     ));
 }
 
+/// Otherwise whoever stole a key once, or a computer with a wrong clock, could stop every later version.
+#[test]
+fn a_number_from_the_future_does_not_stop_the_ones_of_today() {
+    let source = Source::new(
+        "https://kryv.example/x".to_owned(),
+        vec![key(1).verifying_key().to_bytes()],
+    )
+    .unwrap();
+    let day = 24 * 60 * 60;
+    let today = u64::try_from(NOW).unwrap() / 1000;
+    for (sequence, is_right) in [
+        (today, true),
+        (today + day, true),
+        (today + day + 1, false),
+        (u64::MAX, false),
+    ] {
+        let payload = format!(
+            r#"{{"format":1,"sequence":{sequence},"version":"0.2.0","published":1,"expires":9000000000000,"notes":"","files":[{{"target":"x86_64-pc-windows-msvc","url":"https://kryv.example/s","size":1,"sha256":"{}"}}]}}"#,
+            "0".repeat(64)
+        );
+        let known = Known {
+            version: "0.1.0".parse().unwrap(),
+            sequence: 0,
+            now: NOW,
+        };
+        let text = sign(&key(1), &payload).into_bytes();
+        let result = check(&Fixed(text), &source, &known);
+        assert_eq!(result.is_ok(), is_right, "{sequence}");
+        assert!(is_right || matches!(result, Err(Error::Early)));
+    }
+}
+
 #[test]
 fn only_the_keys_of_the_build_count() {
     let site = Site::new();

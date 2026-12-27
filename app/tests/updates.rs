@@ -41,12 +41,16 @@ impl Transport for Network {
 
 impl Network {
     fn publish(&self, version: &str, sequence: u64) {
+        self.publish_until(version, sequence, 9_000_000_000_000);
+    }
+
+    fn publish_until(&self, version: &str, sequence: u64, expires: i64) {
         let sha256 = kryv_crypto::sha256(&[INSTALLER])
             .map(|byte| format!("{byte:02x}"))
             .concat();
         let payload = json!({
             "format": 1, "sequence": sequence, "version": version,
-            "published": 1_700_000_000_000_i64, "expires": 9_000_000_000_000_i64,
+            "published": 1_700_000_000_000_i64, "expires": expires,
             "notes": "- Fixes\n- One with a strange \u{202e}character",
             "files": [{
                 "target": "x86_64-pc-windows-msvc", "url": "https://files.example/setup.exe",
@@ -150,6 +154,40 @@ fn the_choice_and_the_last_number_survive_a_restart() {
     assert!(view(&updates)["problem"].is_string());
     updates.set_automatic(false).unwrap();
     assert_eq!(view(&updates)["isAutomatic"], false);
+}
+
+/// A version can be withdrawn by letting its list expire.
+#[test]
+fn a_version_that_expired_is_not_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    let network = Network::default();
+    let (updates, events) = updates(dir.path(), &network);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let expires = i64::try_from(now).unwrap() + 1500;
+    network.publish_until("0.2.0", 1, expires);
+    updates.check().unwrap();
+    assert_eq!(view(&updates)["found"]["version"], "0.2.0");
+    std::thread::sleep(Duration::from_millis(1600));
+    assert_eq!(updates.install("0.2.0").unwrap_err().kind, Kind::Stale);
+    assert!(events.try_recv().is_err());
+    updates.check().unwrap_err();
+    assert!(view(&updates)["found"].is_null());
+}
+
+#[test]
+fn looking_once_a_day_does_not_start_again_with_the_application() {
+    let dir = tempfile::tempdir().unwrap();
+    let network = Network::default();
+    network.publish("0.1.0", 1);
+    let (first, events) = updates(dir.path(), &network);
+    first.set_automatic(true).unwrap();
+    events.recv_timeout(Duration::from_secs(5)).unwrap();
+    drop(first);
+    let (second, _) = updates(dir.path(), &network);
+    assert!(second.next_check() > Duration::from_secs(23 * 60 * 60));
 }
 
 #[test]

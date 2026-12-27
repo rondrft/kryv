@@ -26,6 +26,9 @@ const MAX_MANIFEST: usize = 64 * 1024;
 /// Largest installer accepted, in bytes. Ten times what it is now.
 const MAX_INSTALLER: u64 = 200 * 1024 * 1024;
 
+/// How far ahead the clock of whoever signs can be, in seconds.
+const AHEAD: u64 = 24 * 60 * 60;
+
 /// Where the manifest is, and who can sign it.
 #[derive(Debug, Clone)]
 pub struct Source {
@@ -75,6 +78,12 @@ pub fn check(transport: &dyn Transport, source: &Source, known: &Known) -> Resul
     let release = manifest::open(&answer, &source.keys)?;
     if release.sequence < known.sequence {
         return Err(Error::Older);
+    }
+    // The number is the time of the signature in seconds. Accepting one from the future would refuse every
+    // manifest until then, also the ones that come after a stolen key was replaced.
+    let latest = u64::try_from(known.now / 1000).unwrap_or(0) + AHEAD;
+    if release.sequence > latest {
+        return Err(Error::Early);
     }
     if release.expires < known.now {
         return Err(Error::Expired);

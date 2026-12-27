@@ -1,6 +1,17 @@
 // The list of versions that Kryv trusts, and the keys that sign it. See docs/releasing.md.
 
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomBytes,
+  scryptSync,
+  sign,
+  verify,
+} from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 
@@ -10,6 +21,12 @@ const DOMAIN = Buffer.from("kryv/v1/update\n");
 const TARGET = "x86_64-pc-windows-msvc";
 const DAY = 24 * 60 * 60 * 1000;
 const PASSWORD = "KRYV_UPDATE_KEY_PASSWORD";
+/** The same limits as Kryv, which refuses anything else without saying why. */
+const MOST_BYTES = 200 * 1024 * 1024;
+const PLAIN = /^[!-~]{1,2048}$/;
+/** 128 MiB for each attempt to guess the password. The usual format of a key costs almost nothing. */
+const COST = { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 };
+const KIND = "kryv-update-key-1";
 
 const rawPublic = (key) => createPublicKey(key).export({ format: "der", type: "spki" }).subarray(-32);
 
@@ -27,19 +44,31 @@ export function createKey(file, env) {
   const passphrase = password(env);
   if (passphrase.length < 16) throw new Error("the password needs 16 characters or more");
   const { privateKey } = generateKeyPairSync("ed25519");
-  const pem = privateKey.export({ format: "pem", type: "pkcs8", cipher: "aes-256-cbc", passphrase });
-  writeFileSync(path, pem, { flag: "wx", mode: 0o600 });
+  const [salt, nonce] = [randomBytes(16), randomBytes(12)];
+  const cipher = createCipheriv("aes-256-gcm", scryptSync(passphrase, salt, 32, COST), nonce).setAAD(Buffer.from(KIND));
+  const sealed = Buffer.concat([cipher.update(privateKey.export({ format: "der", type: "pkcs8" })), cipher.final()]);
+  const parts = { salt, nonce, tag: cipher.getAuthTag(), key: sealed };
+  const text = Object.fromEntries(Object.entries(parts).map(([name, bytes]) => [name, bytes.toString("base64")]));
+  writeFileSync(path, `${JSON.stringify({ kind: KIND, ...text }, null, 2)}\n`, { flag: "wx", mode: 0o600 });
   return rawPublic(privateKey);
 }
 
 export function readKey(file, env) {
-  const text = readFileSync(file, "utf8");
-  if (!text.includes("BEGIN ENCRYPTED PRIVATE KEY")) throw new Error("the key has to be encrypted with a password");
+  let parts;
+  try {
+    parts = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  if (parts?.kind !== KIND) throw new Error("that is not a key made with keygen, which encrypts it");
+  const [salt, nonce, tag, sealed] = ["salt", "nonce", "tag", "key"].map((name) => Buffer.from(parts[name], "base64"));
+  const opener = scryptSync(password(env), salt, 32, COST);
   let key;
   try {
-    key = createPrivateKey({ key: text, passphrase: password(env) });
-  } catch (error) {
-    throw new Error(error.message.includes(PASSWORD) ? error.message : "that password does not open the key");
+    const decipher = createDecipheriv("aes-256-gcm", opener, nonce, { authTagLength: 16 }).setAAD(Buffer.from(KIND)).setAuthTag(tag);
+    key = createPrivateKey({ key: Buffer.concat([decipher.update(sealed), decipher.final()]), format: "der", type: "pkcs8" });
+  } catch {
+    throw new Error("that password does not open the key");
   }
   if (key.asymmetricKeyType !== "ed25519") throw new Error("the key is not of Ed25519");
   return key;
@@ -52,13 +81,15 @@ export const asRust = (key) => `[${[...key].map((byte) => `0x${byte.toString(16)
 export function pinnedKeys(source = readFileSync(resolve(root, "crates/kryv-update/src/pinned.rs"), "utf8")) {
   const list = /pub const KEYS[^=]*= &\[([\s\S]*?)\];/.exec(source);
   if (!list) throw new Error("cannot find the keys in pinned.rs");
-  return [...list[1].matchAll(/\[([^[\]]+)\]/g)].map(([, bytes]) => Buffer.from(bytes.split(",").map((it) => it.trim()).filter(Boolean).map(Number)));
+  return [...list[1].replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "").matchAll(/\[([^[\]]+)\]/g)].map(([, bytes]) => Buffer.from(bytes.split(",").map((it) => it.trim()).filter(Boolean).map(Number)));
 }
 
 /** Writes and signs the contents. The number grows with the clock, so nobody has to remember the last one. */
 export function createManifest({ version, notes, url, installer, days = 180, now = Date.now() }, keys) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("the version has to be three numbers");
   if (!url.startsWith("https://") && !/^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(url)) throw new Error("the address has to be https");
+  if (!PLAIN.test(url) || /[\\@"<>]/.test(url)) throw new Error("the address has a character that Kryv refuses");
+  if (installer.length > MOST_BYTES) throw new Error("the installer is larger than what Kryv accepts");
   if (Buffer.byteLength(notes) > 8192) throw new Error("the notes are longer than 8 KiB");
   const payload = Buffer.from(
     JSON.stringify({

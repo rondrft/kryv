@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createHash, generateKeyPairSync } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "vitest";
@@ -7,7 +8,7 @@ import { add, section, sectionOf } from "./changelog.mjs";
 import { asRust, createKey, createManifest, openManifest, pinnedKeys, rawPublic, readKey } from "./manifest.mjs";
 import { notices } from "./notices.mjs";
 import { root } from "./packages.mjs";
-import { bump } from "./release.mjs";
+import { bump, checkSums } from "./release.mjs";
 import { rustSbom, steady } from "./sbom.mjs";
 
 const work = mkdtempSync(join(tmpdir(), "kryv-release-"));
@@ -50,11 +51,15 @@ test("a version only goes up", () => {
 });
 
 test("a key stays encrypted and out of the repository, and signs what Kryv accepts", () => {
-  const file = join(work, "update.pem");
+  const file = join(work, "update.key");
   const key = createKey(file, env);
-  expect(readFileSync(file, "utf8")).toContain("ENCRYPTED");
+  expect(readFileSync(file, "utf8")).not.toContain(Buffer.from(rawPublic(readKey(file, env))).toString("base64"));
+  const cheap = generateKeyPairSync("ed25519").privateKey;
+  const usual = join(work, "usual.pem");
+  writeFileSync(usual, cheap.export({ format: "pem", type: "pkcs8", cipher: "aes-256-cbc", passphrase: env.KRYV_UPDATE_KEY_PASSWORD }));
+  expect(() => readKey(usual, env)).toThrow("keygen");
   expect(() => createKey(file, env)).toThrow("already");
-  expect(() => createKey(join(root, "update.pem"), env)).toThrow("out of the repository");
+  expect(() => createKey(join(root, "update.key"), env)).toThrow("out of the repository");
   expect(() => createKey(join(work, "other.pem"), { KRYV_UPDATE_KEY_PASSWORD: "short" })).toThrow("16");
   expect(() => readKey(file, {})).toThrow("KRYV_UPDATE_KEY_PASSWORD");
   expect(() => readKey(file, { KRYV_UPDATE_KEY_PASSWORD: "another password here" })).toThrow("does not open");
@@ -63,6 +68,7 @@ test("a key stays encrypted and out of the repository, and signs what Kryv accep
   expect(rawPublic(secret).equals(key)).toBe(true);
   expect(pinnedKeys(`pub const KEYS: &[[u8; 32]] = &[\n    ${asRust(key)},\n];`)).toEqual([key]);
   expect(pinnedKeys("pub const KEYS: &[[u8; 32]] = &[];")).toEqual([]);
+  expect(pinnedKeys(`pub const KEYS: &[[u8; 32]] = &[\n    // ${asRust(key)},\n];`)).toEqual([]);
 
   const about = { version: "0.2.0", notes: "Fixes", url: "https://kryv.example/setup.exe", installer: Buffer.from("fake") };
   const text = createManifest({ ...about, now: 1_800_000_000_000 }, [secret]);
@@ -72,6 +78,19 @@ test("a key stays encrypted and out of the repository, and signs what Kryv accep
   expect(() => openManifest(text, [Buffer.alloc(32, 1)])).toThrow("refuse");
   expect(() => createManifest({ ...about, url: "http://kryv.example/x" }, [secret])).toThrow("https");
   expect(() => createManifest({ ...about, version: "0.2" }, [secret])).toThrow();
+  for (const strange of ["https://user@kryv.example/x", "https://kryv.example/a b", "https://kryv.example/\u00f1"]) {
+    expect(() => createManifest({ ...about, url: strange }, [secret])).toThrow("character");
+  }
+});
+
+test("a file that changed after the build is not signed", () => {
+  const folder = join(work, "dist");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "setup.exe"), "fake");
+  writeFileSync(join(folder, "SHA256SUMS"), `${createHash("sha256").update("fake").digest("hex")}  setup.exe\n`);
+  expect(checkSums(folder)).toBe(1);
+  writeFileSync(join(folder, "setup.exe"), "other");
+  expect(() => checkSums(folder)).toThrow("setup.exe");
 });
 
 test("every package has its license, once for each text", () => {

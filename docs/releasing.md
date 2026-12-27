@@ -27,7 +27,7 @@ publishes: it says what to do next. Work in a clean clone whose path does not sa
 4. **Test** that installer, and not another build, in the virtual machine.
 5. **Publish** the files. This is by hand, and there is no command for it.
 6. **Offer it to the installed copies**, when the files are already in their place:
-   `node scripts/release.mjs manifest https://ADDRESS/Kryv_0.2.0_x64-setup.exe D:\keys\update.pem` writes
+   `node scripts/release.mjs manifest https://ADDRESS/Kryv_0.2.0_x64-setup.exe D:\keys\update.key` writes
    `stable.json`. Put it at the address that `pinned.rs` has. `node scripts/release.mjs verify` checks everything again.
 
 The numbers of a build without a certificate say nothing about who made it. Windows warns about it, and the
@@ -57,12 +57,14 @@ Whoever has this key can offer a program to every user, so it is worth more than
 a computer that you trust, with the network disconnected if you can:
 
 ```powershell
-$env:KRYV_UPDATE_KEY_PASSWORD = Read-Host 'Password of the key'   # 16 characters or more
-node scripts/release.mjs keygen D:\keys\update.pem
+# 16 characters or more. It is not shown.
+$typed = Read-Host 'Password of the key' -AsSecureString
+$env:KRYV_UPDATE_KEY_PASSWORD = [Net.NetworkCredential]::new('', $typed).Password
+node scripts/release.mjs keygen D:\keys\update.key
 Remove-Item Env:KRYV_UPDATE_KEY_PASSWORD
 ```
 
-The file is encrypted with that password, and the command refuses to write it inside of the repository. It prints the
+The file is encrypted with that password (scrypt with 128 MiB, and AES-256-GCM), and the command refuses to write it inside of the repository. It prints the
 public key, which goes to `pinned.rs`. Keep the file on two USB drives in different places, and the password
 somewhere else. Neither may be in a repository, in a cloud folder or in the secrets of a CI service.
 

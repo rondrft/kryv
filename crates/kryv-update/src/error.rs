@@ -19,6 +19,9 @@ pub enum Error {
     /// The manifest is not one, or no key of this build signed it.
     #[error("the list of versions is not signed by Kryv, so it was ignored")]
     Untrusted,
+    /// It says that it was signed after today.
+    #[error("the list of versions has a date in the future; check the clock of this computer")]
+    Early,
     /// Somebody repeats a manifest from before the last one.
     #[error("the list of versions is older than the one seen before, so it was ignored")]
     Older,

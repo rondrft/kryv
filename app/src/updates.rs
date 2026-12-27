@@ -103,7 +103,9 @@ impl Updates {
         version: &str,
         notify: impl Fn() + Send + Sync + 'static,
     ) -> Arc<Self> {
-        let is_off = std::env::var_os("KRYV_UPDATES").is_some_and(|value| value == "off");
+        // Whoever writes anything here wants to turn them off, and may write `0` or `Off`.
+        let is_off = std::env::var_os("KRYV_UPDATES")
+            .is_some_and(|value| !value.is_empty() && !value.eq_ignore_ascii_case("on"));
         let url = std::env::var("KRYV_UPDATE_URL").ok();
         let source = Source::of_this_build(url.filter(|url| !url.is_empty())).filter(|_| !is_off);
         let transport = Box::new(HttpTransport::for_downloads());
@@ -155,10 +157,21 @@ impl Updates {
                 Some(EVERY)
             });
             if saved.automatic {
-                updates.timer.start(FIRST);
+                updates.timer.start(updates.next_check());
             }
         }
         updates
+    }
+
+    /// How long until the next automatic check. Once a day, however many times the application starts.
+    pub fn next_check(&self) -> Duration {
+        let every = i64::try_from(EVERY.as_millis()).unwrap_or(i64::MAX);
+        let left = self.saved().last_check.map_or(0, |last| {
+            last.saturating_add(every)
+                .saturating_sub(now())
+                .clamp(0, every)
+        });
+        Duration::from_millis(u64::try_from(left).unwrap_or(0)).max(FIRST)
     }
 
     /// Describes what is known, without using the network.
@@ -204,19 +217,27 @@ impl Updates {
         };
         let result = check(self.transport.as_ref(), source, &known);
         let mut found = self.found();
+        // Another check may have ended first, with a later list.
+        let result = result.and_then(|checked| match checked.sequence < self.saved().sequence {
+            true => Err(Error::Older),
+            false => Ok(checked),
+        });
         match result {
             Ok(checked) => {
                 *found = Found {
                     release: checked.release,
                     problem: None,
                 };
-                drop(found);
                 let mut saved = self.saved();
                 saved.sequence = saved.sequence.max(checked.sequence);
                 saved.last_check = Some(known.now);
                 self.save(&saved)
             }
             Err(error) => {
+                if matches!(error, Error::Expired) {
+                    // It may have been withdrawn.
+                    found.release = None;
+                }
                 found.problem = Some(describe(&error));
                 Err(error.into())
             }
@@ -227,7 +248,7 @@ impl Updates {
     pub fn install(&self, version: &str) -> Result<()> {
         let release = self.found().release.clone();
         let release = release
-            .filter(|release| release.version.to_string() == version)
+            .filter(|release| release.version.to_string() == version && release.expires >= now())
             .ok_or_else(Failure::stale)?;
         let installer = Installer::download(self.transport.as_ref(), &release, &self.folder)?;
         Ok((self.start)(&installer)?)

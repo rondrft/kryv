@@ -64,11 +64,10 @@
       <button class="button primary" onclick={() => ((error = ""), (isAsking = true))}>
         See Kryv {found.version}…
       </button>
-    {:else}
-      <button class="button" disabled={isBusy} onclick={check}>
-        {isBusy ? "Checking…" : "Check now"}
-      </button>
     {/if}
+    <button class="button" disabled={isBusy} onclick={check}>
+      {isBusy ? "Checking…" : "Check now"}
+    </button>
     <div class="switch">
       <Switch label="Check once a day" checked={current.isAutomatic} onchange={choose} />
     </div>

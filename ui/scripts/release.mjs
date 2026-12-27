@@ -90,6 +90,8 @@ function manifest(url, files) {
   if (!url || !files.length) throw new Error("say the address of the installer and the file of the key");
   const version = currentVersion();
   const folder = folderOf(version);
+  // Before signing: a list that is signed is valid, wherever it ends up.
+  checkSums(folder);
   const keys = files.map((file) => readKey(file));
   const pinned = pinnedKeys();
   if (!keys.some((key) => pinned.some((it) => it.equals(rawPublic(key))))) {
@@ -104,19 +106,25 @@ function manifest(url, files) {
     },
     keys,
   );
+  openManifest(text, pinned);
   writeFileSync(join(folder, MANIFEST), text);
   verify();
 }
 
-function verify() {
-  const version = currentVersion();
-  const folder = folderOf(version);
+/** Fails if a file is not the one that was built. */
+export function checkSums(folder) {
   const lines = readFileSync(join(folder, SUMS), "utf8").trim().split("\n");
   for (const line of lines) {
     const [sum, name] = line.split("  ");
     if (sha256(join(folder, basename(name))) !== sum) throw new Error(`${name} is not the one of ${SUMS}`);
   }
-  console.log(`The ${lines.length} files are the ones of ${SUMS}.`);
+  return lines.length;
+}
+
+function verify() {
+  const version = currentVersion();
+  const folder = folderOf(version);
+  console.log(`The ${checkSums(folder)} files are the ones of ${SUMS}.`);
   if (!existsSync(join(folder, MANIFEST))) return;
   const { files, expires, version: signed } = openManifest(readFileSync(join(folder, MANIFEST), "utf8"), pinnedKeys());
   const installer = join(folder, `Kryv_${version}_x64-setup.exe`);
