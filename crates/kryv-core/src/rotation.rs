@@ -3,14 +3,15 @@
 
 use std::time::Duration;
 
-use kryv_crypto::SecretKey;
+use kryv_crypto::{RecoveryKey, SecretKey, ServerKeys};
 use kryv_sync::Client;
 use kryv_vault::{Adoption, NewSecrets, Swap};
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 
 use crate::account::{
     MAX_ATTEMPTS, Online, SyncReport, page_for_vault, push_for_server, read_keys,
 };
+use crate::home::check_password;
 use crate::{Error, Kryv, Result, Workspace};
 
 /// How many times in a row a large vault waits for the server, and for how many seconds at most. Usually it is
@@ -43,6 +44,9 @@ impl Kryv {
     /// Creates a new vault key with its Secret Key and its recovery key, which the user has to save before
     /// anything changes. If they were created already, returns the same ones. The password has to be the
     /// one of this vault.
+    ///
+    /// Fails if another computer changed the key, which has to be received first. If it changed the password or the
+    /// Secret Key, fails only once, because the user has to know that the one of this computer takes its place.
     pub fn prepare_new_key(
         &self,
         workspace: &mut Workspace,
@@ -55,7 +59,23 @@ impl Kryv {
         if account.is_key_changed {
             return Err(kryv_sync::Error::Rotated.into());
         }
+        self.look_for_new_key(workspace)?;
         Ok(workspace.vault.prepare_rotation(password)?)
+    }
+
+    /// Asks the server whether another computer changed the key, the password or the Secret Key, and fails with
+    /// [`Rotated`](kryv_sync::Error::Rotated) or with [`PasswordElsewhere`](Error::PasswordElsewhere). The second
+    /// one only the first time.
+    pub fn look_for_new_key(&self, workspace: &mut Workspace) -> Result<()> {
+        // The server may already have the one of this computer.
+        if workspace.vault.rotation()?.is_some_and(|it| it.is_sent) {
+            return Ok(());
+        }
+        let mut online = self.online(workspace)?;
+        let is_known = online.account.is_password_elsewhere;
+        // Its version changes when what this computer had not sent arrives.
+        online.send_keys(&mut SyncReport::default())?;
+        online.check_password(is_known).map(drop)
     }
 
     /// The user has the new secrets, so the change can go on.
@@ -92,6 +112,22 @@ impl Kryv {
         result
     }
 
+    /// Like [`accept_new_key`](Self::accept_new_key), for a user who has the new recovery key and not the new
+    /// Secret Key. The account gets this password and another Secret Key, which is returned to show it.
+    pub fn accept_new_key_with_recovery(
+        &self,
+        workspace: &mut Workspace,
+        recovery: &RecoveryKey,
+        new_password: &SecretString,
+    ) -> Result<(SyncReport, Option<SecretString>)> {
+        check_password(new_password)?;
+        let mut online = self.online(workspace)?;
+        let result = online.accept_key_with_recovery(recovery, new_password);
+        drop(online);
+        self.keep_session(workspace)?;
+        result
+    }
+
     /// A session opens only the key that it was made for.
     pub(crate) fn keep_session(&self, workspace: &Workspace) -> Result<()> {
         // Unless the user locked it in the meantime.
@@ -112,6 +148,7 @@ impl Online<'_> {
         if !secrets.is_some_and(|secrets| secrets.is_saved) {
             return Err(kryv_vault::Error::RotationPending.into());
         }
+        let is_known = self.account.is_password_elsewhere;
         for _ in 0..MAX_ATTEMPTS {
             if self.settle_key(&mut report)? {
                 return Ok(report);
@@ -122,7 +159,8 @@ impl Online<'_> {
             // The new contents have to include whatever the others have sent.
             report.add(self.exchange()?);
             let generation = self.account.generation;
-            let base = self.call(Client::keys)?.map_or(0, |keys| keys.version);
+            // Or the password that somebody chose in another computer would silently stop working.
+            let base = self.check_password(is_known)?;
             let id = match self.call(|client| client.start_rotation(generation)) {
                 Ok(id) => id,
                 Err(Error::Sync(kryv_sync::Error::Rotated)) if self.is_key_sent()? => continue,
@@ -160,6 +198,33 @@ impl Online<'_> {
             }
         }
         Err(kryv_sync::Error::Conflict.into())
+    }
+
+    /// Returns the version of the keys of the account. Fails if they are not the ones that this computer knows,
+    /// unless the user already knew it.
+    fn check_password(&mut self, is_known: bool) -> Result<u64> {
+        let stored = self.call(Client::keys)?;
+        let Some(stored) = stored else { return Ok(0) };
+        if stored.generation > self.account.generation {
+            self.account = self
+                .workspace
+                .vault
+                .update_sync_account(|account| account.is_key_changed = true)?;
+            return Err(kryv_sync::Error::Rotated.into());
+        }
+        if stored.generation < self.account.generation {
+            return Err(kryv_vault::Error::from(kryv_vault::Distrust::Rollback).into());
+        }
+        let is_elsewhere =
+            self.account.is_password_elsewhere || stored.version != self.account.keys_version;
+        if is_elsewhere && !is_known {
+            self.account = self
+                .workspace
+                .vault
+                .update_sync_account(|account| account.is_password_elsewhere = true)?;
+            return Err(Error::PasswordElsewhere);
+        }
+        Ok(stored.version)
     }
 
     /// Sends everything under the new key. Returns nothing if another attempt took its place.
@@ -242,13 +307,22 @@ impl Online<'_> {
         if self.settle_key(&mut report)? {
             return Ok(report);
         }
-        let stored = self.call(Client::keys)?.ok_or(Error::EmptyAccount)?;
-        if stored.generation <= self.account.generation {
-            return Err(Error::KeyNotChanged);
-        }
-        let keys = read_keys(&stored)?;
+        let (stored, keys) = self.next_keys()?;
         if !keys.needs_secret_key() && !is_without_secret_key {
             return Err(Error::UnexpectedlyNoSecretKey);
+        }
+        // A new vault key always comes with a new Secret Key. The computer that was removed knows the previous
+        // one and the password, so it could offer a key of its own with them.
+        let typed = secret_key.map(SecretKey::to_display);
+        let previous = [
+            self.account.secret_key.as_ref(),
+            self.account.next_secret_key(),
+        ];
+        if typed.is_some_and(|typed| {
+            let is_same = |key: &SecretString| key.expose_secret() == typed.expose_secret();
+            previous.into_iter().flatten().any(is_same)
+        }) {
+            return Err(Error::PreviousSecretKey);
         }
         let adoption = match self.workspace.vault.adopt(&keys, password, secret_key) {
             Err(kryv_vault::Error::Crypto(kryv_crypto::Error::Decrypt)) => {
@@ -258,6 +332,47 @@ impl Online<'_> {
         };
         self.adopt(adoption, stored.generation, stored.version, &mut report)?;
         Ok(report)
+    }
+
+    fn accept_key_with_recovery(
+        &mut self,
+        recovery: &RecoveryKey,
+        new_password: &SecretString,
+    ) -> Result<(SyncReport, Option<SecretString>)> {
+        let mut report = SyncReport::default();
+        if self.settle_key(&mut report)? {
+            return Ok((report, None));
+        }
+        let (stored, keys) = self.next_keys()?;
+        let vault = &self.workspace.vault;
+        let adoption = match vault.adopt_with_recovery(&keys, recovery, new_password) {
+            Err(kryv_vault::Error::Crypto(kryv_crypto::Error::Decrypt)) => {
+                return Err(Error::WrongAccountSecret);
+            }
+            adoption => adoption?,
+        };
+        self.adopt(adoption, stored.generation, stored.version, &mut report)?;
+        let secret_key = self.account.secret_key.clone();
+        // The user has to see the Secret Key in any case, and the next synchronization sends it.
+        let _ = self.send_keys(&mut report);
+        Ok((report, secret_key))
+    }
+
+    /// The keys of the account, if they are of a later vault key than the one of this computer.
+    fn next_keys(&mut self) -> Result<(kryv_sync::StoredKeys, ServerKeys)> {
+        let stored = self.call(Client::keys)?.ok_or(Error::EmptyAccount)?;
+        if stored.generation < self.account.generation {
+            return Err(kryv_vault::Error::from(kryv_vault::Distrust::Rollback).into());
+        }
+        if stored.generation == self.account.generation {
+            // Or it would keep asking for a key that does not exist, and this computer could not make one.
+            self.workspace
+                .vault
+                .update_sync_account(|account| account.is_key_changed = false)?;
+            return Err(Error::KeyNotChanged);
+        }
+        let keys = read_keys(&stored)?;
+        Ok((stored, keys))
     }
 
     fn adopt(

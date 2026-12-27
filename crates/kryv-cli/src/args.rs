@@ -309,11 +309,14 @@ pub enum AccountCommand {
     /// continues a change that was cut, and accepts the one that another computer made
     NewKey {
         /// Forget a change that has not reached the server
-        #[arg(long, conflicts_with_all = ["kit", "no_secret_key"])]
+        #[arg(long, conflicts_with_all = ["kit", "no_secret_key", "recovery_key"])]
         cancel: bool,
         /// Accept a key without a Secret Key, if you know that the account has none
         #[arg(long)]
         no_secret_key: bool,
+        /// Accept a key with its recovery key, if you lost its Secret Key. Asks for a new password
+        #[arg(long, conflicts_with = "no_secret_key")]
+        recovery_key: bool,
         /// Save the new Secret Key to this file, NOT encrypted
         #[arg(long, value_name = "FILE")]
         kit: Option<PathBuf>,

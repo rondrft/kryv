@@ -180,7 +180,9 @@ fn two_computers_share_an_account() {
         .app
         .accept_new_key(&PASSWORD.into(), Some(&secret_key))
         .unwrap_err();
-    assert_eq!(error.kind, Kind::AccountSecret);
+    // The interface shows the message, because "wrong password or Secret Key" would not say what to look for.
+    assert_eq!(error.kind, Kind::Other);
+    assert!(error.message.contains("previous Secret Key"));
     two.app
         .accept_new_key(&PASSWORD.into(), Some(&secrets.secret_key))
         .unwrap();

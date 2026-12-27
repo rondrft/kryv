@@ -206,7 +206,7 @@ kryv sync
   removed cannot read anything new, not even with a copy of the server. It shows a new Secret Key and a new
   recovery key, and changes nothing until you say that you saved both; `--cancel` forgets them. If it is cut, the
   same command or `kryv sync` continues. Each of the other computers runs it once, with the master password and
-  the new Secret Key. The backups that you already had open with the previous recovery key.
+  the new Secret Key, or with `--recovery-key` and the new recovery key if you lost it. The backups that you already had open with the previous recovery key.
 - **Password.** Changing it on one computer also changes the one that a new computer needs. The other
   computers keep theirs.
 - **Ways to sign in.** `kryv account sign-in` lists them, and adds passkeys and recovery codes. These codes

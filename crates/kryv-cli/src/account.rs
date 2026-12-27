@@ -22,6 +22,14 @@ const SHORT_ID: usize = 8;
 const NOT_YOURS: &str = "The server never receives your password, your Secret Key or anything \
     readable.";
 
+/// What the user has of a vault key that another computer made.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NewKeyProof {
+    SecretKey,
+    PasswordAlone,
+    Recovery,
+}
+
 impl From<Method> for Provider {
     fn from(method: Method) -> Self {
         match method {
@@ -206,20 +214,37 @@ impl Context<'_> {
     fn new_key(
         &mut self,
         workspace: &mut Workspace,
-        is_without_secret_key: bool,
+        proof: NewKeyProof,
         kit: Option<&Path>,
         method: Method,
     ) -> Result<()> {
-        let status = workspace.account_status()?.ok_or(Error::NotSignedIn)?;
+        let mut status = workspace.account_status()?.ok_or(Error::NotSignedIn)?;
+        if status.key_change != Some(KeyChange::Sent) && !status.is_key_changed {
+            // This may be the computer that has to accept the key of another one, and does not know yet.
+            match self.kryv.look_for_new_key(workspace) {
+                Err(Error::Sync(SyncError::Rotated) | Error::PasswordElsewhere) => {}
+                result => result?,
+            }
+            status = workspace.account_status()?.ok_or(Error::NotSignedIn)?;
+        }
         if status.is_key_changed && status.key_change != Some(KeyChange::Sent) {
-            return self.accept_key(workspace, is_without_secret_key);
+            return self.accept_key(workspace, &status, proof, kit);
+        }
+        if proof == NewKeyProof::Recovery {
+            return Err(Error::KeyNotChanged.into());
+        }
+        if status.is_password_elsewhere {
+            self.note(
+                "The password or the Secret Key of the account was changed in another computer. If you go \
+                 on, the account will have the password of this computer.",
+            );
         }
         if matches!(status.key_change, None | Some(KeyChange::Prepared)) {
             self.check_kit(kit)?;
             self.terminal.print(
                 "Everything will be encrypted again with a new key. A computer that you removed keeps \
-                 what it had, and cannot read anything that comes later. Your password stays the same. \
-                 Your other computers will ask for it once, with the new Secret Key.",
+                 what it had, and cannot read anything that comes later. The password is the one of this \
+                 computer. Your other computers will ask for it once, with the new Secret Key.",
             );
             let password = self.ask("Master password: ")?;
             let secrets = self.kryv.prepare_new_key(workspace, &password)?;
@@ -255,11 +280,36 @@ impl Context<'_> {
     }
 
     /// Receives the key that another computer put in the account.
-    fn accept_key(&mut self, workspace: &mut Workspace, is_without_secret_key: bool) -> Result<()> {
+    fn accept_key(
+        &mut self,
+        workspace: &mut Workspace,
+        status: &AccountStatus,
+        proof: NewKeyProof,
+        kit: Option<&Path>,
+    ) -> Result<()> {
         self.terminal.print(
             "Another computer changed the key of the account. If it was not you, stop: somebody else \
              may be using your account.",
         );
+        if proof == NewKeyProof::Recovery {
+            self.check_kit(kit)?;
+            let text = self.ask("New recovery key: ")?;
+            let recovery =
+                RecoveryKey::parse(text.expose_secret()).map_err(|_| Error::WrongAccountSecret)?;
+            let password = self.ask_new_password()?;
+            let (report, key) = self
+                .kryv
+                .accept_new_key_with_recovery(workspace, &recovery, &password)?;
+            self.terminal.print(
+                "This computer has the new key. The account and this vault open with the new password.",
+            );
+            if let Some(key) = key {
+                self.show_secret_key(&status.server, &status.login, &key, kit)?;
+            }
+            self.describe_sync(&report);
+            return Ok(());
+        }
+        let is_without_secret_key = proof == NewKeyProof::PasswordAlone;
         let password = self.ask("Master password of the account: ")?;
         let secret_key = match is_without_secret_key {
             true => None,
@@ -604,10 +654,18 @@ impl Context<'_> {
             }
             AccountCommand::NewKey {
                 no_secret_key,
+                recovery_key,
                 kit,
                 method,
                 ..
-            } => self.new_key(&mut workspace, no_secret_key, kit.as_deref(), method)?,
+            } => {
+                let proof = match (recovery_key, no_secret_key) {
+                    (true, _) => NewKeyProof::Recovery,
+                    (_, true) => NewKeyProof::PasswordAlone,
+                    _ => NewKeyProof::SecretKey,
+                };
+                self.new_key(&mut workspace, proof, kit.as_deref(), method)?;
+            }
             AccountCommand::Include { project } => {
                 let project = workspace.find_project(&project)?;
                 workspace.set_project_synced(project.id, true)?;

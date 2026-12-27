@@ -61,6 +61,8 @@ impl Failure {
             | Error::OtherAccount
             | Error::OtherComputer
             | Error::WrongAccountSecret
+            | Error::PreviousSecretKey
+            | Error::PasswordElsewhere
             | Error::NeedsSecretKey
             | Error::UnexpectedlyNoSecretKey
             | Error::Sync(
@@ -159,11 +161,20 @@ fn hint(error: &Error) -> Option<String> {
         Error::Locked | Error::SessionExpired => "unlock it with `kryv unlock`",
         Error::Vault(VaultError::KeyChanged) => "unlock it with `kryv unlock`, and try again",
         Error::Vault(VaultError::RotationPending) => {
-            "continue it with `kryv account new-key`, or forget it with `kryv account new-key --cancel`"
+            "continue it with `kryv account new-key`, or forget it with `kryv account new-key --cancel`. If the \
+             server was already asked and cannot be reached, `kryv logout` leaves you free to change the password"
         }
         Error::Sync(SyncError::Rotated) => {
-            "run `kryv account new-key`, with your password and the new Secret Key. If you did not \
-             change it, somebody else may be using your account"
+            "run `kryv account new-key`, with your password and the Secret Key that the other computer \
+             showed. The ones of a change that you started here are not valid. If you did not change \
+             it, somebody else may be using your account"
+        }
+        Error::PasswordElsewhere => {
+            "to go on, run the same command again. To keep the other password, stop here and forget the \
+             change with `kryv account new-key --cancel`"
+        }
+        Error::PreviousSecretKey => {
+            "use the one that the other computer showed. If you do not have it, add `--recovery-key`"
         }
         Error::Vault(VaultError::UnsupportedVersion) => "update Kryv to open it",
         Error::Vault(VaultError::NotAVault) => {

@@ -112,6 +112,10 @@ computer                                server
   had not sent is kept and sent under the new key.
 - With two computers changing it at once, one wins. The other drops its own change, whose secrets are then
   worth nothing, and asks for the ones that the first one showed.
+- The new contents are wrapped with the password of the computer that makes the change. If another computer had
+  changed the password or the Secret Key of the account, Kryv says so and stops once, before replacing them.
+- A user who has the new recovery key and not the new Secret Key chooses a password, and the account gets another
+  Secret Key.
 - Everything is sent again, so the server counts again from zero the days that it keeps previous values.
 
 What it does not do:
@@ -122,7 +126,11 @@ What it does not do:
 - A computer that accepts the new key is like a new one: it cannot know whether the server gave it the last
   state under that key. What it had itself is not lost.
 - Backups and copies made before open with the previous secrets.
-- A computer whose user has only the recovery key cannot accept the change; it has to join the account again.
+- A removed device that can still sign in to the account can put a key of its own there, as anyone who can sign
+  in. The other computers refuse the Secret Key that they already had, which it knows, so the user has to notice
+  that nobody showed a new one. A Secret Key from before that one is not recognized. Close its ways to sign in too.
+- If the server goes back to a backup from before the change, the computers that changed refuse it, as any other
+  server that goes back. Deleting the account and turning it on again from one of them is the way out.
 
 ### The Secret Key
 

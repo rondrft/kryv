@@ -145,6 +145,10 @@ export const scenes: Scene[] = [
     await press(page, "I saved both, continue");
     await page.getByRole("heading", { name: "Change the vault key now?" }).waitFor();
   } },
+  { name: "new-key-elsewhere", answers: { account: { ...signedIn, isPasswordElsewhere: true } }, go: async (page) => {
+    await ask(page, /^Change the vault key/);
+    await page.getByText(/the account will have the password of this PC/).waitFor();
+  } },
   { name: "accept-key", answers: { account: { ...signedIn, isKeyChanged: true } }, go: (page) =>
     ask(page, /^Enter the new Secret Key/) },
   { name: "restore", go: (page) => press(page, /^Restore/) },

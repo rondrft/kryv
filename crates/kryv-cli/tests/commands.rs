@@ -939,6 +939,21 @@ fn an_account_is_used_from_two_computers() {
     two.ok(&["pull", "--force"]);
     assert_eq!(two.read(".env"), "KEY=fake-3\n");
 
+    // The second computer does not know yet, and its user only has the new recovery key.
+    one.types(&[PASSWORD]);
+    let output = one.ok(&["account", "new-key"]);
+    let (_, rest) = output.split_once("Your new recovery key is:").unwrap();
+    let recovery = rest.split_whitespace().next().unwrap().to_owned();
+    let another = "another fake password";
+    two.types(&[&recovery, another, another]);
+    let output = two.ok(&["account", "new-key", "--recovery-key"]);
+    assert!(
+        output.contains("Your Secret Key is:") && !output.contains(&recovery),
+        "{output}"
+    );
+    two.ok(&["sync"]);
+    one.ok(&["sync"]);
+
     let output = one.ok(&["account", "sign-in", "recovery-codes"]);
     let codes = output.lines().filter(|line| line.contains('-'));
     assert_eq!(codes.take_while(|line| !line.contains(' ')).count(), 8);

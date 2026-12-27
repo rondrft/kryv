@@ -106,12 +106,22 @@ pub enum Error {
     /// The password, the Secret Key or the recovery key does not open the copy of the server.
     #[error("the password or the Secret Key is not the one of the account")]
     WrongAccountSecret,
+    /// A new vault key always comes with another one.
+    #[error("that is the previous Secret Key, and the vault key was changed with a new one")]
+    PreviousSecretKey,
     /// The server says that the account has no Secret Key, and the user did not say so.
     #[error("the server says that this account has no Secret Key")]
     UnexpectedlyNoSecretKey,
     /// The server does not have another vault key.
     #[error("the vault key of the account has not changed")]
     KeyNotChanged,
+    /// The password or the Secret Key of the account is not the one that this computer knows. Asking again
+    /// means that the one of this computer has to be used.
+    #[error(
+        "the password or the Secret Key of the account was changed on another computer. If you go on, the \
+         account will have the password of this computer"
+    )]
+    PasswordElsewhere,
     /// The password would have to hold on its own.
     #[error("this password is not strong enough to protect the account without a Secret Key")]
     NeedsSecretKey,

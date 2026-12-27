@@ -271,6 +271,10 @@ impl Kryv {
     pub(crate) fn online<'a>(&self, workspace: &'a mut Workspace) -> Result<Online<'a>> {
         // Before reading the tokens, which another program may be renewing.
         let lock = self.lock_account()?;
+        if workspace.vault.is_outdated() {
+            // It was waiting while the other program changed the key.
+            return Err(kryv_vault::Error::KeyChanged.into());
+        }
         let account = workspace.vault.sync_account()?.ok_or(Error::NotSignedIn)?;
         let session = account.session.as_ref().ok_or(Error::NotSignedIn)?;
         let server: Server = account.server.parse()?;
@@ -329,29 +333,37 @@ impl Kryv {
         // A change that had already ended does not protect from this device, which could have received it. If this
         // fails, leaving the device out is still what matters.
         let _ = online.settle_key(&mut SyncReport::default());
+        // Before asking, because this program can end before it knows the answer.
+        let was_due = online.account.is_rotation_due;
+        let vault = &mut online.workspace.vault;
+        vault.update_sync_account(|account| account.is_rotation_due = true)?;
         let result = online.call(|client| client.revoke(id));
         // It can have worked, now or in an earlier attempt, and only the answer was lost.
-        let is_gone = result.is_ok()
-            || matches!(
-                result,
-                Err(Error::Sync(
-                    kryv_sync::Error::NotFound
-                        | kryv_sync::Error::Unreachable(_)
-                        | kryv_sync::Error::BadAnswer
-                        | kryv_sync::Error::ServerFailed
-                ))
-            ) && online
-                .call(Client::devices)
-                .is_ok_and(|devices| devices.iter().all(|it| it.id != *id));
+        let is_gone = match &result {
+            Ok(()) => Some(true),
+            Err(Error::Sync(
+                kryv_sync::Error::NotFound
+                | kryv_sync::Error::Unreachable(_)
+                | kryv_sync::Error::BadAnswer
+                | kryv_sync::Error::ServerFailed,
+            )) => {
+                let devices = online.call(Client::devices);
+                devices
+                    .ok()
+                    .map(|devices| devices.iter().all(|it| it.id != *id))
+            }
+            Err(_) => Some(false),
+        };
         drop(online);
         self.keep_session(workspace)?;
-        if !is_gone {
-            return result;
+        if is_gone == Some(false) && !was_due {
+            let vault = &mut workspace.vault;
+            vault.update_sync_account(|account| account.is_rotation_due = false)?;
         }
-        workspace
-            .vault
-            .update_sync_account(|account| account.is_rotation_due = true)?;
-        Ok(())
+        match is_gone {
+            Some(true) => Ok(()),
+            _ => result,
+        }
     }
 
     /// Asks the server how the user can sign in.
@@ -569,6 +581,30 @@ impl Online<'_> {
 
     /// Receives what the others did and sends what this vault did, with the key that it has.
     pub(crate) fn exchange(&mut self) -> Result<SyncReport> {
+        match self.exchange_all() {
+            Err(Error::Sync(kryv_sync::Error::Rotated)) => {
+                self.check_generation()?;
+                Err(kryv_sync::Error::Rotated.into())
+            }
+            result => result,
+        }
+    }
+
+    /// The server uses another key. It has to be a later one: an old backup of the server, or a server that
+    /// lies, is not another computer that changed it.
+    fn check_generation(&mut self) -> Result<()> {
+        let stored = self.call(Client::keys)?;
+        if stored.is_none_or(|stored| stored.generation >= self.account.generation) {
+            return Ok(());
+        }
+        self.account = self
+            .workspace
+            .vault
+            .update_sync_account(|account| account.is_key_changed = false)?;
+        Err(kryv_vault::Error::from(kryv_vault::Distrust::Rollback).into())
+    }
+
+    fn exchange_all(&mut self) -> Result<SyncReport> {
         let mut report = SyncReport::default();
         let info = self.info()?;
         self.send_keys(&mut report)?;
@@ -577,9 +613,11 @@ impl Online<'_> {
                 continue;
             }
             if self.send(&mut report, info.limits.projects)? {
-                self.workspace
-                    .vault
-                    .update_sync_account(|account| account.last_sync = Some(unix_ms()))?;
+                self.workspace.vault.update_sync_account(|account| {
+                    account.last_sync = Some(unix_ms());
+                    // The server accepts this key, whatever it said before.
+                    account.is_key_changed = false;
+                })?;
                 return Ok(report);
             }
         }
@@ -632,7 +670,7 @@ impl Online<'_> {
     }
 
     /// Sends the vault key under a new password or a new Secret Key.
-    fn send_keys(&mut self, report: &mut SyncReport) -> Result<()> {
+    pub(crate) fn send_keys(&mut self, report: &mut SyncReport) -> Result<()> {
         let Some(keys) = self.account.pending_keys.clone() else {
             return Ok(());
         };

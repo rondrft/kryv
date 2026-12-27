@@ -380,6 +380,32 @@ fn the_new_key_opens_only_with_the_password_of_the_vault() {
     one.vault.prepare_rotation(&next_password()).unwrap();
 }
 
+/// If it ended between both, the next change of password would send the vault key without a Secret Key.
+#[test]
+fn the_recovery_key_gives_the_account_other_secrets_at_once() {
+    let [mut one, mut two] = devices();
+    let mut server = Server::default();
+    one.project("Carrito");
+    one.sync(&mut server);
+    two.sync(&mut server);
+    let secrets = rotate(&mut one, &mut server);
+    let keys = ServerKeys::from_bytes(&server.contents).unwrap();
+    let recovery = kryv_crypto::RecoveryKey::parse(secrets.recovery_key.expose_secret()).unwrap();
+    let adoption = two
+        .vault
+        .adopt_with_recovery(&keys, &recovery, &next_password())
+        .unwrap();
+    receive(&mut two, adoption, &server).unwrap();
+    let account = two.vault.sync_account().unwrap().unwrap();
+    // What waits for the server never goes without a Secret Key.
+    let pending = ServerKeys::from_bytes(&account.pending_keys.as_ref().unwrap().contents).unwrap();
+    assert!(pending.needs_secret_key() && account.is_key_unsaved);
+    let key = SecretKey::parse(account.secret_key.unwrap().expose_secret()).unwrap();
+    pending
+        .open(&next_password(), Some(&key), &account.id)
+        .unwrap();
+}
+
 /// Closes the program after each step, as when the computer turns off, and goes on with what is stored.
 #[test]
 fn it_continues_from_wherever_it_stopped() {

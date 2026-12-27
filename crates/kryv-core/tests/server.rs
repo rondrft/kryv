@@ -1580,7 +1580,7 @@ fn another_computer_receives_the_new_key_with_what_the_user_saved() {
         ..secrets.clone()
     };
     let result = two.accept(&previous);
-    assert!(matches!(result, Err(Error::WrongAccountSecret)));
+    assert!(matches!(result, Err(Error::PreviousSecretKey)));
     two.accept(&secrets).unwrap();
     two.sync();
     one.sync();
@@ -1919,6 +1919,283 @@ fn ending_the_process_while_it_synchronizes_loses_and_repeats_nothing() {
         assert_eq!(one.sync(), SyncReport::default());
     }
     assert!(!one.values().contains(&"carrito KEY_0=first".to_owned()));
+}
+
+/// Not a test: what the next one starts and ends.
+#[test]
+#[ignore = "needs a server"]
+fn child_that_changes_the_key() {
+    let Some(dir) = std::env::var_os(CRASH_DIR) else {
+        return;
+    };
+    let mut pc = Pc::of(tempfile::tempdir().unwrap());
+    let store = FileStore(Path::new(&dir).join("secrets.json"));
+    pc.kryv = Kryv::new(Path::new(&dir).join("home"), Box::new(store));
+    println!("\nready");
+    pc.kryv.finish_new_key(&mut pc.open()).unwrap();
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn ending_the_process_while_it_changes_the_key_leaves_a_way_to_go_on() {
+    use std::io::BufRead;
+    let user = new_user();
+    let one = Pc::of(tempfile::tempdir().unwrap());
+    one.kryv.init(&password()).unwrap();
+    one.kryv.unlock(Credential::Password(&password())).unwrap();
+    let env: String = (0..300).map(|key| format!("KEY_{key}=first\n")).collect();
+    one.project("carrito", &env);
+    let secret_key = one.turn_on(&user);
+    one.sync();
+    let two = Pc::new();
+    two.join(&user, &secret_key);
+    two.sync();
+    let mut found = std::collections::BTreeMap::new();
+    // The first one ends, and says how long there is.
+    let mut whole = std::time::Duration::ZERO;
+    for round in 0..12 {
+        one.prove(&user);
+        let secrets = one.prepare_new_key();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "child_that_changes_the_key",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(CRASH_DIR, one.dir.path())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = std::io::BufReader::new(child.stdout.take().unwrap());
+        // Open until the end, because the other process writes there too.
+        let mut lines = output.lines();
+        assert!(lines.any(|line| line.unwrap() == "ready"));
+        let start = std::time::Instant::now();
+        if round == 0 {
+            assert!(child.wait().unwrap().success());
+            whole = start.elapsed();
+        } else {
+            // Most of the requests, and all of what changes here, are in the second half.
+            std::thread::sleep(whole * (11 + round) / 22);
+            let _ = child.kill();
+            child.wait().unwrap();
+        }
+
+        // Between the change of the vault and the one of the session, the user has to unlock it.
+        if one.kryv.peek().is_err() {
+            one.kryv.unlock(Credential::Password(&password())).unwrap();
+        }
+        one.open().verify().unwrap();
+        let key = format!("KEY_{round}");
+        one.set("carrito", &key, "after the cut");
+        let state = one.status().key_change;
+        *found.entry(format!("{state:?}")).or_insert(0) += 1;
+        one.sync();
+        if one.status().key_change.is_some() {
+            one.kryv.finish_new_key(&mut one.open()).unwrap();
+            one.sync();
+        }
+        let status = one.status();
+        assert!(status.key_change.is_none() && !status.is_key_changed);
+        two.accept(&secrets).unwrap();
+        assert_eq!(two.sync().conflicts, 0);
+        assert_eq!(two.values(), one.values());
+        assert!(
+            two.values()
+                .contains(&format!("carrito {key}=after the cut"))
+        );
+    }
+    println!("{found:?}");
+}
+
+/// The server is not to be trusted about this, and a computer that believes it has to be able to change
+/// its key all the same.
+#[test]
+#[ignore = "needs a server"]
+fn a_change_of_key_that_never_was_does_not_stop_a_real_one() {
+    let (one, _, user, _) = two();
+    let mut is_first = true;
+    one.spy.tamper(move |request, response| {
+        if request.url.contains("/v1/sync/pull") && std::mem::take(&mut is_first) {
+            response.status = 409;
+            response.body = br#"{"error":"rotated"}"#.to_vec();
+        }
+    });
+    assert!(one.kryv.sync(&mut one.open()).is_err());
+    assert!(one.status().is_key_changed);
+    one.sync();
+    assert!(!one.status().is_key_changed);
+    one.prove(&user);
+    one.prepare_new_key();
+    one.kryv.finish_new_key(&mut one.open()).unwrap();
+}
+
+/// What the user does if they follow the instructions before this computer synchronizes.
+#[test]
+#[ignore = "needs a server"]
+fn a_computer_that_does_not_know_about_a_new_key_does_not_make_another() {
+    let (one, two, user, _) = two();
+    one.prove(&user);
+    let secrets = one.prepare_new_key();
+    one.kryv.finish_new_key(&mut one.open()).unwrap();
+    let result = two.kryv.prepare_new_key(&mut two.open(), &password());
+    assert!(matches!(result, Err(Error::Sync(SyncError::Rotated))));
+    let status = two.status();
+    assert!(status.is_key_changed && status.key_change.is_none());
+    two.accept(&secrets).unwrap();
+}
+
+/// A password that was changed because somebody knew the previous one must not come back in silence.
+#[test]
+#[ignore = "needs a server"]
+fn a_change_of_key_says_that_it_replaces_the_password_of_another_computer() {
+    let next = SecretString::from("another fake password that is long");
+    // Before starting, and while the last request is on its way.
+    for is_late in [false, true] {
+        let (one, two, user, old_key) = two();
+        one.prove(&user);
+        let change = |two: &Pc| {
+            let _ = two
+                .kryv
+                .change_password(Credential::Password(&password()), &next)
+                .unwrap();
+            two.sync();
+        };
+        if is_late {
+            one.prepare_new_key();
+            let (sent, wait) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+            let mut is_first = true;
+            one.spy.cut(move |request| {
+                if request.url.ends_with("/commit") && std::mem::take(&mut is_first) {
+                    sent.0.send(()).unwrap();
+                    wait.1.recv().unwrap();
+                }
+                false
+            });
+            let result = std::thread::scope(|scope| {
+                let thread = scope.spawn(|| one.kryv.finish_new_key(&mut one.open()));
+                sent.1.recv().unwrap();
+                change(&two);
+                wait.0.send(()).unwrap();
+                thread.join().unwrap()
+            });
+            assert!(matches!(result, Err(Error::PasswordElsewhere)));
+        } else {
+            change(&two);
+            let result = one.kryv.prepare_new_key(&mut one.open(), &password());
+            assert!(matches!(result, Err(Error::PasswordElsewhere)));
+            assert!(one.status().key_change.is_none());
+        }
+        assert!(one.status().is_password_elsewhere);
+        // The account still has what the other computer chose. The plan has room for two.
+        assert!(two.kryv.sign_out(&mut two.open()).unwrap());
+        let new = Pc::new();
+        let mut access = new.sign_in(&user);
+        let key = SecretKey::parse(old_key.expose_secret()).unwrap();
+        let account = AccountProof::Password {
+            password: next.clone(),
+            secret_key: Some(key),
+            is_without_secret_key: false,
+        };
+        new.kryv.join(&mut access, &account, false).unwrap();
+        // Now the user knows.
+        let secrets = one.prepare_new_key();
+        one.kryv.finish_new_key(&mut one.open()).unwrap();
+        assert!(!one.status().is_password_elsewhere);
+        new.accept(&secrets).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn a_user_with_only_the_new_recovery_key_goes_on() {
+    let (one, two, user, _) = two();
+    one.prove(&user);
+    let secrets = one.prepare_new_key();
+    one.kryv.finish_new_key(&mut one.open()).unwrap();
+    two.set("carrito", "OTHER", "written while it waited");
+    let next = SecretString::from("another fake password that is long");
+    let wrong = RecoveryKey::generate().unwrap();
+    let result = two
+        .kryv
+        .accept_new_key_with_recovery(&mut two.open(), &wrong, &next);
+    assert!(matches!(result, Err(Error::WrongAccountSecret)));
+    let recovery = RecoveryKey::parse(secrets.recovery_key.expose_secret()).unwrap();
+    // It can end before the server knows the new password.
+    two.spy.cut(|request| request.method == "PUT");
+    let (_, key) = two
+        .kryv
+        .accept_new_key_with_recovery(&mut two.open(), &recovery, &next)
+        .unwrap();
+    let key = key.unwrap();
+    let status = two.status();
+    assert!(status.is_password_pending && status.is_key_unsaved && !status.is_key_changed);
+    two.spy.be_honest();
+    two.sync();
+    assert!(!two.status().is_password_pending);
+    one.sync();
+    assert_eq!(one.values(), two.values());
+    assert!(
+        one.values()
+            .contains(&"carrito OTHER=written while it waited".to_owned())
+    );
+    assert!(one.kryv.sign_out(&mut one.open()).unwrap());
+    let new = Pc::new();
+    let mut access = new.sign_in(&user);
+    let account = AccountProof::Password {
+        password: next,
+        secret_key: Some(SecretKey::parse(key.expose_secret()).unwrap()),
+        is_without_secret_key: false,
+    };
+    new.kryv.join(&mut access, &account, false).unwrap();
+}
+
+/// After a change of key, an old backup of the server has another key too.
+#[test]
+#[ignore = "needs a server"]
+fn a_server_that_goes_back_is_not_another_computer() {
+    let (one, _, user, _) = two();
+    one.prove(&user);
+    one.prepare_new_key();
+    one.kryv.finish_new_key(&mut one.open()).unwrap();
+    one.spy.tamper(|request, response| {
+        if request.url.contains("/v1/sync/pull") {
+            response.status = 409;
+            response.body = br#"{"error":"rotated"}"#.to_vec();
+        } else if request.url.ends_with("/v1/keys") {
+            let mut keys: Value = serde_json::from_slice(&response.body).unwrap();
+            keys["generation"] = 1.into();
+            response.body = serde_json::to_vec(&keys).unwrap();
+        }
+    });
+    let is_back = |error: Error| {
+        matches!(
+            error,
+            Error::Vault(kryv_core::VaultError::Untrusted(
+                kryv_vault::Distrust::Rollback
+            ))
+        )
+    };
+    assert!(is_back(one.kryv.sync(&mut one.open()).unwrap_err()));
+    assert!(!one.status().is_key_changed);
+    one.spy.be_honest();
+    one.sync();
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn a_program_that_waited_while_the_key_changed_says_so() {
+    let (one, _, user, _) = two();
+    one.prove(&user);
+    one.prepare_new_key();
+    let mut other = one.open();
+    one.kryv.finish_new_key(&mut one.open()).unwrap();
+    let result = one.kryv.sync(&mut other);
+    assert!(matches!(
+        result,
+        Err(Error::Vault(kryv_core::VaultError::KeyChanged))
+    ));
 }
 
 #[test]

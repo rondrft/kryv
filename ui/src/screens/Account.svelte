@@ -274,19 +274,20 @@
       const typed = password;
       password = "";
       const done = await attempt(() => api.prepareNewKey(typed));
-      if (!done) return;
+      // It may have found out that another computer changed something.
+      if (!done) return void (await vault.refresh());
       close();
       vault.screen = { name: "newKey", ...done.result };
       return;
     } else if (asked.kind === "finishKey") {
-      if (!(await attempt(() => api.finishNewKey()))) return;
+      if (!(await attempt(() => api.finishNewKey()))) return void (await vault.refresh());
       close();
       vault.say("The vault key was changed. Your other computers will ask for the new Secret Key");
     } else if (asked.kind === "acceptKey") {
       const typed = [password, hasNoKey ? null : secretKey] as const;
       password = "";
       secretKey = "";
-      if (!(await attempt(() => api.acceptNewKey(...typed)))) return;
+      if (!(await attempt(() => api.acceptNewKey(...typed)))) return void (await vault.refresh());
       close();
       vault.say("This PC has the new key. Its vault opens with the password of the account");
     } else if (asked.kind === "cancelKey") {
@@ -629,8 +630,11 @@
       <p>The Secret Key and the recovery key that you had stay valid. The new ones are not.</p>
     {:else if asked.kind === "newKey"}
       <p>
-        You get a new Secret Key and a new recovery key, and nothing changes until you save them. Your
-        password stays the same. Your other computers will ask for it once, with the new Secret Key.
+        You get a new Secret Key and a new recovery key, and nothing changes until you save them.
+        {account?.isPasswordElsewhere
+          ? "Another computer changed the password or the Secret Key of the account. If you go on, the account will have the password of this PC."
+          : "Your password stays the same."}
+        Your other computers will ask for it once, with the new Secret Key.
       </p>
       <form id="account-question" onsubmit={answer}>
         <PasswordField
@@ -643,7 +647,8 @@
     {:else if asked.kind === "acceptKey"}
       <p>
         If you did not change the vault key on another computer, stop: somebody else may be using your
-        account.
+        account. If you only have the new recovery key, run
+        <code>kryv account new-key --recovery-key</code> in a terminal.
       </p>
       <form id="account-question" class="fields" onsubmit={answer}>
         <PasswordField

@@ -25,8 +25,8 @@ use crate::repo::audit::{AuditAction, AuditObject};
 use crate::repo::{self, Contents, audit};
 use crate::seal::{Keys, now_ms};
 use crate::sync::{
-    self, Batch, Group, Incoming, Kind, Local, PREVIOUS, Previous, Received, STATE, Seen, State,
-    States, fits_with, read_state, write_state,
+    self, Batch, Group, Incoming, Kind, Local, PREVIOUS, PendingKeys, Previous, Received, STATE,
+    Seen, State, States, fits_with, read_state, write_state,
 };
 use crate::vault::{Header, OldKey, UNLOCK_TARGET, read_header, reject_empty};
 use crate::{Distrust, Error, ProjectId, Result, Vault};
@@ -103,6 +103,8 @@ pub struct Adoption {
     key: VaultKey,
     header: Header,
     secret_key: Option<SecretString>,
+    /// For the server, if the user came without the secrets of the account and has others from now on.
+    pending: Option<PendingKeys>,
     /// Only if this device made the change.
     sent: Option<Sent>,
     /// What the server has under that key. It has to be received whole.
@@ -369,6 +371,7 @@ impl Vault {
             incoming: Incoming::from_nothing(&pending.key, self.account_id()?)?,
             header: pending.header,
             secret_key: Some(pending.secrets.secret_key),
+            pending: None,
             sent: pending.secrets.is_sent.then_some(pending.sent),
             key: pending.key,
         })
@@ -404,6 +407,46 @@ impl Vault {
             incoming: Incoming::from_nothing(&key, account)?,
             header: header(&key, password, params, stored.by_recovery())?,
             secret_key: secret_key.map(SecretKey::to_display),
+            pending: None,
+            sent: None,
+            key,
+        })
+    }
+
+    /// Like [`adopt`](Self::adopt), for a user who only has the recovery key. The account gets this password
+    /// and another Secret Key, which reach the server as any other change of password.
+    pub fn adopt_with_recovery(
+        &self,
+        stored: &ServerKeys,
+        recovery: &RecoveryKey,
+        password: &SecretString,
+    ) -> Result<Adoption> {
+        reject_empty(password)?;
+        let params = KdfParams::calibrate(UNLOCK_TARGET)?;
+        let account = self.account_id()?;
+        let key = stored.open_with_recovery(recovery)?;
+        if self.has_key(&key) {
+            return Err(Distrust::Rollback.into());
+        }
+        let secret_key = SecretKey::generate()?;
+        let by_recovery = stored.by_recovery();
+        let contents = ServerKeys::wrap(
+            &key,
+            password,
+            Some(&secret_key),
+            params.with_new_salt()?,
+            by_recovery.clone(),
+            &account,
+        )?;
+        Ok(Adoption {
+            incoming: Incoming::from_nothing(&key, account)?,
+            header: header(&key, password, &params, by_recovery)?,
+            secret_key: Some(secret_key.to_display()),
+            pending: Some(PendingKeys {
+                contents: contents.to_bytes(),
+                secret_key: Some(secret_key.to_display()),
+                replaced: Vec::new(),
+            }),
             sent: None,
             key,
         })
@@ -463,8 +506,8 @@ impl Vault {
         account.generation = generation;
         account.keys_version = keys_version;
         account.secret_key = adoption.secret_key;
-        account.pending_keys = None;
-        account.is_key_unsaved = false;
+        account.is_key_unsaved = adoption.pending.is_some();
+        account.pending_keys = adoption.pending;
         account.is_password_elsewhere = false;
         account.is_key_changed = false;
         // Somebody else can have changed it before this vault left a device out.
