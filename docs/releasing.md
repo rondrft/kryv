@@ -13,7 +13,8 @@ publishes: it says what to do next. Work in a clean clone whose path does not sa
    `perf`, and the changes that break something, are in it. Correct the text: the application shows it to the user.
    Commit and tag as the command says.
 3. **Build.** Set the certificate if there is one ([signing.md](signing.md)), and run `node scripts/release.mjs build`
-   in each system. It builds with `pnpm tauri build`, which also searches the programs for data of this computer and checks the
+   in each system. It builds with `pnpm tauri build`, which also searches the programs for data of this computer and
+   checks the
    signatures, and leaves this in `target/release/dist/VERSION`:
 
    | File | Contents |
@@ -39,7 +40,8 @@ checksums only help if they come from another place than the files.
 
 ## The key of the releases
 
-It signs `SHA256SUMS`, and anybody can check it with `ssh-keygen`, as [install.md](install.md#checking-what-you-download) explains. Each signature is only valid
+It signs `SHA256SUMS`, and anybody can check it with `ssh-keygen`, as
+[install.md](install.md#checking-what-you-download) explains. Each signature is only valid
 for `kryv-release`, so one made for another thing does not serve. Make it with a password, out of the repository:
 
 ```sh
@@ -55,8 +57,10 @@ $env:KRYV_RELEASE_KEY = 'D:\keys\release'
 node scripts/release.mjs sign
 ```
 
-Put the line of `release-signers` also in the website and somewhere else, because whoever can change the repository can change that file. Keep the key as the one of the
-updates, which comes next, and never use one for the other. To replace it, add the new line, and sign the next release with the new key. Remove the old line when it stops being
+Put the line of `release-signers` also in the website and somewhere else, because whoever can change the repository
+can change that file. Keep the key as the one of the
+updates, which comes next, and never use one for the other. To replace it, add the new line, and sign the next release
+with the new key. Remove the old line when it stops being
 yours, and say so.
 
 ## Updates
@@ -90,7 +94,8 @@ node scripts/release.mjs keygen D:\keys\update.key
 Remove-Item Env:KRYV_UPDATE_KEY_PASSWORD
 ```
 
-The file is encrypted with that password (scrypt with 128 MiB, and AES-256-GCM), and the command refuses to write it inside of the repository. It prints the
+The file is encrypted with that password (scrypt with 128 MiB, and AES-256-GCM), and the command refuses to write it
+inside of the repository. It prints the
 public key, which goes to `pinned.rs`. Keep the file on two USB drives in different places, and the password
 somewhere else. Neither may be in a repository, in a cloud folder or in the secrets of a CI service.
 

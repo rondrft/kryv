@@ -68,7 +68,8 @@ to have somebody approve a device that is not theirs.
 ### Devices
 
 Each device makes an Ed25519 key pair when it signs in. The private key is protected for the user and the computer
-(DPAPI in Windows, a key of the settings folder with the id of the machine in Linux, and one of the keychain in macOS) and then encrypted in the vault, in a table that backups leave out. So neither a copied data folder
+(DPAPI in Windows, a key of the settings folder with the id of the machine in Linux, and one of the keychain in macOS)
+and then encrypted in the vault, in a table that backups leave out. So neither a copied data folder
 nor an unlocked backup is a device.
 
 - **Each request is signed** over its method, path, body hash, time, a number used once and the token, so a

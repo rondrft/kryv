@@ -14,7 +14,8 @@ computers. There is no public server yet.
 
 - **Beta.** There are no published releases yet. The vault format may still change, and each version opens
   the vaults of the earlier ones.
-- **This project has not been externally audited.** Nobody outside of it has reviewed the cryptography or the code. Do not
+- **This project has not been externally audited.** Nobody outside of it has reviewed the cryptography or the code. Do
+  not
   use Kryv as the only copy of a secret, or for secrets whose exposure you could not tolerate.
 - **Synchronization is experimental and not audited either.** It needs a server that you run yourself. The local
   vault does not need it.
@@ -43,7 +44,8 @@ It does not protect against:
 - A weak master password. Argon2id only makes each guess slower.
 - Replacing the vault, or a record, with an older valid copy, or deleting records.
 - Old copies of the vault after a password change. They still open with the old password.
-- With an account, a computer that you revoke. It receives nothing new, but keeps what it had. `kryv account new-key` changes the key, so that it cannot read what
+- With an account, a computer that you revoke. It receives nothing new, but keeps what it had. `kryv account new-key`
+  changes the key, so that it cannot read what
   comes later either.
 
 [SECURITY.md](SECURITY.md) has the complete threat model and its limits.
@@ -242,7 +244,8 @@ cryptography, start with [docs/audit-package.md](docs/audit-package.md).
 
 ## Contributing
 
-[ROADMAP.md](ROADMAP.md) says what is missing. [CONTRIBUTING.md](CONTRIBUTING.md) lists the checks to run and the rules of the code. Report security
+[ROADMAP.md](ROADMAP.md) says what is missing. [CONTRIBUTING.md](CONTRIBUTING.md) lists the checks to run and the
+rules of the code. Report security
 problems privately, as [SECURITY.md](SECURITY.md#reporting-a-vulnerability) explains, not in a public
 issue.
 

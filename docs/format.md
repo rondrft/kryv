@@ -125,7 +125,8 @@ It may also report that a record is damaged if it reads in that moment; opening 
 
 The other computers receive the whole chain under the new key, check it, and do the last step with what they
 had not sent on top. A record that the change sent carries the name of the previous key and the revision that
-it had under it (field 8), if the computer that changed the key had not modified it. With it, another computer that modified the
+it had under it (field 8), if the computer that changed the key had not modified it. With it, another computer that
+modified the
 same record without network knows that nobody else did, so that is not a conflict. The name keeps
 a server from hiding one of two changes, which would give the same number to another content. A computer that
 missed more than one change compares nothing, and may show a conflict that is not one.

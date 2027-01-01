@@ -8,7 +8,8 @@ change, open an issue before writing it.
 
 ## Before a pull request
 
-Run what CI runs, in Windows or in Linux. It only starts by hand (see [README.md](README.md#building-and-testing) for the tools):
+Run what CI runs, in Windows or in Linux. It only starts by hand (see [README.md](README.md#building-and-testing) for
+the tools):
 
 ```sh
 cargo fmt --all --check

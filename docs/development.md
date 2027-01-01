@@ -24,7 +24,8 @@ The application needs the libraries of GTK and WebKit. In Debian and Ubuntu:
 sudo apt install build-essential pkg-config libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
 ```
 
-A program does not start with an older C library than the one that it was built with, so releases are built in Ubuntu 22.04, the
+A program does not start with an older C library than the one that it was built with, so releases are built in Ubuntu 22.04,
+the
 oldest system with that WebKit. `tools/linux/Dockerfile` has it with every tool, for any computer with Docker:
 
 ```sh
@@ -32,11 +33,14 @@ docker build -t kryv-linux - < tools/linux/Dockerfile
 docker run --rm -v "$PWD:/src" -w /src -e CI=true -e APPIMAGE_EXTRACT_AND_RUN=1 kryv-linux sh -c 'cd ui && pnpm install --frozen-lockfile && pnpm tauri build'
 ```
 
-The user of the image has the number 1000, and has to be able to write in the folder. Tauri downloads the tools that make the AppImage
-the first time. To run the tests there, add `--security-opt seccomp=unconfined`, because Docker hides the keyring of the kernel, and set
+The user of the image has the number 1000, and has to be able to write in the folder. Tauri downloads the tools that
+make the AppImage
+the first time. To run the tests there, add `--security-opt seccomp=unconfined`, because Docker hides the keyring of
+the kernel, and set
 `XDG_RUNTIME_DIR` to a folder that only the user can open.
 
-`tools/linux/guest.py FOLDER` uses an installed Kryv from the start to the end with invented data: the command in a terminal, and the
+`tools/linux/guest.py FOLDER` uses an installed Kryv from the start to the end with invented data: the command in a
+terminal, and the
 application in a virtual screen, with pictures. Its first lines say what it needs. Run it in a virtual machine.
 
 ### macOS
@@ -46,8 +50,10 @@ It has never been built in a Mac. `pnpm tauri build` should leave an application
 
 ### CI
 
-`.github/workflows/ci.yml` only starts by hand. It builds, tests and packages in Windows and Linux by default, and in macOS if you
-choose it. **While the repository is private do not choose macOS**: each minute counts as ten. In a public one they are free, and that is the moment to
+`.github/workflows/ci.yml` only starts by hand. It builds, tests and packages in Windows and Linux by default, and in
+macOS if you
+choose it. **While the repository is private do not choose macOS**: each minute counts as ten. In a public one they
+are free, and that is the moment to
 run it for the first time:
 
 ```sh
@@ -184,7 +190,8 @@ To try changes of `guest.ps1` itself without a virtual machine, build an install
 ## Tests of the interface
 
 `pnpm test`, in `ui`, opens every screen and dialog in Microsoft Edge, with a backend that answers with fake data.
-It checks eight window sizes, from 320x300 to 3440x1392: nothing may leave the window or its dialog. It also checks the contrast
+It checks eight window sizes, from 320x300 to 3440x1392: nothing may leave the window or its dialog. It also checks
+the contrast
 and the roles with axe, the focus, the keyboard, the notices and the reduced motion. `KRYV_BROWSER` names another
 Chromium browser, and `KRYV_PICTURES=FOLDER` saves a picture of each screen.
 
@@ -226,9 +233,11 @@ The fuzz targets cover the env file parser (`dotenv`), changing the values of a 
 payload decoder (`payload`), opening a backup up to the password (`backup`), the files that identify a
 project (`signals`), remote URLs (`remote`), the settings of a repository (`settings`), the rules of an
 example file (`example`), writing a value in other formats and finding it in a repository (`values`),
-the text of `PATH` that the installer changes (`path`), and the place of the window (`window`). Five more read what comes from a server or from
+the text of `PATH` that the installer changes (`path`), and the place of the window (`window`). Five more read what
+comes from a server or from
 the browser: the answers (`answer`), the links and records (`link`), the wrapped keys (`keys`), the return
-of a sign-in (`callback`) and the list of versions (`update`). They use a pinned nightly toolchain. On Windows, run them from a Developer PowerShell,
+of a sign-in (`callback`) and the list of versions (`update`). They use a pinned nightly toolchain. On Windows, run
+them from a Developer PowerShell,
 which puts the sanitizer library in `PATH`:
 
 ```sh

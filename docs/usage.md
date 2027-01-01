@@ -195,7 +195,8 @@ kryv sync
 - **Synchronizing.** The application does it by itself a few seconds after a change and every five minutes,
   while the vault is unlocked. The command line only with `kryv sync`. Without network everything else works.
 - **Conflicts.** If two computers changed the same variable, the value of the server is used and yours is kept.
-  `kryv account conflicts` lists them, and `kryv account resolve ID --keep mine` chooses. Names and settings of a project are not
+  `kryv account conflicts` lists them, and `kryv account resolve ID --keep mine` chooses. Names and settings of a
+  project are not
   asked: the ones of the server stay, and Kryv says how many it replaced.
 - **Choosing projects.** `kryv account exclude PROJECT` removes a project from the server and leaves it in the
   computers that have it; `include` sends it again. The plan limits how many the server keeps, never how many
@@ -206,7 +207,8 @@ kryv sync
   removed cannot read anything new, not even with a copy of the server. It shows a new Secret Key and a new
   recovery key, and changes nothing until you say that you saved both; `--cancel` forgets them. If it is cut, the
   same command or `kryv sync` continues. Each of the other computers runs it once, with the master password and
-  the new Secret Key, or with `--recovery-key` and the new recovery key if you lost it. The backups that you already had open with the previous recovery key.
+  the new Secret Key, or with `--recovery-key` and the new recovery key if you lost it. The backups that you already
+  had open with the previous recovery key.
 - **Password.** Changing it on one computer also changes the one that a new computer needs. The other
   computers keep theirs.
 - **Ways to sign in.** `kryv account sign-in` lists them, and adds passkeys and recovery codes. These codes
@@ -220,7 +222,8 @@ chooses how: `github`, `passkey` or `recovery-code`. `KRYV_SERVER` saves writing
 ## Output for other programs
 
 In a terminal, long lines break between words at its width. Values, keys, addresses and paths without
-spaces stay whole, so that they can be copied. Another program gets every line whole, as UTF-8. Windows PowerShell 5.1 reads it with the code
+spaces stay whole, so that they can be copied. Another program gets every line whole, as UTF-8. Windows PowerShell 5.1
+reads it with the code
 page of the console; run `[Console]::OutputEncoding = [Text.Encoding]::UTF8` before if a name has other
 letters than English ones. The output has no colors, so `NO_COLOR` changes nothing.
 

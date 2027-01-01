@@ -36,11 +36,13 @@ control the session of a user whose vault is unlocked.
   environment, and hooks, monitors and network transports disabled, so the configuration of a
   cloned repository cannot run programs. Kryv does not run git in a repository whose settings,
   alternates, `.git` file or links lead to a network path, because opening one makes Windows sign in to
-  that server; a repository that is itself on a server may name paths of that server. A folder receives secrets only after the user links it;
+  that server; a repository that is itself on a server may name paths of that server. A folder receives secrets only
+  after the user links it;
   a matching remote or history is never enough. A `.git` file that points to another folder's
   repository is followed only when that repository names the folder back, as worktrees and
   submodules do, and when a worktree is inside the repository that it shares. A `.git` or
-  `.kryv-id` that is a link is not followed, and a `.kryv-id` that git tracks does not count. So a downloaded folder cannot borrow the id of another
+  `.kryv-id` that is a link is not followed, and a `.kryv-id` that git tracks does not count. So a downloaded folder
+  cannot borrow the id of another
   project. `pull` writes nothing inside a repository nested in the project.
 - **Hostile example files.** A cloned repository can bring any `.env.example`. Its rules can only cause
   warnings: they change no value and stop nothing. Its patterns run in linear time, and their length
@@ -49,7 +51,8 @@ control the session of a user whose vault is unlocked.
 - **Hostile backups.** `import` decrypts and checks every record before restoring, and discards what
   belongs to a device, such as the folders to watch. Env files are
   written only inside the project, only under env file names, never through links and never under
-  names that Windows reserves for devices, such as `COM1.env`, or through short names such as `GIT~1`. Writing replaces the file, so a hard
+  names that Windows reserves for devices, such as `COM1.env`, or through short names such as `GIT~1`. Writing
+  replaces the file, so a hard
   link to another file loses the link instead of changing that file.
 - **Env files on disk.** Files written by `pull` are readable only by the user and the system,
   and are ignored by git before they are written.
@@ -109,7 +112,8 @@ everything that it stores, and answer anything.
   settings folder to stay behind: see [Each system](#each-system).
 - **Signing in.** It happens in the browser of the system, returns only to `127.0.0.1`, and what returns is
   worth nothing to another program. The server asks to confirm which computer is connected. In Linux and macOS, another
-  user of the same computer can see the address while it opens, and could answer it first with an account of their own. Kryv says the
+  user of the same computer can see the address while it opens, and could answer it first with an account of their
+  own. Kryv says the
   name of the account before it uses it: stop if it is not yours.
 - **Losing GitHub.** Whoever takes that account gets ciphertext, and may delete it or remove devices. They
   cannot read anything, and the local vaults stay.
@@ -182,12 +186,15 @@ What remains:
   like it, so the same does not hold for what `kryv` prints.
 - **Clipboard and screen readers.** Other programs can read a value while it is in the clipboard or
   on the screen. Quitting clears a value that Kryv copied, but if the application is killed or the
-  computer loses power within the 30 seconds, nobody clears it. The recovery key, if you select and copy it yourself, is not cleared.
+  computer loses power within the 30 seconds, nobody clears it. The recovery key, if you select and copy it yourself,
+  is not cleared.
 
 ### Each system
 
-What is above was written for Windows. This is what changes in the others. In macOS, somebody with the disk and the password of
-the user, and not the one of Kryv, can open a vault that was not locked before turning the computer off: the key stays in the keychain, on
+What is above was written for Windows. This is what changes in the others. In macOS, somebody with the disk and the
+password of
+the user, and not the one of Kryv, can open a vault that was not locked before turning the computer off: the key stays
+in the keychain, on
 the disk, and the 15 minutes are a rule that only Kryv follows.
 
 | | Windows | Linux | macOS |
