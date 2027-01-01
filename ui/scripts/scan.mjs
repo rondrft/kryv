@@ -7,7 +7,8 @@ const HOMES = /(?:[a-z]:\/(?:users|documents and settings)|\/(?:home|users))\/[\
 
 /**
  * What others built says where they did it: the icons inside the GTK library of the AppImage, and the plugin of
- * GStreamer that Tauri adds to every deb, which Kryv does not use.
+ * GStreamer that Tauri adds to every deb. Kryv uses no crate of GStreamer, so those paths are never its own, also
+ * when the computer that builds has the same home folder, as the ones of GitHub do.
  */
 const OTHERS = /^\/home\/(?:sam\/dev\/RESOURCES\/gn|jimmac\/Projects\/gtk\/|runner\/\.cargo\/registry\/src\/[^/]+\/gstrea)/;
 
@@ -43,8 +44,11 @@ export function search(bytes, { folders = [], words = [] }) {
         encoding,
         context: printable(text.slice(Math.max(0, match.index - 40), match.index + match[0].length + 60)),
       });
-    for (const match of text.matchAll(HOMES)) if (!OTHERS.test(text.slice(match.index, match.index + 90))) report(match);
-    for (const pattern of paths) for (const match of text.matchAll(pattern)) report(match);
+    for (const pattern of [HOMES, ...paths]) {
+      for (const match of text.matchAll(pattern)) {
+        if (!OTHERS.test(text.slice(match.index, match.index + 90))) report(match);
+      }
+    }
     for (const pattern of names) {
       for (const match of text.matchAll(pattern)) {
         const around = text.slice(Math.max(0, match.index - 40), match.index + match[0].length + 40);

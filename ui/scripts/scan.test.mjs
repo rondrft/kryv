@@ -22,6 +22,18 @@ test("finds the given folders", () => {
   expect(found("../src/a.h /srv/kryv/a.rs", { folders: ["/src", "/srv/kryv"] })).toEqual(["/srv/kryv"]);
 });
 
+test("accepts what others built in a folder with the same name", () => {
+  const forbidden = { folders: ["/home/runner/work/kryv/kryv", "/home/runner/.cargo", "/home/runner"] };
+  const crates = "/home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f";
+  expect(found(`at ${crates}/gstreamer-0.23.7/src/element.rs`, forbidden)).toEqual([]);
+  const home = ["/home/runner", "/home/runner"];
+  expect(found(`at ${crates}/serde-1.0.0/src/lib.rs`, forbidden).sort()).toEqual([...home, "/home/runner/.cargo"]);
+  expect(found("at /home/runner/work/kryv/kryv/app/src/lib.rs", forbidden).sort()).toEqual([
+    ...home,
+    "/home/runner/work/kryv/kryv",
+  ]);
+});
+
 test("accepts the paths that a clean build has", () => {
   expect(found("/cargo\\registry\\src\\x-1.0.0\\src\\lib.rs /rustc/0123/library/core\\src\\fmt\\mod.rs")).toEqual([]);
   expect(found("C:\\Program Files")).toEqual([]);
