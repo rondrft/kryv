@@ -7,11 +7,21 @@ import { vault } from "./vault.svelte";
 declare global {
   interface Window {
     /** Written by the application before the page loads. */
-    kryvAppearance?: Appearance & { isSupported: boolean };
+    kryvAppearance?: Appearance & {
+      isSupported: boolean;
+      system: "windows" | "linux" | "macos";
+      hidesSecrets: boolean;
+    };
   }
 }
 
 const initial = window.kryvAppearance;
+
+/** What the system under the window is, and whether it can keep the window out of screenshots. */
+export const system = {
+  isWindows: (initial?.system ?? "windows") === "windows",
+  hidesSecrets: initial?.hidesSecrets ?? true,
+};
 
 let current = $state.raw<Appearance>({
   theme: initial?.theme ?? null,

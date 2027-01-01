@@ -8,7 +8,7 @@
   import UpdatesCard from "../components/UpdatesCard.svelte";
   import ThemeToggle from "../components/ThemeToggle.svelte";
   import { api, type Proof } from "../lib/api";
-  import { appearance, setAppearance } from "../lib/appearance.svelte";
+  import { appearance, setAppearance, system } from "../lib/appearance.svelte";
   import { LABELS } from "../lib/tour";
   import { vault } from "../lib/vault.svelte";
   import { welcome } from "../lib/welcome.svelte";
@@ -135,7 +135,7 @@
       <Choice
         label="Theme"
         options={[
-          { value: "system", label: "Like Windows" },
+          { value: "system", label: system.isWindows ? "Like Windows" : "Like the system" },
           { value: "light", label: "Light" },
           { value: "dark", label: "Dark" },
         ]}
@@ -143,6 +143,7 @@
         onchoose={(theme) => setAppearance({ theme: theme === "system" ? null : theme })}
       />
     </div>
+    {#if system.isWindows}
     <div class="switch">
       <Switch
         label="Translucent background"
@@ -171,12 +172,14 @@
       disabled={appearance.obstacle !== null || !appearance.current.translucent}
       onchoose={(material) => setAppearance({ material })}
     />
+    {/if}
   </section>
 
   <UpdatesCard />
 
   <section class="card">
     <h2>Screenshots</h2>
+    {#if system.hidesSecrets}
     <div class="switch">
       <Switch
         label="Hide Kryv while a secret is shown"
@@ -188,6 +191,12 @@
       While a value or a key is on the screen, the window is not in screenshots, recordings or shared
       screens. Turn it off if you use this PC from another one and the window disappears.
     </p>
+    {:else}
+    <p class="muted">
+      This system cannot keep a window out of screenshots, recordings and shared screens. Look at what is on
+      the screen before you show a value or a key.
+    </p>
+    {/if}
   </section>
 
   <section class="card">

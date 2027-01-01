@@ -7,7 +7,8 @@ export default defineConfig({
   test: { maxConcurrency: 10 },
   server: { port: 1420, strictPort: true },
   build: {
-    target: "chrome120",
+    // WebView2 updates itself. WebKit comes with the system: Safari 16.4 is the one of Ubuntu 22.04 and macOS 13.
+    target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome120" : ["chrome120", "safari16.4"],
     // The security policy forbids data: URLs.
     assetsInlineLimit: 0,
     modulePreload: false,
