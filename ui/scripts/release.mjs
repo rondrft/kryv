@@ -115,17 +115,20 @@ function joinBuilds(folders) {
   const version = currentVersion();
   const folder = folderOf(version);
   const own = existsSync(folder) ? checkSums(folder) : [];
-  mkdirSync(folder, { recursive: true });
+  const found = new Map(own.map((name) => [name, join(folder, name)]));
+  const copies = [];
   for (const other of folders.map((it) => resolve(it))) {
     for (const name of checkSums(other)) {
-      const [from, to] = [join(other, name), join(folder, name)];
-      // The list of the interface is the same in all of them.
-      if (own.includes(name) && sha256(from) !== sha256(to)) throw new Error(`${name} is already there, and is another one`);
+      const from = join(other, name);
+      if (found.has(name) && sha256(from) !== sha256(found.get(name))) throw new Error(`${name} is already there, and is another one`);
       if (!name.includes(version) && !name.startsWith("THIRD-PARTY")) throw new Error(`${name} is not of ${version}`);
-      cpSync(from, to);
-      own.push(name);
+      if (!found.has(name)) copies.push([from, join(folder, name)]);
+      found.set(name, from);
     }
   }
+  // Only when everything is right, so that a mistake does not leave half of it.
+  mkdirSync(folder, { recursive: true });
+  for (const [from, to] of copies) cpSync(from, to);
   finish(folder);
 }
 

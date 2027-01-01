@@ -57,6 +57,6 @@ the user or the person installing or operating it. [Privacy](https://EXAMPLE/pri
 - The same commit gives the same `kryv.exe` and `kryv-app.exe`, byte for byte, with the same tools
   ([releasing.md](releasing.md#reproducible-builds)). The installer does not, because NSIS writes dates.
 - A build fails if it contains a folder of the computer that made it.
-- `kryv-VERSION-rust-windows-x64.cdx.json` and `kryv-VERSION-interface.cdx.json` list what is inside.
+- `kryv-VERSION-rust-windows-x64.cdx.json` and `kryv-VERSION-interface-windows-x64.cdx.json` list what is inside.
 - Missing for SignPath: a workflow that runs with a tag, uploads what it built and sends it to them. It needs the
   identifiers that they give, so it comes after.

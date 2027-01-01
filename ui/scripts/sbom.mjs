@@ -53,7 +53,7 @@ export function writeSboms(folder, version, timestamp) {
     encoding: "utf8",
     maxBuffer: 1 << 28,
   });
-  write(`kryv-${version}-interface.cdx.json`, steady(JSON.parse(pnpm), timestamp));
+  write(`kryv-${version}-interface-${platform.label}.cdx.json`, steady(JSON.parse(pnpm), timestamp));
 }
 
 if (import.meta.main) {

@@ -21,7 +21,7 @@ publishes: it says what to do next. Work in a clean clone whose path does not sa
    | --- | --- |
    | `Kryv_VERSION_x64-setup.exe`, `Kryv_VERSION_amd64.deb`, `Kryv_VERSION_amd64.AppImage` or `Kryv_VERSION_aarch64.dmg` | The packages |
    | `kryv-VERSION-SYSTEM.exe` or `.tar.gz` | The command alone |
-   | `kryv-VERSION-rust-SYSTEM.cdx.json`, `kryv-VERSION-interface.cdx.json` | What they are made of, in CycloneDX 1.6. The second one also has the tools that build the interface. |
+   | `kryv-VERSION-rust-SYSTEM.cdx.json`, `kryv-VERSION-interface-SYSTEM.cdx.json` | What they are made of, in CycloneDX 1.6. The second one also has the tools that build the interface. |
    | `THIRD-PARTY-NOTICES-SYSTEM.txt` | The licenses of what is inside. The packages carry it too. |
    | `SHA256SUMS`, `SHA256SUMS.sig` | Checksums of all of them, and their signature if there is a [key](#the-key-of-the-releases) |
 
