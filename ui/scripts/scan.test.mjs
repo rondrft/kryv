@@ -9,6 +9,9 @@ test("finds a home folder with any separator and encoding", () => {
   expect(found("panicked at C:\\Users\\someone\\.cargo\\registry")).toEqual(["C:/Users/someone"]);
   expect(found('"c:\\\\users\\\\someone\\\\x"')).toEqual(["c:/users/someone"]);
   expect(found("at /home/someone/.cargo")).toEqual(["/home/someone"]);
+  expect(found('"/home/jimmac/Projects/gtk/gtk/theme/check.svg"')).toEqual([]);
+  expect(found("at /home/jimmac/.cargo")).toEqual(["/home/jimmac"]);
+  expect(found("at /home/runner/.cargo/registry/src/index.crates.io-1/serde-1.0/src/lib.rs")).toEqual(["/home/runner"]);
   expect(found("C:\\Users\\someone", {}, "utf16le")).toEqual(["C:/Users/someone"]);
   expect(found("\0C\0:\0\\\0U\0s\0e\0r\0s\0\\\0s\0o\0m\0e\0o\0n\0e\0")).toEqual(["C:/Users/someone"]);
 });

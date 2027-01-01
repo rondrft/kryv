@@ -5,6 +5,12 @@ import { unpack } from "./nsis.mjs";
 /** The home folder of any user, also one that this computer does not have. */
 const HOMES = /(?:[a-z]:\/(?:users|documents and settings)|\/(?:home|users))\/[\w.~-]+/gi;
 
+/**
+ * What others built says where they did it: the icons inside the GTK library of the AppImage, and the plugin of
+ * GStreamer that Tauri adds to every deb, which Kryv does not use.
+ */
+const OTHERS = /^\/home\/(?:sam\/dev\/RESOURCES\/gn|jimmac\/Projects\/gtk\/|runner\/\.cargo\/registry\/src\/[^/]+\/gstrea)/;
+
 /** zxcvbn carries lists of common passwords and names, separated by commas, with all kinds of words. */
 const WORD_LIST = /^[^,]*(?:,[a-z0-9]+){4,}(?:,[^,]*)?$/;
 
@@ -37,7 +43,8 @@ export function search(bytes, { folders = [], words = [] }) {
         encoding,
         context: printable(text.slice(Math.max(0, match.index - 40), match.index + match[0].length + 60)),
       });
-    for (const pattern of [HOMES, ...paths]) for (const match of text.matchAll(pattern)) report(match);
+    for (const match of text.matchAll(HOMES)) if (!OTHERS.test(text.slice(match.index, match.index + 90))) report(match);
+    for (const pattern of paths) for (const match of text.matchAll(pattern)) report(match);
     for (const pattern of names) {
       for (const match of text.matchAll(pattern)) {
         const around = text.slice(Math.max(0, match.index - 40), match.index + match[0].length + 40);
