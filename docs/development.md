@@ -50,15 +50,16 @@ It has never been built in a Mac. `pnpm tauri build` should leave an application
 
 ### CI
 
-`.github/workflows/ci.yml` only starts by hand. It builds, tests and packages in Windows and Linux by default, and in
-macOS if you
-choose it. **While the repository is private do not choose macOS**: each minute counts as ten. In a public one they
-are free, and that is the moment to
-run it for the first time:
+`.github/workflows/ci.yml` only starts by hand. It builds, tests and packages in Windows, Linux and macOS, or in the
+ones that you choose:
 
 ```sh
+gh workflow run ci.yml
 gh workflow run ci.yml -f systems=macos
 ```
+
+The computers are slower than yours and their number of processors changes, so a test cannot expect that something
+happens in a fixed time. In a private repository each minute of macOS counts as ten.
 
 ### Nothing about the computer that builds
 
@@ -189,7 +190,8 @@ To try changes of `guest.ps1` itself without a virtual machine, build an install
 
 ## Tests of the interface
 
-`pnpm test`, in `ui`, opens every screen and dialog in Microsoft Edge, with a backend that answers with fake data.
+`pnpm test`, in `ui`, opens every screen and dialog in Microsoft Edge, with a backend that answers with fake data. In
+Linux it also takes Chrome or Chromium.
 It checks eight window sizes, from 320x300 to 3440x1392: nothing may leave the window or its dialog. It also checks
 the contrast
 and the roles with axe, the focus, the keyboard, the notices and the reduced motion. `KRYV_BROWSER` names another

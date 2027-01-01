@@ -1,18 +1,17 @@
 name: CI
 
-# Only by hand. In a private repository a minute of macOS costs ten times one of Linux, so choose it when
-# the repository is public. See docs/development.md.
+# Only by hand. See docs/development.md.
 on:
   workflow_dispatch:
     inputs:
       systems:
         description: Where to build and test
         type: choice
-        default: windows-and-linux
+        default: all
         options:
+          - all
           - windows-and-linux
           - macos
-          - all
 
 permissions:
   contents: read
@@ -44,7 +43,8 @@ jobs:
       - run: rustup toolchain install
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - run: cargo test --workspace --all-features --locked
+      # One run says everything that fails.
+      - run: cargo test --workspace --all-features --locked --no-fail-fast
 
   packages:
     strategy:
