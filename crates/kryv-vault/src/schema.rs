@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::{Error, Result};
 
@@ -62,10 +62,18 @@ pub(crate) fn check_file(path: &Path, log: Option<&Path>) -> Result<FileKind> {
         return Err(Error::NotAVault);
     }
     if number(&header, 68) != APPLICATION_ID {
-        return match log {
-            Some(log) if is_unclosed(&header) && log_starts_a_vault(log)? => Ok(FileKind::Unclosed),
-            _ => Err(Error::NotAVault),
+        let Some(log) = log.filter(|_| is_unclosed(&header)) else {
+            return Err(Error::NotAVault);
         };
+        let starts = log_starts_a_vault(log);
+        if matches!(starts, Ok(true)) {
+            return Ok(FileKind::Unclosed);
+        }
+        // Another program may have moved the log into the file after the header was read.
+        if read_start(path, UNCLOSED_LEN + 1)? != header {
+            return check_file(path, Some(log));
+        }
+        return Err(starts.err().unwrap_or(Error::NotAVault));
     }
     match number(&header, 60) {
         // The version may still be in the log.
@@ -157,6 +165,7 @@ pub(crate) fn is_pristine(conn: &Connection) -> Result<bool> {
 
 /// Whether the database has exactly the objects of the version that it says to be.
 pub(crate) fn is_known(conn: &Connection) -> Result<bool> {
+    let _snapshot = snapshot(conn)?;
     let (version, reference) = reference(conn)?;
     let found = objects(conn)?;
     if found == objects(&reference)? {
@@ -170,8 +179,15 @@ pub(crate) fn is_known(conn: &Connection) -> Result<bool> {
 /// Whether every object of the database comes from the migrations. A trigger or a view added by
 /// somebody else would run as part of later reads and writes, and could undo them.
 pub(crate) fn has_only_known(conn: &Connection) -> Result<bool> {
+    let _snapshot = snapshot(conn)?;
     let known = objects(&reference(conn)?.1)?;
     Ok(objects(conn)?.iter().all(|object| known.contains(object)))
+}
+
+/// Until it is dropped, every read sees the same database. Without it, another program could upgrade the vault
+/// between reading its version and its objects, which would then not match.
+fn snapshot(conn: &Connection) -> Result<Transaction<'_>> {
+    Ok(conn.unchecked_transaction()?)
 }
 
 /// The version that a database says to have, and an empty database of that version.

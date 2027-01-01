@@ -652,8 +652,9 @@ fn an_upgrade_that_fails_leaves_no_copy() {
 
 #[test]
 fn programs_that_upgrade_at_the_same_time_do_not_collide() {
-    for _ in 0..5 {
-        let (folder, path) = old_vault("phase-3");
+    // The first one was never closed, so that everything is in its log, and the second one was.
+    for name in ["phase-3", "phase-4"].repeat(5) {
+        let (folder, path) = old_vault(name);
         let start = std::sync::Barrier::new(8);
         std::thread::scope(|scope| {
             for i in 0..8 {
