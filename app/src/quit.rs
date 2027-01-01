@@ -1,14 +1,18 @@
+use std::io::ErrorKind;
 use std::process::ExitCode;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use kryv_platform::{Signal, send_signal};
+use kryv_platform::{Signal, notify_signal, send_signal};
 
 /// The only argument that the application understands. It must be alone.
 const ARGUMENT: &str = "--quit";
 
 /// How long the running application has to close.
 const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long the running application has to receive the one that starts after it.
+const STARTING: Duration = Duration::from_secs(1);
 
 /// Whether the arguments, without the program name, ask to close the running application.
 pub fn is_requested(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
@@ -39,10 +43,48 @@ pub fn listen(identifier: &str, quit: impl FnOnce() + Send + 'static) {
     });
 }
 
+/// What says that this is the application of the user, and not a second one.
+pub struct First(Option<Signal>);
+
+impl First {
+    /// Takes the place, or shows the window of the application that has it and returns nothing.
+    pub fn claim(identifier: &str) -> Option<Self> {
+        let name = name(identifier, "show");
+        match Signal::receive(&name) {
+            Ok(signal) => Some(Self(Some(signal))),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                let start = Instant::now();
+                // The other one may still be starting, or closing.
+                while !notify_signal(&name).unwrap_or(false) && start.elapsed() < STARTING {
+                    thread::sleep(Duration::from_millis(25));
+                }
+                None
+            }
+            // Without the signal, each start opens its own window, and all of them share the vault.
+            Err(_) => Some(Self(None)),
+        }
+    }
+
+    /// Calls `show` each time that another one starts.
+    pub fn listen(self, show: impl Fn() + Send + 'static) {
+        if let Some(signal) = self.0 {
+            thread::spawn(move || {
+                while signal.wait().is_ok() {
+                    show();
+                }
+            });
+        }
+    }
+}
+
 fn signal_name(identifier: &str) -> String {
+    name(identifier, "quit")
+}
+
+fn name(identifier: &str, request: &str) -> String {
     // Keeps tests and development builds from closing the installed application.
     let suffix = if cfg!(debug_assertions) { "-dev" } else { "" };
-    format!("{identifier}-quit{suffix}")
+    format!("{identifier}-{request}{suffix}")
 }
 
 #[cfg(test)]

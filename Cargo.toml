@@ -28,6 +28,7 @@ ed25519-dalek = { version = "3.0.0", default-features = false, features = ["allo
 getrandom = "0.4.4"
 hkdf = "0.13.0"
 hmac = { version = "0.13.0", features = ["zeroize"] }
+libc = "0.2"
 notify = { version = "9.0.1", default-features = false }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-perl"] }
@@ -35,6 +36,7 @@ rpassword = "7.5.5"
 raw-window-handle = "0.6.2"
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 secrecy = "0.10.3"
+security-framework = { version = "3", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = { version = "0.11.3", default-features = false, features = ["zeroize"] }

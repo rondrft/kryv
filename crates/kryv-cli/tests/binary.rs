@@ -1,30 +1,44 @@
 #![allow(clippy::unwrap_used, missing_docs)]
-#![cfg(windows)]
 
 use std::fs;
-use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use kryv_core::{Credential, Kryv, SystemStore};
 use secrecy::SecretString;
 
-const DETACHED_PROCESS: u32 = 0x8;
+/// The real program without a console, so that it cannot wait for anybody.
+fn program() -> Command {
+    const PROGRAM: &str = env!("CARGO_BIN_EXE_kryv");
+    #[cfg(windows)]
+    {
+        const DETACHED_PROCESS: u32 = 0x8;
+        let mut command = Command::new(PROGRAM);
+        std::os::windows::process::CommandExt::creation_flags(&mut command, DETACHED_PROCESS);
+        command
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut command = Command::new("setsid");
+        command.args(["--wait", PROGRAM]);
+        command
+    }
+    #[cfg(target_os = "macos")]
+    Command::new(PROGRAM)
+}
 
-/// Runs the real program with no console, so that it cannot wait for anybody.
 fn kryv(home: &Path, folder: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_kryv"))
+    program()
         .args(arguments)
         .env("KRYV_HOME", home)
         .env("KRYV_SHARED", "inherited")
         .current_dir(folder)
         .stdin(Stdio::null())
-        .creation_flags(DETACHED_PROCESS)
         .output()
         .unwrap()
 }
 
-/// Locks on drop, so that a failed test leaves nothing in the Credential Manager.
+/// Locks on drop, so that a failed test leaves nothing in the system.
 struct Locked<'a>(&'a Kryv);
 
 impl Drop for Locked<'_> {
@@ -44,13 +58,16 @@ fn variables_reach_the_program_and_never_the_disk() {
     core.init(&password).unwrap();
     let _locked = Locked(&core);
 
-    let script = [
-        "run",
-        "--",
-        "cmd",
-        "/c",
-        "echo %KEY%/%KRYV_SHARED%& exit 42",
-    ];
+    let script = match cfg!(windows) {
+        true => [
+            "run",
+            "--",
+            "cmd",
+            "/c",
+            "echo %KEY%/%KRYV_SHARED%& exit 42",
+        ],
+        false => ["run", "--", "sh", "-c", "echo $KEY/$KRYV_SHARED; exit 42"],
+    };
     let output = kryv(&home, &folder, &script);
     assert_eq!(output.status.code(), Some(125), "{output:?}");
 
@@ -74,6 +91,8 @@ fn variables_reach_the_program_and_never_the_disk() {
     assert_eq!(kryv(&home, &folder, &["status"]).status.code(), Some(3));
 }
 
+// In macOS there is no simple way to take the terminal away from the program.
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn passwords_cannot_be_piped_in() {
     let dir = tempfile::tempdir().unwrap();
@@ -101,7 +120,7 @@ fn another_program_gets_plain_text_and_whole_lines() {
     let dir = tempfile::tempdir().unwrap();
     // Neither variable adds colors, because there are none to add.
     let forced = |arguments: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_kryv"))
+        program()
             .args(arguments)
             .env("KRYV_HOME", dir.path())
             .env("CLICOLOR_FORCE", "1")
@@ -109,7 +128,6 @@ fn another_program_gets_plain_text_and_whole_lines() {
             .env("COLUMNS", "30")
             .current_dir(dir.path())
             .stdin(Stdio::null())
-            .creation_flags(DETACHED_PROCESS)
             .output()
             .unwrap()
     };
@@ -132,4 +150,39 @@ fn another_program_gets_plain_text_and_whole_lines() {
     let output = forced(&["status"]);
     let errors = String::from_utf8(output.stderr).unwrap();
     assert_eq!(errors.lines().count(), 2, "{errors}");
+}
+
+/// The program takes the place of Kryv, so whoever stops one stops the other, and nobody is left behind.
+#[cfg(unix)]
+#[test]
+fn a_signal_reaches_the_program() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::ExitStatusExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, folder) = (dir.path().join("home"), dir.path().join("shop"));
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("package.json"), "{}").unwrap();
+    let password = SecretString::from("fake plum tractor umbrella");
+    let core = Kryv::new(home.clone(), Box::new(SystemStore));
+    core.init(&password).unwrap();
+    let _locked = Locked(&core);
+    core.unlock(Credential::Password(&password)).unwrap();
+    assert!(kryv(&home, &folder, &["project", "add"]).status.success());
+    fs::write(folder.join(".env"), "KEY=fake\n").unwrap();
+    assert!(kryv(&home, &folder, &["push"]).status.success());
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kryv"))
+        .args(["run", "--", "sh", "-c", "echo $$; exec sleep 60"])
+        .env("KRYV_HOME", &home)
+        .current_dir(&folder)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    output.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), child.id().to_string());
+    child.kill().unwrap();
+    assert_eq!(child.wait().unwrap().signal(), Some(9));
 }

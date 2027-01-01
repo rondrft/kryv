@@ -119,6 +119,23 @@ fn a_vault_that_others_can_open_is_a_problem() {
     assert_eq!(find(&checks, "Permissions").level, Level::Problem);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_vault_that_others_can_read_is_a_problem() {
+    use std::os::unix::fs::PermissionsExt;
+    let machine = locked();
+    let vault = machine.dir.path().join("home/vault.db");
+    assert_eq!(
+        find(&diagnose(&machine.kryv), "Permissions").level,
+        Level::Good
+    );
+    fs::set_permissions(&vault, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        find(&diagnose(&machine.kryv), "Permissions").level,
+        Level::Problem
+    );
+}
+
 /// The report goes to a public place, so nothing that the user wrote or chose can be in it.
 #[test]
 fn the_report_has_nothing_of_the_user() {

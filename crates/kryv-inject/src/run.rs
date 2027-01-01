@@ -8,7 +8,8 @@ use secrecy::{ExposeSecret, SecretString};
 use crate::{Error, Result};
 
 /// Runs a program in `folder` with extra environment variables and waits for it. The variables override the
-/// inherited ones and exist only in the memory of the two processes.
+/// inherited ones and exist only in the memory of the two processes. Outside Windows it returns only if it
+/// fails, because the program takes the place of this process.
 pub fn run(
     program: &OsStr,
     arguments: &[OsString],
@@ -26,14 +27,23 @@ pub fn run(
         }
         command.env(key, value.expose_secret());
     }
+    start(command, variables)
+}
+
+#[cfg(windows)]
+fn start(mut command: Command, variables: Vec<(String, SecretString)>) -> Result<ExitStatus> {
     // Ctrl+C is for the program; this process has to outlive it to report its exit code.
-    if cfg!(windows) {
-        kryv_platform::leave_ctrl_c_to_children()?;
-    }
+    kryv_platform::leave_ctrl_c_to_children()?;
     let mut child = command.spawn()?;
     // The program may run for hours; the values are not needed here any more.
     drop((command, variables));
     Ok(child.wait()?)
+}
+
+/// The program takes the place of this one, so every signal and its exit code are its own.
+#[cfg(unix)]
+fn start(mut command: Command, _: Vec<(String, SecretString)>) -> Result<ExitStatus> {
+    Err(std::os::unix::process::CommandExt::exec(&mut command).into())
 }
 
 /// Finds a program like a shell would, so that `mvn` finds `mvn.cmd`. The current folder is not
@@ -70,7 +80,11 @@ fn with_extension(path: &Path) -> Option<PathBuf> {
     })
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 fn with_extension(path: &Path) -> Option<PathBuf> {
-    path.is_file().then(|| path.to_owned())
+    use std::os::unix::fs::PermissionsExt;
+    let is_program = path
+        .metadata()
+        .is_ok_and(|data| data.is_file() && data.permissions().mode() & 0o111 != 0);
+    is_program.then(|| path.to_owned())
 }

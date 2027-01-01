@@ -9,6 +9,8 @@ use windows_sys::Win32::System::Threading::{
     CreateEventW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent, WaitForSingleObject,
 };
 
+use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+
 use crate::windows::{PrivateAccess, check, wide};
 
 /// How often [`send_signal`] looks whether the receiver is gone.
@@ -47,6 +49,19 @@ impl Signal {
             _ => Err(io::Error::last_os_error()),
         }
     }
+}
+
+/// Sends a signal without waiting. Returns whether somebody receives it, and lets it bring its window to the
+/// front, which Windows only allows to the program that the user just started.
+pub fn notify_signal(name: &str) -> io::Result<bool> {
+    let Some(signal) = open(&session_name(name)?)? else {
+        return Ok(false);
+    };
+    // SAFETY: takes a constant. It fails if this process has no such right, and then nothing changes.
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    // SAFETY: the handle is open.
+    check(unsafe { SetEvent(signal.as_raw_handle()) })?;
+    Ok(true)
 }
 
 /// Sends a signal and waits until its receiver is gone. Returns whether nothing receives it any

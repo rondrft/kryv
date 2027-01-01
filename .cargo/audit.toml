@@ -1,9 +1,3 @@
-# The lockfile covers every system, but Kryv is built only for Windows so far. cargo-deny checks
-# what is really compiled.
+# Nothing is ignored now. An exception goes here with its reason.
 [advisories]
-ignore = [
-  "RUSTSEC-2026-0370", # zvariant, unmaintained: reached only on Linux, through zbus
-  "RUSTSEC-2026-0371", # zbus_names, unmaintained: reached only on Linux, through zbus
-  "RUSTSEC-2026-0372", # zvariant_derive, unmaintained: reached only on Linux, through zbus
-  "RUSTSEC-2026-0724", # zbus, cut off by a message: only on Linux, and its fix is not in the version of tauri
-]
+ignore = []

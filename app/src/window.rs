@@ -1,11 +1,7 @@
 use std::thread;
 use std::time::Duration;
 
-use kryv_platform::{
-    WindowShape, before_first_window, is_being_moved, show_through, side_border, watch_user_key,
-    window_shape,
-};
-use raw_window_handle::HasWindowHandle;
+use kryv_platform::HIDES_FROM_CAPTURE;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -14,28 +10,17 @@ use tauri::{
     App as TauriApp, AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, Runtime,
     Webview, WebviewWindow, WebviewWindowBuilder,
 };
-use window_vibrancy::{apply_acrylic, apply_mica, apply_tabbed, clear_mica};
-use windows_version::OsVersion;
-use winreg::RegKey;
-use winreg::enums::HKEY_CURRENT_USER;
 
 use crate::SharedApp;
 use crate::app::Event;
-use crate::appearance::{Appearance, Material, SavedAppearance, Theme};
+use crate::appearance::{Appearance, SavedAppearance, Theme};
 use crate::memory::WindowMemory;
 use crate::placement::{self, Area, Bounds, Placement};
+use crate::system::{self, WindowShape, shape, side_border, top_line};
 use crate::tray_icon::tray_icon;
 
 const WINDOW: &str = "main";
 const TRAY: &str = "main";
-
-/// Registry key with the colors that the user chose for the system.
-const PERSONALIZATION: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
-
-const WINDOWS_11: u32 = 22_000;
-
-/// First Windows 11 build with documented window materials.
-const MATERIALS_BUILD: u32 = 22_523;
 
 /// How long Windows takes to rearrange everything after the screens change.
 const REARRANGING: Duration = Duration::from_millis(400);
@@ -48,12 +33,14 @@ pub fn open<R: Runtime>(app: &TauriApp<R>, appearance: Appearance) -> tauri::Res
     let Some(config) = app.config().app.windows.first() else {
         return Ok(());
     };
-    let is_dark = is_dark(appearance);
+    let is_dark = is_dark::<R>(appearance, None);
     let page = serde_json::json!({
         "theme": appearance.theme,
         "translucent": appearance.translucent,
         "material": appearance.material,
-        "isSupported": has_materials(),
+        "isSupported": system::has_materials(),
+        "system": system::NAME,
+        "hidesSecrets": HIDES_FROM_CAPTURE,
     });
     let mut builder = WebviewWindowBuilder::from_config(app, config)?
         .theme(appearance.theme.map(window_theme))
@@ -64,11 +51,14 @@ pub fn open<R: Runtime>(app: &TauriApp<R>, appearance: Appearance) -> tauri::Res
         // Tauri wants the corner of the border. One pixel of difference would move the window a bit
         // more each time that it opens.
         let (left, top) = (side_border(scale), top_line(scale));
-        builder = builder
-            .position(
+        builder = match system::PLACES_WINDOW {
+            true => builder.position(
                 f64::from(bounds.x - left) / scale,
                 f64::from(bounds.y - top) / scale,
-            )
+            ),
+            false => builder.center(),
+        };
+        builder = builder
             .inner_size(
                 f64::from(bounds.width) / scale,
                 f64::from(bounds.height) / scale,
@@ -85,23 +75,16 @@ pub fn open<R: Runtime>(app: &TauriApp<R>, appearance: Appearance) -> tauri::Res
     memory.watch(areas);
     if is_translucent(appearance) {
         builder = builder.transparent(true).background_color(NOTHING);
-        before_first_window(move |window| set_material(&window, appearance.material, is_dark));
+        system::prepare_material(appearance.material, is_dark);
     } else {
         builder = builder.background_color(background(is_dark));
     }
-    builder.build()?;
+    let window = builder.build()?;
+    if self::is_dark(appearance, Some(&window)) != is_dark {
+        apply(&window, appearance);
+    }
     settle(app.handle());
     Ok(())
-}
-
-/// Width of the line that Windows 11 draws around the window. The windowing library keeps it out of
-/// the page.
-fn top_line(scale: f64) -> i32 {
-    if OsVersion::current().build >= WINDOWS_11 {
-        scale.round() as i32
-    } else {
-        0
-    }
 }
 
 /// Bounds for the window that is about to open, their scale and whether to maximize it.
@@ -150,10 +133,6 @@ fn visible_bounds<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<Bounds
     Ok(bounds(window.inner_position()?, window.inner_size()?))
 }
 
-fn shape<R: Runtime>(window: &WebviewWindow<R>) -> Option<WindowShape> {
-    window_shape(window.window_handle().ok()?)
-}
-
 /// Remembers where the user leaves the window, for the next time.
 pub fn remember<R: Runtime>(app: &AppHandle<R>) {
     let Some(window) = app.get_webview_window(WINDOW) else {
@@ -180,11 +159,14 @@ pub fn remember<R: Runtime>(app: &AppHandle<R>) {
 
 /// Brings the window back to the screen if part of it is outside.
 fn settle<R: Runtime>(app: &AppHandle<R>) {
+    if !system::PLACES_WINDOW {
+        return;
+    }
     let Some(window) = app.get_webview_window(WINDOW) else {
         return;
     };
     // The user decides where it goes, and Windows takes care of a maximized one.
-    if shape(&window) != Some(WindowShape::Normal) || is_being_moved() {
+    if shape(&window) != Some(WindowShape::Normal) || system::is_being_moved() {
         return;
     }
     let (Ok(now), Ok(outer)) = (visible_bounds(&window), window.outer_position()) else {
@@ -215,7 +197,7 @@ pub fn follow_screens<R: Runtime>(app: &AppHandle<R>, is_certain: bool) {
         let _ = app.run_on_main_thread(move || {
             settle(&handle);
             // With the old icon it would be blurry at worst.
-            let _ = redraw_tray(&handle, is_taskbar_light());
+            let _ = redraw_tray(&handle, system::is_taskbar_light());
         });
     });
 }
@@ -232,56 +214,27 @@ pub fn follow_theme<R: Runtime>(app: &AppHandle<R>) {
 
 /// Changes the background of the open window.
 pub fn apply<R: Runtime>(window: &WebviewWindow<R>, appearance: Appearance) {
-    let is_dark = is_dark(appearance);
     // Nothing here can fail while the window is open, and the page is readable without it.
     let _ = window.set_theme(appearance.theme.map(window_theme));
+    let is_dark = is_dark(appearance, Some(window));
     if is_translucent(appearance) {
         let _ = window.set_background_color(Some(NOTHING));
-        if let Ok(handle) = window.window_handle() {
-            show_through(handle);
-        }
-        set_material(window, appearance.material, is_dark);
+        system::show_material(window, appearance.material, is_dark);
     } else {
-        let _ = clear_mica(window);
+        system::clear_material(window);
         let _ = window.set_background_color(Some(background(is_dark)));
     }
 }
 
-fn set_material(window: &impl HasWindowHandle, material: Material, is_dark: bool) {
-    // An older system keeps the solid color of the page.
-    let _ = match material {
-        // Also sets the tone of the material, which acrylic takes from the window.
-        Material::Acrylic => {
-            apply_mica(window, Some(is_dark)).and_then(|()| apply_acrylic(window, None))
-        }
-        Material::Mica => apply_tabbed(window, Some(is_dark)),
-    };
-}
-
 fn is_translucent(appearance: Appearance) -> bool {
-    appearance.translucent && has_materials() && has_transparency()
+    appearance.translucent && system::has_materials() && system::has_transparency()
 }
 
-fn has_materials() -> bool {
-    OsVersion::current().build >= MATERIALS_BUILD
-}
-
-/// Reads "Transparency effects" in the system settings.
-fn has_transparency() -> bool {
-    personalization("EnableTransparency").is_none_or(|value| value != 0)
-}
-
-fn is_dark(appearance: Appearance) -> bool {
+fn is_dark<R: Runtime>(appearance: Appearance, window: Option<&WebviewWindow<R>>) -> bool {
     match appearance.theme {
         Some(theme) => theme == Theme::Dark,
-        None => personalization("AppsUseLightTheme") == Some(0),
+        None => system::is_dark(window),
     }
-}
-
-fn personalization(name: &str) -> Option<u32> {
-    let user = RegKey::predef(HKEY_CURRENT_USER);
-    let key = user.open_subkey(PERSONALIZATION).ok()?;
-    key.get_value(name).ok()
 }
 
 /// The `--backdrop` color of the page.
@@ -305,10 +258,12 @@ pub fn add_tray<R: Runtime>(app: &TauriApp<R>) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open Kryv", true, None::<&str>)?;
     let lock = MenuItem::with_id(app, "lock", "Lock now", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let is_light = is_taskbar_light();
+    let is_light = system::is_taskbar_light();
+    let icon = draw_tray(app.handle(), is_light)?;
     TrayIconBuilder::with_id(TRAY)
+        // macOS colors it like its menu bar. The others take it as it is.
+        .icon_templated(icon)
         .tooltip("Kryv")
-        .icon(draw_tray(app.handle(), is_light)?)
         .menu(&Menu::with_items(app, &[&open, &lock, &quit])?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -341,8 +296,8 @@ pub fn add_tray<R: Runtime>(app: &TauriApp<R>) -> tauri::Result<()> {
 /// window do not help, because they follow the theme of the applications.
 fn follow_taskbar<R: Runtime>(app: &AppHandle<R>, mut is_light: bool) {
     // If the key cannot be watched, the icon keeps the color that it had at the start.
-    let _ = watch_user_key(PERSONALIZATION, || {
-        let is_light_now = is_taskbar_light();
+    system::watch_taskbar(|| {
+        let is_light_now = system::is_taskbar_light();
         if is_light_now != is_light && redraw_tray(app, is_light_now).is_ok() {
             is_light = is_light_now;
         }
@@ -362,10 +317,6 @@ fn draw_tray<R: Runtime>(app: &AppHandle<R>, is_light: bool) -> tauri::Result<Im
         .primary_monitor()?
         .map_or(1.0, |monitor| monitor.scale_factor());
     tray_icon(scale, is_light)
-}
-
-fn is_taskbar_light() -> bool {
-    personalization("SystemUsesLightTheme") == Some(1)
 }
 
 /// Brings the window to the front.

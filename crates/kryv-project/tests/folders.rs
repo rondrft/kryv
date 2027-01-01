@@ -230,6 +230,27 @@ fn a_link_cannot_borrow_the_id_of_another_project() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_symbolic_link_cannot_borrow_the_id_of_another_project() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let victim = repository(dir.path(), "victim", None);
+    let id = ProjectId::generate().unwrap();
+    write_id(&victim, id).unwrap();
+    let hostile = dir.path().join("hostile");
+    fs::create_dir(&hostile).unwrap();
+    symlink(victim.join(".git"), hostile.join(".git")).unwrap();
+    assert_eq!(read_id(&hostile).unwrap(), None);
+    assert!(write_id(&hostile, ProjectId::generate().unwrap()).is_err());
+    assert_eq!(read_id(&victim).unwrap(), Some(id));
+
+    let loose = dir.path().join("loose");
+    fs::create_dir(&loose).unwrap();
+    symlink(victim.join(".git/kryv-id"), loose.join(".kryv-id")).unwrap();
+    assert_eq!(read_id(&loose).unwrap(), None);
+}
+
 #[test]
 fn malformed_ids_are_ignored() {
     let dir = tempfile::tempdir().unwrap();

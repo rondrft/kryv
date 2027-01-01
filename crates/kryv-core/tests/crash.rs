@@ -162,6 +162,29 @@ fn a_full_disk_loses_nothing_that_was_saved() {
 }
 
 #[test]
+#[cfg(unix)]
+fn a_read_only_folder_is_explained_and_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let machine = locked();
+    let home = machine.dir.path().join("home");
+    let before = fs::read(home.join("vault.db")).unwrap();
+    let allow = |mode| fs::set_permissions(&home, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o500);
+    if fs::write(home.join("probe"), "").is_ok() {
+        // The administrator can write anywhere.
+        return;
+    }
+    let kryv = Kryv::new(home.clone(), Box::new(MemoryStore::default()));
+    let unlocked = kryv.unlock(Credential::Password(&password()));
+    allow(0o700);
+    let error = unlocked.unwrap_err();
+    let advice = error.file_advice().unwrap_or_else(|| panic!("{error:?}"));
+    assert!(advice.contains("refused access"), "{advice}");
+    assert_eq!(fs::read(home.join("vault.db")).unwrap(), before);
+    open(&home).verify().unwrap();
+}
+
+#[test]
 #[cfg(windows)]
 fn a_folder_without_write_access_is_explained_and_changes_nothing() {
     let machine = locked();

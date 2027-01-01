@@ -452,6 +452,9 @@ dependencies = [
 name = "kryv-platform"
 version = "0.1.0"
 dependencies = [
+ "kryv-crypto",
+ "libc",
+ "security-framework",
  "windows-sys",
  "windows-version",
  "zeroize",

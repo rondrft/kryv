@@ -645,9 +645,9 @@ fn normalize(name: &str) -> String {
     name.strip_prefix("./").unwrap_or(&name).to_owned()
 }
 
-/// Windows file names ignore case, so two spellings are the same file.
+/// Windows and macOS ignore the case of file names, so two spellings are the same file.
 pub(crate) fn same_name(a: &str, b: &str) -> bool {
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "macos")) {
         a.to_lowercase() == b.to_lowercase()
     } else {
         a == b

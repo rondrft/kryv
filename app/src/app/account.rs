@@ -1,7 +1,6 @@
 //! What the interface can do with the account of a server. Until the user signs in, nothing here
 //! touches the network. Requests can take long, so none of them runs while `inner` is locked.
 
-use std::env;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -108,7 +107,7 @@ impl App {
             inner.account.waiting = Some(cancel.clone());
             (Arc::clone(&inner.kryv), workspace, inner.account.turn)
         };
-        let name = computer_name();
+        let name = kryv_platform::computer_name();
         let mut sign_in = match workspace.filter(|_| again) {
             Some(workspace) => kryv.sign_in_again(&workspace, provider, &name)?,
             None => kryv.sign_in(server, provider, &name)?,
@@ -600,13 +599,4 @@ impl AccountState {
             key: key.clone(),
         });
     }
-}
-
-fn computer_name() -> String {
-    let variable = if cfg!(windows) {
-        "COMPUTERNAME"
-    } else {
-        "HOSTNAME"
-    };
-    env::var(variable).unwrap_or_default()
 }

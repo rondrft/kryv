@@ -124,7 +124,6 @@ fn paths_longer_than_the_old_windows_limit_work() {
     assert_eq!(discover(dir.path()).unwrap(), [file]);
 }
 
-#[cfg(windows)]
 #[test]
 fn a_hard_link_is_replaced_and_its_target_kept() {
     let dir = tempfile::tempdir().unwrap();
@@ -265,6 +264,34 @@ fn a_tracked_file_is_found_whatever_its_case() {
         assert_eq!(guard(dir.path(), file).unwrap(), Guard::Tracked, "{file}");
     }
     assert_eq!(guard(dir.path(), ".env.other").unwrap(), Guard::Added);
+}
+
+/// The same with the links that everybody can create outside Windows.
+#[cfg(unix)]
+#[test]
+fn symbolic_links_are_not_followed() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let (project, outside) = (dir.path().join("project"), dir.path().join("outside"));
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join(".env"), "KEY=outside\n").unwrap();
+    symlink(&outside, project.join("folder")).unwrap();
+    symlink(outside.join(".env"), project.join(".env.link")).unwrap();
+    assert!(discover(&project).unwrap().is_empty());
+    let text = SecretString::from("KEY=fake\n");
+    assert!(write_private(&project, "folder/.env", &text).is_err());
+    // Writing replaces a link, and never what it names.
+    let _ = write_private(&project, ".env.link", &text);
+    let kept = fs::read_to_string(outside.join(".env")).unwrap();
+    assert_eq!(kept, "KEY=outside\n");
+
+    write_private(&project, ".env", &text).unwrap();
+    let mode = fs::metadata(project.join(".env"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
 }
 
 #[test]

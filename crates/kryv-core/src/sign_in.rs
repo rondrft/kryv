@@ -461,7 +461,7 @@ impl Kryv {
         let mut vault = match current {
             Some(workspace) => workspace.vault,
             None => {
-                std::fs::create_dir_all(self.home())?;
+                kryv_platform::create_private_folder(self.home())?;
                 LockedVault::create_with_key(&incoming, password, key, keys.by_recovery())?
             }
         };

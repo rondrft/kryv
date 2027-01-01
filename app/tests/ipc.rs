@@ -15,6 +15,13 @@ use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
 use tauri::webview::InvokeRequest;
 use tauri::{App, WebviewWindow, WebviewWindowBuilder};
 
+/// Where the page of the application is.
+const OWN_PAGE: &str = if cfg!(windows) {
+    "http://tauri.localhost"
+} else {
+    "tauri://localhost"
+};
+
 struct Window {
     window: WebviewWindow<MockRuntime>,
     _app: App<MockRuntime>,
@@ -70,7 +77,7 @@ fn invoke(
 
 impl Window {
     fn send(&self, command: &str, arguments: Value) -> Result<Value, Value> {
-        self.send_from("http://tauri.localhost", command, arguments)
+        self.send_from(OWN_PAGE, command, arguments)
     }
 
     fn send_from(&self, origin: &str, command: &str, arguments: Value) -> Result<Value, Value> {
@@ -568,7 +575,7 @@ fn concurrent_commands_leave_the_vault_consistent() {
             let (webview, id) = (window.window.clone(), id.clone());
             std::thread::spawn(move || {
                 let send = |command: &str, arguments: Value| {
-                    invoke(&webview, "http://tauri.localhost", command, arguments)
+                    invoke(&webview, OWN_PAGE, command, arguments)
                 };
                 for _ in 0..20 {
                     let detail = send("project_detail", json!({ "project": id })).unwrap();

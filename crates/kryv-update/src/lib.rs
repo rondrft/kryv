@@ -37,8 +37,12 @@ pub struct Source {
 }
 
 impl Source {
-    /// The one of this build, at another address if there is one. A build without keys has none.
+    /// The one of this build, at another address if there is one. A build without keys has none, and neither
+    /// has one that is not for Windows, because the manifest only names its installer.
     pub fn of_this_build(other_url: Option<String>) -> Option<Self> {
+        if !cfg!(windows) {
+            return None;
+        }
         let url = other_url.or_else(|| pinned::URL.map(str::to_owned))?;
         Self::new(url, pinned::KEYS.to_vec()).ok()
     }
@@ -159,7 +163,7 @@ mod tests {
         assert!(Source::new(url.clone(), Vec::new()).is_err());
         assert_eq!(
             Source::of_this_build(Some(url)).is_none(),
-            pinned::KEYS.is_empty()
+            pinned::KEYS.is_empty() || !cfg!(windows)
         );
     }
 }

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use kryv_platform::hide_from_capture;
+use kryv_platform::{HIDES_FROM_CAPTURE, hide_from_capture};
 use raw_window_handle::HasWindowHandle;
 use serde::{Deserialize, Serialize};
 
@@ -71,7 +71,7 @@ impl Shield {
     }
 
     pub(crate) fn cover(&self, window: &impl HasWindowHandle, has_secret: bool) {
-        if let Ok(handle) = window.window_handle() {
+        if HIDES_FROM_CAPTURE && let Ok(handle) = window.window_handle() {
             // Some remote sessions do not have it, and the user still has to see the value.
             let _ = hide_from_capture(handle, has_secret && self.is_on());
         }

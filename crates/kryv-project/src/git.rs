@@ -142,11 +142,11 @@ pub fn worktree_setting(folder: &Path) -> Result<Option<String>> {
     }
 }
 
-/// Whether a file, relative to `folder`, is in the index. On Windows its case does not matter,
-/// because `.env` and `.ENV` are the same file there.
+/// Whether a file, relative to `folder`, is in the index. On Windows and macOS its case does not
+/// matter, because `.env` and `.ENV` are the same file there.
 pub fn is_tracked(folder: &Path, file: &Path) -> Result<bool> {
     // The name must not be read as a pattern.
-    let mut pathspec = OsString::from(if cfg!(windows) {
+    let mut pathspec = OsString::from(if cfg!(any(windows, target_os = "macos")) {
         ":(literal,icase)"
     } else {
         ":(literal)"

@@ -69,6 +69,10 @@ pub(crate) fn create_private(path: &Path) -> io::Result<File> {
     Ok(unsafe { File::from_raw_handle(handle) })
 }
 
+pub(crate) fn create_private_folder(path: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(path)
+}
+
 /// Permissions for the system and the current user only.
 pub(crate) struct PrivateAccess(Local);
 
@@ -229,6 +233,10 @@ pub(crate) fn system_version() -> String {
     let version = windows_version::OsVersion::current();
     let (major, minor, build) = (version.major, version.minor, version.build);
     format!("Windows {major}.{minor}.{build}")
+}
+
+pub(crate) fn computer_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
 }
 
 pub(crate) fn store_secret(name: &str, secret: &[u8]) -> io::Result<()> {

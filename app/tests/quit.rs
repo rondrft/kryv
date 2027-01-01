@@ -1,7 +1,6 @@
 //! Runs the real program with `--quit`. Nothing here opens its window.
 
 #![allow(clippy::unwrap_used, missing_docs)]
-#![cfg(windows)]
 
 use std::fs;
 use std::process::Command;
@@ -31,6 +30,9 @@ fn quitting_sends_one_signal_and_touches_nothing() {
             // Where the application would otherwise keep its settings and its browser profile.
             .env("LOCALAPPDATA", dir.path())
             .env("APPDATA", dir.path())
+            .env("HOME", dir.path())
+            .env("XDG_CONFIG_HOME", dir.path())
+            .env("XDG_DATA_HOME", dir.path())
             .spawn()
             .unwrap()
     };

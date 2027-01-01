@@ -38,7 +38,8 @@ pub trait SecretStore: Send + Sync {
     fn unprotect(&self, purpose: &str, protected: &[u8]) -> io::Result<Zeroizing<Vec<u8>>>;
 }
 
-/// Windows Credential Manager, limited to the current logon session.
+/// The place of the system for the secrets of a session: the Credential Manager of Windows, limited to the
+/// current logon session, the keyring of the kernel in Linux, and the keychain in macOS.
 #[derive(Debug, Clone, Copy)]
 pub struct SystemStore;
 
@@ -129,12 +130,20 @@ impl Kryv {
         }
         // Local rather than roaming: a vault copied between machines behind Kryv's back would
         // silently roll back.
-        let (variable, folder) = if cfg!(windows) {
-            ("LOCALAPPDATA", "Kryv")
-        } else {
-            ("HOME", ".local/share/kryv")
-        };
-        env::var_os(variable).map(|base| PathBuf::from(base).join(folder))
+        let base = |name| env::var_os(name).map(PathBuf::from);
+        if cfg!(windows) {
+            return Some(base("LOCALAPPDATA")?.join("Kryv"));
+        }
+        let user = base("HOME").filter(|home| home.is_absolute());
+        if cfg!(target_os = "macos") {
+            return Some(user?.join("Library/Application Support/Kryv"));
+        }
+        // A relative path has to be ignored, by its specification.
+        let data = base("XDG_DATA_HOME").filter(|data| data.is_absolute());
+        Some(
+            data.or_else(|| Some(user?.join(".local/share")))?
+                .join("kryv"),
+        )
     }
 
     /// Whether there is a vault on this computer.
@@ -148,7 +157,7 @@ impl Kryv {
             return Err(Error::VaultExists);
         }
         check_password(password)?;
-        fs::create_dir_all(&self.home)?;
+        kryv_platform::create_private_folder(&self.home)?;
         let (_, recovery) = LockedVault::create(&self.vault_path(), password)?;
         Ok(recovery)
     }
@@ -274,7 +283,7 @@ impl Kryv {
         if exists && !replace {
             return Err(Error::VaultExists);
         }
-        fs::create_dir_all(&self.home)?;
+        kryv_platform::create_private_folder(&self.home)?;
         let incoming = self.home.join(format!("incoming-{}.db", now_ms()));
         let checked = copy_new(backup, &incoming)
             .map_err(Error::from)

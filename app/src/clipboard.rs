@@ -3,7 +3,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use arboard::{Clipboard, Error, SetExtWindows};
+#[cfg(target_os = "macos")]
+use arboard::SetExtApple;
+#[cfg(target_os = "linux")]
+use arboard::SetExtLinux;
+#[cfg(windows)]
+use arboard::SetExtWindows;
+use arboard::{Clipboard, Error, Set};
 use secrecy::{ExposeSecret, SecretString};
 use zeroize::Zeroizing;
 
@@ -12,6 +18,11 @@ pub const LIFETIME: Duration = Duration::from_secs(30);
 
 /// Tells copies apart, so that the timer of one does not clear a later one.
 static TURN: AtomicU64 = AtomicU64::new(0);
+
+/// In Linux the program that copied has to stay there to give the text to the others. Without this, closing the
+/// clipboard would hand the value over to the manager of the clipboard, which may keep a history.
+#[cfg(target_os = "linux")]
+static OWNER: Mutex<Option<Clipboard>> = Mutex::new(None);
 
 /// The value that Kryv put in the clipboard, if it may still be there.
 #[derive(Clone, Default)]
@@ -22,12 +33,8 @@ impl CopiedValue {
     /// it after `lifetime`.
     pub fn copy(&self, value: SecretString, lifetime: Duration) -> Result<(), Error> {
         let mut current = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        Clipboard::new()?
-            .set()
-            .exclude_from_history()
-            .exclude_from_cloud()
-            .exclude_from_monitoring()
-            .text(value.expose_secret())?;
+        open()?;
+        private(Clipboard::new()?.set()).text(value.expose_secret())?;
         let turn = TURN.fetch_add(1, Ordering::Relaxed);
         *current = Some((turn, value));
         drop(current);
@@ -78,5 +85,26 @@ impl CopiedValue {
 
 /// Copies text that is not secret.
 pub fn copy_plain(text: &str) -> Result<(), Error> {
+    open()?;
     Clipboard::new()?.set_text(text)
+}
+
+/// Keeps the clipboard of this program open until it ends, where that matters.
+fn open() -> Result<(), Error> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut owner = OWNER.lock().unwrap_or_else(PoisonError::into_inner);
+        if owner.is_none() {
+            *owner = Some(Clipboard::new()?);
+        }
+    }
+    Ok(())
+}
+
+/// Asks the programs that keep what is copied to leave this out. In Linux and macOS it is only a convention.
+fn private(set: Set<'_>) -> Set<'_> {
+    let set = set.exclude_from_history();
+    #[cfg(windows)]
+    let set = set.exclude_from_cloud().exclude_from_monitoring();
+    set
 }

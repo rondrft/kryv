@@ -60,7 +60,10 @@ impl Context<'_> {
             .ok_or(Failure::Usage(
                 "say which server to use with `--server https://...` or with KRYV_SERVER",
             ))?;
-        let name = options.name.clone().unwrap_or_else(computer_name);
+        let name = options
+            .name
+            .clone()
+            .unwrap_or_else(kryv_platform::computer_name);
         let sign_in = self.kryv.sign_in(&server, options.method.into(), &name)?;
         let mut access = self.finish_in_browser(sign_in)?;
         self.say(&format!(
@@ -598,7 +601,7 @@ impl Context<'_> {
         }
         self.terminal
             .print("The server needs to know that it is really you.");
-        let name = computer_name();
+        let name = kryv_platform::computer_name();
         let sign_in = self.kryv.sign_in_again(workspace, method.into(), &name)?;
         let access = self.finish_in_browser(sign_in)?;
         self.kryv.reconnect(workspace, access)?;
@@ -962,13 +965,4 @@ fn hex(bytes: &[u8]) -> String {
 
 fn short(id: &[u8]) -> String {
     hex(&id[..SHORT_ID / 2])
-}
-
-fn computer_name() -> String {
-    let variable = if cfg!(windows) {
-        "COMPUTERNAME"
-    } else {
-        "HOSTNAME"
-    };
-    env::var(variable).unwrap_or_default()
 }

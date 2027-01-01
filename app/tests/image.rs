@@ -1,5 +1,5 @@
-#![cfg(all(target_env = "msvc", target_pointer_width = "64"))]
 #![allow(clippy::unwrap_used, missing_docs)]
+#![cfg(all(target_env = "msvc", target_pointer_width = "64"))]
 
 #[path = "../../tests/support/windows_image.rs"]
 mod windows_image;

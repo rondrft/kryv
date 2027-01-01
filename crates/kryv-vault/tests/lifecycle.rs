@@ -574,7 +574,13 @@ fn an_upgrade_that_fails_changes_nothing() {
         assert!(fs::read(&path).unwrap() == content, "{name}");
         #[allow(clippy::permissions_set_readonly_false)]
         permissions.set_readonly(false);
-        fs::set_permissions(&path, permissions).unwrap();
+        // Outside Windows, SQLite gives the permissions of the vault to the files that it creates next to it.
+        for suffix in ["", "-wal", "-shm"] {
+            let file = path.with_file_name(format!("vault.db{suffix}"));
+            if file.exists() {
+                fs::set_permissions(file, permissions.clone()).unwrap();
+            }
+        }
         assert_eq!(old_values(&path).len(), 2, "{name}");
     }
 }

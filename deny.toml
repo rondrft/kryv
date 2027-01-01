@@ -1,5 +1,11 @@
 [graph]
-targets = ["x86_64-pc-windows-msvc"]
+targets = [
+  "x86_64-pc-windows-msvc",
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+]
 
 [advisories]
 yanked = "deny"
@@ -35,6 +41,14 @@ exceptions = [
   { allow = ["BSL-1.0"], crate = "xxhash-rust" },
   # Watches the project folders.
   { allow = ["CC0-1.0"], crate = "notify" },
+  # Watches the project folders in Linux.
+  { allow = ["ISC"], crate = "inotify" },
+  # Calls of inotify.
+  { allow = ["ISC"], crate = "inotify-sys" },
+  # Loads the library of the tray in Linux.
+  { allow = ["ISC"], crate = "libloading" },
+  # Finds the libraries of GTK while building for Linux. It is not in the programs.
+  { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
   # Hash maps of the HTML parser.
   { allow = ["Zlib"], crate = "foldhash" },
   # International addresses in the url crate: Unicode tables.
@@ -80,6 +94,10 @@ multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = true
 skip = [
+  { crate = "base64@0.21.7", reason = "a tool of Tauri that only builds for macOS" },
+  { crate = "foreign-types@0.3.2", reason = "openssl, in Linux, is behind the graphics of macOS" },
+  { crate = "foreign-types-shared@0.1.1", reason = "comes with foreign-types 0.3" },
+  { crate = "system-deps@7.0.8", reason = "finds the web view while building for Linux, and is behind GTK" },
   { crate = "bit-set@0.11.1", reason = "the HTML parser of Tauri is ahead of fancy-regex" },
   { crate = "bit-vec@0.10.2", reason = "comes with bit-set 0.11" },
   { crate = "getrandom@0.3.4", reason = "Tauri has not moved to 0.4, which kryv-crypto uses" },
