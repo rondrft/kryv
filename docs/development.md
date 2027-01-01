@@ -45,7 +45,8 @@ application in a virtual screen, with pictures. Its first lines say what it need
 
 ### macOS
 
-It has never been built in a Mac. `pnpm tauri build` should leave an application and a dmg with an ad hoc signature.
+Only the workflow builds and tests it, and nobody has used it in a Mac. `pnpm tauri build` leaves an application and a
+dmg with an ad hoc signature.
 [signing-plan.md](signing-plan.md#macos) says what Apple needs for a real one.
 
 ### CI
@@ -56,7 +57,11 @@ ones that you choose:
 ```sh
 gh workflow run ci.yml
 gh workflow run ci.yml -f systems=macos
+gh workflow run ci.yml -f systems=macos -f package=kryv-platform -f test=secrets_
 ```
+
+The last one only runs the tests of a package whose name has that text, which takes a few minutes. Either of the two
+can be left out. It fails if there is no such test, and it checks nothing else.
 
 The computers are slower than yours and their number of processors changes, so a test cannot expect that something
 happens in a fixed time. In a private repository each minute of macOS counts as ten.
@@ -257,9 +262,8 @@ cargo run --locked --manifest-path ../Cargo.toml -p kryv-vault --example fuzz_se
 
 ## Other systems
 
-Every test runs in Windows and in Linux. For macOS the whole workspace passes `cargo clippy --all-targets` for
-`aarch64-apple-darwin` and `x86_64-apple-darwin`, from Linux and with a stand-in for the C compiler: the Rust code
-compiles, and nothing was linked or ran. macOS is not supported until the tests run in it.
+Every test runs in Windows, in Linux, and in macOS for Apple silicon, where only the workflow runs them. macOS is not
+supported until they pass there and somebody has used Kryv in a Mac.
 
 `crates/kryv-platform` has what each system does in another way, and says in each function what it does where
 something is missing. What the application only does in Windows is in `app/src/system/windows.rs`.

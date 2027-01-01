@@ -1,4 +1,5 @@
 name: CI
+run-name: ${{ (inputs.package || inputs.test) && format('CI, only {0} {1} ({2})', inputs.package || 'all packages', inputs.test, inputs.systems) || 'CI' }}
 
 # Only by hand. See docs/development.md.
 on:
@@ -11,13 +12,22 @@ on:
         options:
           - all
           - windows-and-linux
+          - windows
+          - linux
           - macos
+      package:
+        description: Only run the tests of this package, such as kryv-platform
+        type: string
+      test:
+        description: Only run the tests whose name has this text
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A run of some tests does not cancel a whole one.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.package }}-${{ inputs.test }}
   cancel-in-progress: true
 
 env:
@@ -28,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.systems == 'all' && '["windows-latest","ubuntu-22.04","macos-latest"]' || inputs.systems == 'macos' && '["macos-latest"]' || '["windows-latest","ubuntu-22.04"]') }}
+        os: ${{ fromJSON('{"all":["windows-latest","ubuntu-22.04","macos-latest"],"windows-and-linux":["windows-latest","ubuntu-22.04"],"windows":["windows-latest"],"linux":["ubuntu-22.04"],"macos":["macos-latest"]}')[inputs.systems] }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -41,16 +51,33 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libayatana-appindicator3-dev librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev patchelf xdg-utils
       - run: rustup toolchain install
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - if: ${{ !inputs.package && !inputs.test }}
+        run: cargo fmt --all --check
+      - if: ${{ !inputs.package && !inputs.test }}
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       # One run says everything that fails.
-      - run: cargo test --workspace --all-features --locked --no-fail-fast
+      - if: ${{ !inputs.package && !inputs.test }}
+        run: cargo test --workspace --all-features --locked --no-fail-fast
+      - name: Only the chosen tests
+        if: ${{ inputs.package || inputs.test }}
+        shell: bash
+        env:
+          PACKAGE: ${{ inputs.package }}
+          TEST: ${{ inputs.test }}
+        run: |
+          tests=(cargo test --all-features --locked --no-fail-fast)
+          if [ -n "$PACKAGE" ]; then tests+=(--package "$PACKAGE"); else tests+=(--workspace); fi
+          # Cargo succeeds when no test has the name.
+          list=$("${tests[@]}" -- "$TEST" --list)
+          grep ': test$' <<< "$list" || { echo "::error::No test has that name"; exit 1; }
+          "${tests[@]}" -- "$TEST"
 
   packages:
+    if: ${{ !inputs.package && !inputs.test }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.systems == 'all' && '["windows-latest","ubuntu-22.04","macos-latest"]' || inputs.systems == 'macos' && '["macos-latest"]' || '["windows-latest","ubuntu-22.04"]') }}
+        os: ${{ fromJSON('{"all":["windows-latest","ubuntu-22.04","macos-latest"],"windows-and-linux":["windows-latest","ubuntu-22.04"],"windows":["windows-latest"],"linux":["ubuntu-22.04"],"macos":["macos-latest"]}')[inputs.systems] }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -75,6 +102,7 @@ jobs:
         working-directory: ui
 
   interface:
+    if: ${{ !inputs.package && !inputs.test }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -96,6 +124,7 @@ jobs:
         working-directory: ui
 
   dependencies:
+    if: ${{ !inputs.package && !inputs.test }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
