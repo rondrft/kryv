@@ -1,11 +1,12 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use kryv_core::{Credential, Kryv, SystemStore};
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 
 /// The real program without a console, so that it cannot wait for anybody.
 fn program() -> Command {
@@ -47,6 +48,33 @@ impl Drop for Locked<'_> {
     }
 }
 
+/// Starts a session. In macOS the program does it, in a terminal: the keychain gives a secret without asking
+/// only to the program that stored it, and the tests are another one.
+fn unlock(core: &Kryv, home: &Path, password: &SecretString) {
+    if cfg!(windows) {
+        core.unlock(Credential::Password(password)).unwrap();
+        return;
+    }
+    const PROGRAM: &str = env!("CARGO_BIN_EXE_kryv");
+    let mut command = Command::new("script");
+    if cfg!(target_os = "macos") {
+        command.args(["-q", "/dev/null", PROGRAM, "unlock"]);
+    } else {
+        command.args(["-qec", &format!("'{PROGRAM}' unlock"), "/dev/null"]);
+    }
+    let mut child = command
+        .env("KRYV_HOME", home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    writeln!(input, "{}", password.expose_secret()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    drop(input);
+}
+
 #[test]
 fn variables_reach_the_program_and_never_the_disk() {
     let dir = tempfile::tempdir().unwrap();
@@ -71,7 +99,7 @@ fn variables_reach_the_program_and_never_the_disk() {
     let output = kryv(&home, &folder, &script);
     assert_eq!(output.status.code(), Some(125), "{output:?}");
 
-    core.unlock(Credential::Password(&password)).unwrap();
+    unlock(&core, &home, &password);
     assert!(kryv(&home, &folder, &["project", "add"]).status.success());
     fs::write(folder.join(".env"), "KEY=a\nKRYV_SHARED=vault\n").unwrap();
     assert!(kryv(&home, &folder, &["push"]).status.success());
@@ -167,7 +195,7 @@ fn a_signal_reaches_the_program() {
     let core = Kryv::new(home.clone(), Box::new(SystemStore));
     core.init(&password).unwrap();
     let _locked = Locked(&core);
-    core.unlock(Credential::Password(&password)).unwrap();
+    unlock(&core, &home, &password);
     assert!(kryv(&home, &folder, &["project", "add"]).status.success());
     fs::write(folder.join(".env"), "KEY=fake\n").unwrap();
     assert!(kryv(&home, &folder, &["push"]).status.success());

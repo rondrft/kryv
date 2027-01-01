@@ -24,13 +24,17 @@ fn quitting_sends_one_signal_and_touches_nothing() {
         fs::write(home.join(name), text).unwrap();
     }
     let quit = || {
-        Command::new(env!("CARGO_BIN_EXE_kryv-app"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kryv-app"));
+        // In macOS the signal is in the home folder, so both programs need the same one.
+        if !cfg!(target_os = "macos") {
+            command.env("HOME", dir.path());
+        }
+        command
             .arg("--quit")
             .env("KRYV_HOME", &home)
             // Where the application would otherwise keep its settings and its browser profile.
             .env("LOCALAPPDATA", dir.path())
             .env("APPDATA", dir.path())
-            .env("HOME", dir.path())
             .env("XDG_CONFIG_HOME", dir.path())
             .env("XDG_DATA_HOME", dir.path())
             .spawn()
