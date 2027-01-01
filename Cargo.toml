@@ -29,7 +29,7 @@ getrandom = "0.4.4"
 hkdf = "0.13.0"
 hmac = { version = "0.13.0", features = ["zeroize"] }
 libc = "0.2"
-notify = { version = "9.0.1", default-features = false }
+notify = { version = "9.0.1", default-features = false, features = ["macos_fsevent"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-perl"] }
 rpassword = "7.5.5"
