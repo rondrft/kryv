@@ -1,14 +1,16 @@
+import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "vitest";
 
 import { add, section, sectionOf } from "./changelog.mjs";
+import { checkSums, describeSignature, releaseKey, signerLine, signSums, SIGNATURE, writeSums } from "./checksums.mjs";
 import { asRust, createKey, createManifest, openManifest, pinnedKeys, rawPublic, readKey } from "./manifest.mjs";
 import { notices } from "./notices.mjs";
 import { root } from "./packages.mjs";
-import { bump, checkSums } from "./release.mjs";
+import { bump } from "./release.mjs";
 import { rustSbom, steady } from "./sbom.mjs";
 
 const work = mkdtempSync(join(tmpdir(), "kryv-release-"));
@@ -88,9 +90,43 @@ test("a file that changed after the build is not signed", () => {
   mkdirSync(folder);
   writeFileSync(join(folder, "setup.exe"), "fake");
   writeFileSync(join(folder, "SHA256SUMS"), `${createHash("sha256").update("fake").digest("hex")}  setup.exe\n`);
-  expect(checkSums(folder)).toBe(1);
+  expect(checkSums(folder)).toEqual(["setup.exe"]);
   writeFileSync(join(folder, "setup.exe"), "other");
   expect(() => checkSums(folder)).toThrow("setup.exe");
+  writeFileSync(join(folder, "SHA256SUMS"), `${"0".repeat(64)}  ../setup.exe\n`);
+  expect(() => checkSums(folder)).toThrow("not a file of the release");
+});
+
+test("the checksums are signed by a known key, and a release without a signature says so", () => {
+  const folder = join(work, "signed");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "setup.exe"), "fake");
+  writeSums(folder);
+  const signers = join(work, "signers");
+  expect(describeSignature(folder, signers)).toContain("UNSIGNED");
+
+  const [key, other] = ["release", "other"].map((name) => {
+    const path = join(work, name);
+    execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "", "-f", path]);
+    return path;
+  });
+  expect(() => signSums(folder, key, signers)).toThrow("nobody could check");
+  writeFileSync(signers, signerLine(readFileSync(`${key}.pub`, "utf8")));
+  signSums(folder, key, signers);
+  expect(describeSignature(folder, signers)).toContain("is from a key of");
+
+  // A key that is not in the list leaves no signature, and other checksums make the old one useless.
+  expect(() => signSums(folder, other, signers)).toThrow();
+  expect(existsSync(join(folder, SIGNATURE))).toBe(false);
+  signSums(folder, key, signers);
+  writeFileSync(join(folder, "SHA256SUMS"), `${"0".repeat(64)}  setup.exe\n`);
+  expect(() => describeSignature(folder, signers)).toThrow("ssh-keygen failed");
+
+  expect(releaseKey({})).toBeUndefined();
+  expect(releaseKey({ KRYV_RELEASE_KEY: key })).toBe(key);
+  expect(() => releaseKey({ KRYV_RELEASE_KEY: join(work, "missing") })).toThrow("not a file");
+  expect(() => releaseKey({ KRYV_RELEASE_KEY: join(root, "README.md") })).toThrow("out of the repository");
+  expect(() => signerLine("ssh-rsa AAAA")).toThrow("Ed25519");
 });
 
 test("every package has its license, once for each text", () => {

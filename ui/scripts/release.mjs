@@ -1,22 +1,26 @@
 // Makes a release, step by step. It never commits, tags, pushes or publishes. See docs/releasing.md.
 //
 //   node scripts/release.mjs prepare VERSION       changes the version and writes the changelog
-//   node scripts/release.mjs build                 builds, searches, signs and gathers the files
+//   node scripts/release.mjs build                 builds for this system, searches, signs and gathers the files
+//   node scripts/release.mjs join FOLDER...        adds the files that other systems built
+//   node scripts/release.mjs sign                  signs the checksums with KRYV_RELEASE_KEY
+//   node scripts/release.mjs signer FILE           adds a public key to the ones that can sign a release
 //   node scripts/release.mjs keygen FILE           makes a key for the updates
 //   node scripts/release.mjs manifest URL KEY...   signs the list of versions for the last build
 //   node scripts/release.mjs verify                checks the gathered files again
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 import { add, section, sectionOf } from "./changelog.mjs";
+import { checkSums, describeSignature, releaseKey, signerLine, SIGNERS, signSums, SUMS, writeSums } from "./checksums.mjs";
 import { asRust, createKey, createManifest, openManifest, pinnedKeys, rawPublic, readKey } from "./manifest.mjs";
-import { root } from "./packages.mjs";
+import { platform, root } from "./packages.mjs";
 import { writeSboms } from "./sbom.mjs";
 
-const SUMS = "SHA256SUMS";
+
 const MANIFEST = "stable.json";
 const ui = join(root, "ui");
 const read = (...path) => readFileSync(join(root, ...path), "utf8");
@@ -76,13 +80,60 @@ function build() {
   const folder = folderOf(version);
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
-  copyFileSync(join(release, "bundle", "nsis", `Kryv_${version}_x64-setup.exe`), join(folder, `Kryv_${version}_x64-setup.exe`));
-  copyFileSync(join(release, "kryv.exe"), join(folder, `kryv-${version}-x64.exe`));
-  copyFileSync(join(release, "THIRD-PARTY-NOTICES.txt"), join(folder, "THIRD-PARTY-NOTICES.txt"));
+  for (const [kind, ending] of [["nsis", ".exe"], ["deb", ".deb"], ["appimage", ".AppImage"], ["dmg", ".dmg"]]) {
+    const bundle = join(release, "bundle", kind);
+    const names = (existsSync(bundle) ? readdirSync(bundle) : []).filter((it) => it.includes(`_${version}_`) && it.endsWith(ending));
+    for (const name of names) copyFileSync(join(bundle, name), join(folder, name));
+  }
+  if (!readdirSync(folder).length) throw new Error(`the build left no package of ${version}`);
+  const notices = `THIRD-PARTY-NOTICES-${platform.label}.txt`;
+  copyFileSync(join(release, "THIRD-PARTY-NOTICES.txt"), join(folder, notices));
+  const command = `kryv-${version}-${platform.label}`;
+  if (platform.name === "windows") {
+    copyFileSync(join(release, "kryv.exe"), join(folder, `${command}.exe`));
+  } else {
+    // A plain download would lose the permission to run it.
+    execFileSync("tar", ["-czf", join(folder, `${command}.tar.gz`), "-C", release, "kryv", "-C", root, "LICENSE-MIT", "LICENSE-APACHE"]);
+  }
   writeSboms(folder, version, new Date(Number(git("log", "-1", "--format=%ct")) * 1000).toISOString());
-  const names = readdirSync(folder).sort();
-  writeFileSync(join(folder, SUMS), names.map((name) => `${sha256(join(folder, name))}  ${name}\n`).join(""));
   console.log(`\nThe release of ${git("rev-parse", "HEAD")} is in ${folder}`);
+  finish(folder);
+}
+
+/** Writes the checksums, and signs them if there is a key. */
+function finish(folder) {
+  writeSums(folder);
+  const key = releaseKey();
+  if (key) signSums(folder, key);
+  verify();
+}
+
+/** Gathers in one folder what each system built, after checking it. */
+function joinBuilds(folders) {
+  if (!folders.length) throw new Error("say the folders with what the other systems built");
+  const version = currentVersion();
+  const folder = folderOf(version);
+  const own = existsSync(folder) ? checkSums(folder) : [];
+  mkdirSync(folder, { recursive: true });
+  for (const other of folders.map((it) => resolve(it))) {
+    for (const name of checkSums(other)) {
+      const [from, to] = [join(other, name), join(folder, name)];
+      // The list of the interface is the same in all of them.
+      if (own.includes(name) && sha256(from) !== sha256(to)) throw new Error(`${name} is already there, and is another one`);
+      if (!name.includes(version) && !name.startsWith("THIRD-PARTY")) throw new Error(`${name} is not of ${version}`);
+      cpSync(from, to);
+      own.push(name);
+    }
+  }
+  finish(folder);
+}
+
+function sign() {
+  const key = releaseKey();
+  if (!key) throw new Error("set KRYV_RELEASE_KEY to the file of the key");
+  const folder = folderOf(currentVersion());
+  checkSums(folder);
+  signSums(folder, key);
   verify();
 }
 
@@ -111,20 +162,12 @@ function manifest(url, files) {
   verify();
 }
 
-/** Fails if a file is not the one that was built. */
-export function checkSums(folder) {
-  const lines = readFileSync(join(folder, SUMS), "utf8").trim().split("\n");
-  for (const line of lines) {
-    const [sum, name] = line.split("  ");
-    if (sha256(join(folder, basename(name))) !== sum) throw new Error(`${name} is not the one of ${SUMS}`);
-  }
-  return lines.length;
-}
 
 function verify() {
   const version = currentVersion();
   const folder = folderOf(version);
-  console.log(`The ${checkSums(folder)} files are the ones of ${SUMS}.`);
+  console.log(`The ${checkSums(folder).length} files are the ones of ${SUMS}.`);
+  console.log(describeSignature(folder));
   if (!existsSync(join(folder, MANIFEST))) return;
   const { files, expires, version: signed } = openManifest(readFileSync(join(folder, MANIFEST), "utf8"), pinnedKeys());
   const installer = join(folder, `Kryv_${version}_x64-setup.exe`);
@@ -137,11 +180,17 @@ if (import.meta.main) {
   try {
     if (action === "prepare") prepare(args[0] ?? "");
     else if (action === "build") build();
+    else if (action === "join") joinBuilds(args);
+    else if (action === "sign") sign();
+    else if (action === "signer" && args[0]) {
+      appendFileSync(SIGNERS, signerLine(readFileSync(args[0], "utf8")));
+      console.log("Commit release-signers, and publish the key also in another place.");
+    }
     else if (action === "keygen" && args[0]) {
       console.log(`Add this to KEYS in crates/kryv-update/src/pinned.rs:\n\n  ${asRust(createKey(args[0]))},`);
     } else if (action === "manifest") manifest(args[0], args.slice(1));
     else if (action === "verify") verify();
-    else throw new Error("use prepare VERSION, build, keygen FILE, manifest URL KEY..., or verify");
+    else throw new Error("use prepare VERSION, build, join FOLDER..., sign, signer FILE, keygen FILE, manifest URL KEY..., or verify");
   } catch (error) {
     console.error(error.message);
     process.exit(1);
