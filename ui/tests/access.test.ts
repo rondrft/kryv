@@ -16,7 +16,7 @@ let stage: Stage;
 beforeAll(async () => {
   stage = await Stage.open();
 }, 60_000);
-afterAll(() => stage.close());
+afterAll(() => stage.close(), 60_000);
 
 const scene = (name: string): Scene => {
   const found = scenes.find((it) => it.name === name);

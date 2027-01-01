@@ -2,6 +2,9 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser } from "playwright-core";
 
+/** The commands of Linux. The application uses WebKit there, which these tests do not replace. */
+const COMMANDS = ["microsoft-edge", "google-chrome", "chromium"].map((name) => `/usr/bin/${name}`);
+
 /** Edge has the engine that Windows gives to the application. The parts of WebView2 include it. */
 function findBrowser(): string {
   const { KRYV_BROWSER: chosen } = process.env;
@@ -13,8 +16,9 @@ function findBrowser(): string {
   const found = [
     join(root, "Edge/Application/msedge.exe"),
     ...versions.map((version) => join(core, version, "msedge.exe")),
+    ...COMMANDS,
   ].find(existsSync);
-  if (!found) throw new Error("Edge is not here. Set KRYV_BROWSER to a browser based on Chromium");
+  if (!found) throw new Error("no browser is here. Set KRYV_BROWSER to one based on Chromium");
   return found;
 }
 
