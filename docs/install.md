@@ -65,7 +65,7 @@ The AppImage has only the application. For the command, unpack the `.tar.gz` and
 What is different from Windows:
 
 - The window has solid colors, and it cannot be kept out of screenshots and shared screens.
-- There is no icon in the notification area, because many desktops have none. Closing the window ends Kryv.
+- Closing the window ends Kryv, because many desktops have no notification area. The ones that have it can show the icon.
 - It does not look for new versions.
 - The session, while the vault is unlocked, is in the keyring of the kernel, and no program such as GNOME Keyring is needed. Restarting the computer
   locks the vault.

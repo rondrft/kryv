@@ -108,7 +108,9 @@ everything that it stores, and answer anything.
   worth nothing. Copying the data folder to another computer does not copy the device. In Linux that also needs the
   settings folder to stay behind: see [Each system](#each-system).
 - **Signing in.** It happens in the browser of the system, returns only to `127.0.0.1`, and what returns is
-  worth nothing to another program. The server asks to confirm which computer is connected.
+  worth nothing to another program. The server asks to confirm which computer is connected. In Linux and macOS, another
+  user of the same computer can see the address while it opens, and could answer it first with an account of their own. Kryv says the
+  name of the account before it uses it: stop if it is not yours.
 - **Losing GitHub.** Whoever takes that account gets ciphertext, and may delete it or remove devices. They
   cannot read anything, and the local vaults stay.
 - **Two computers that change the same variable.** Both values are kept, and the user chooses.
@@ -184,7 +186,9 @@ What remains:
 
 ### Each system
 
-What is above was written for Windows. This is what changes in the others:
+What is above was written for Windows. This is what changes in the others. In macOS, somebody with the disk and the password of
+the user, and not the one of Kryv, can open a vault that was not locked before turning the computer off: the key stays in the keychain, on
+the disk, and the 15 minutes are a rule that only Kryv follows.
 
 | | Windows | Linux | macOS |
 | --- | --- | --- | --- |

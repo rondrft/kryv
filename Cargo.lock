@@ -2001,6 +2001,7 @@ name = "kryv-project"
 version = "0.1.0"
 dependencies = [
  "kryv-crypto",
+ "kryv-platform",
  "kryv-vault",
  "notify",
  "proptest",

@@ -172,11 +172,19 @@ fn text(text: &str) -> io::Result<CString> {
 /// The secret of this user, in a file apart from the vault, and the identity of this computer. Neither a
 /// copy of the data folder nor one of the whole home works elsewhere. Linux has nothing better that is always
 /// there, and the vault key is still needed to reach what this protects.
-pub(crate) fn computer_secret() -> io::Result<(Zeroizing<Vec<u8>>, Vec<u8>)> {
+pub(crate) fn computer_secret(create: bool) -> io::Result<(Zeroizing<Vec<u8>>, Vec<u8>)> {
     let folder = config_folder().ok_or(ErrorKind::NotFound)?;
     let path = folder.join(COMPUTER_FILE);
     let secret = match read_private(&path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => create_secret(&folder, &path)?,
+        Err(error) if error.kind() == ErrorKind::NotFound && create => {
+            create_secret(&folder, &path)?
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Err(io::Error::new(
+                ErrorKind::NotFound,
+                format!("{} does not exist", path.display()),
+            ));
+        }
         secret => secret?,
     };
     // Without it, which is rare, only the file counts.

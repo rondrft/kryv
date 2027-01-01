@@ -102,14 +102,20 @@ fn socket(name: &str) -> io::Result<PathBuf> {
 /// The folder of the session, which only the user can open. Without one there is no signal: in a folder that
 /// everybody shares, another user could take its name.
 fn folder() -> io::Result<PathBuf> {
-    let variable = match cfg!(target_os = "macos") {
-        true => "TMPDIR",
-        false => "XDG_RUNTIME_DIR",
+    let absolute = |variable| {
+        env::var_os(variable)
+            .map(PathBuf::from)
+            .filter(|folder| folder.is_absolute())
+            .ok_or(ErrorKind::Unsupported)
     };
-    let folder = env::var_os(variable)
-        .map(PathBuf::from)
-        .filter(|folder| folder.is_absolute())
-        .ok_or(ErrorKind::Unsupported)?;
+    let folder = if cfg!(target_os = "macos") {
+        // macOS deletes what stays for some days in its temporary folder.
+        let folder = absolute("HOME")?.join("Library/Application Support/Kryv/run");
+        crate::unix::create_private_folder(&folder)?;
+        folder
+    } else {
+        absolute("XDG_RUNTIME_DIR")?
+    };
     if fs::metadata(&folder)?.mode() & 0o077 != 0 {
         return Err(ErrorKind::PermissionDenied.into());
     }

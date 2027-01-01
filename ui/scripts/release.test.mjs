@@ -91,6 +91,9 @@ test("a file that changed after the build is not signed", () => {
   writeFileSync(join(folder, "setup.exe"), "fake");
   writeFileSync(join(folder, "SHA256SUMS"), `${createHash("sha256").update("fake").digest("hex")}  setup.exe\n`);
   expect(checkSums(folder)).toEqual(["setup.exe"]);
+  writeFileSync(join(folder, "stray.exe"), "fake");
+  expect(() => checkSums(folder)).toThrow("stray.exe is not in");
+  rmSync(join(folder, "stray.exe"));
   writeFileSync(join(folder, "setup.exe"), "other");
   expect(() => checkSums(folder)).toThrow("setup.exe");
   writeFileSync(join(folder, "SHA256SUMS"), `${"0".repeat(64)}  ../setup.exe\n`);

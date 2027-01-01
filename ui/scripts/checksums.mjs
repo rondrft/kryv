@@ -28,12 +28,16 @@ export function writeSums(folder) {
 /** Fails if a file is not the one that was built. Returns the names. */
 export function checkSums(folder) {
   const lines = readFileSync(join(folder, SUMS), "utf8").trim().split("\n");
-  return lines.map((line) => {
+  const names = lines.map((line) => {
     const [sum, name] = line.split("  ");
     if (name !== basename(name)) throw new Error(`${name} is not a file of the release`);
     if (sha256(join(folder, name)) !== sum) throw new Error(`${name} is not the one of ${SUMS}`);
     return name;
   });
+  // Another file would end up in the next list, and signed, without anybody having checked it.
+  const other = readdirSync(folder).find((name) => ![SUMS, SIGNATURE, ...names].includes(name));
+  if (other) throw new Error(`${other} is not in ${SUMS}`);
+  return names;
 }
 
 function ssh(args, options = {}) {

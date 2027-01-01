@@ -67,7 +67,7 @@ impl Context<'_> {
         let sign_in = self.kryv.sign_in(&server, options.method.into(), &name)?;
         let mut access = self.finish_in_browser(sign_in)?;
         self.say(&format!(
-            "Signed in as {} on {}.",
+            "Signed in as {} on {}. Stop here if that is not you.",
             access.login(),
             access.server()
         ));

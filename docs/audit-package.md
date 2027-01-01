@@ -109,7 +109,7 @@ PROPTEST_CASES=1000000 cargo test --release -p kryv-crypto --lib --test records
 ```
 
 With a server that runs in the same computer and a simulated GitHub, see [tests with a server](development.md#tests-with-a-server):
-`crates/kryv-core/tests/server.rs` has the hostile server, which changes, hides, repeats and reorders what it sends. The
+`crates/kryv-core/tests/server.rs` and `crates/kryv-vault/tests/sync.rs` have the servers that lie. The
 fuzzers are in [`fuzz`](../fuzz): `payload`, `backup`, `link`, `keys`, `answer`, `callback` and `update` are the ones that read what an attacker writes.
 
 To look at a vault, `KRYV_HOME` to an empty folder, `kryv init` and any SQLite program: the file is an ordinary database, and only the
@@ -142,4 +142,4 @@ contents are encrypted.
 - Only the people who wrote it have reviewed it. There were several internal reviews, and each one found something.
 - JavaScript cannot erase a text, so a password that was written in the application can stay in the memory of its page.
 - The local protocol has version bytes, but no second version was ever needed, so that way was never tried with a real change of primitives.
-- macOS compiles and nobody has run it.
+- macOS compiles and nobody has run it. There, the key of a session that was not locked stays in the keychain, on the disk.

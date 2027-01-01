@@ -102,6 +102,8 @@ fn a_protected_secret_needs_the_key_of_this_user() {
     assert!(run("one", "write"));
     assert!(run("one", "read"));
     assert!(!run("two", "read"), "it opens without the key");
+    // Reading does not create another one, which would hide that this one is missing.
+    assert!(!dir.path().join("two").exists());
     let key = dir.path().join("one/kryv/computer-key");
     assert_eq!(mode(&key), 0o600);
     assert_eq!(mode(key.parent().unwrap()), 0o700);

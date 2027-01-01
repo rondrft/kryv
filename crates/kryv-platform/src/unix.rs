@@ -1,6 +1,7 @@
 //! What Linux and macOS do in the same way.
 
 use std::env;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
@@ -63,19 +64,21 @@ pub(crate) fn existing(path: &Path) -> Option<&Path> {
 }
 
 pub(crate) fn protect(purpose: &str, secret: &[u8]) -> io::Result<Vec<u8>> {
-    let (key, computer) = computer_key()?;
+    let (key, computer) = computer_key(true)?;
     key.seal(purpose, &computer, secret)
         .map_err(io::Error::other)
 }
 
 pub(crate) fn unprotect(purpose: &str, protected: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
-    let (key, computer) = computer_key()?;
+    let (key, computer) = computer_key(false)?;
     key.open(purpose, &computer, protected)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-fn computer_key() -> io::Result<(ComputerKey, Vec<u8>)> {
-    let (secret, computer) = system::computer_secret()?;
+/// Only what is going to be protected creates the key. A new one could not read anything, and would hide that the
+/// other one is missing.
+fn computer_key(create: bool) -> io::Result<(ComputerKey, Vec<u8>)> {
+    let (secret, computer) = system::computer_secret(create)?;
     let key = ComputerKey::from_bytes(&secret)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     Ok((key, computer))
@@ -90,11 +93,7 @@ pub(crate) fn new_secret() -> io::Result<Zeroizing<Vec<u8>>> {
 pub(crate) fn open_in_browser(url: &str) -> io::Result<()> {
     let program = program(system::OPENER).ok_or(io::ErrorKind::NotFound)?;
     let mut command = Command::new(program);
-    if env::var_os("APPDIR").is_some() {
-        for name in CARRIED {
-            command.env_remove(name);
-        }
-    }
+    clean_environment(&mut command);
     let mut child = command
         .arg(url)
         .stdin(Stdio::null())
@@ -105,6 +104,31 @@ pub(crate) fn open_in_browser(url: &str) -> io::Result<()> {
     // until somebody asks.
     thread::spawn(move || child.wait());
     Ok(())
+}
+
+pub(crate) fn clean_environment(command: &mut Command) {
+    let Some(carried) = env::var_os("APPDIR").filter(|folder| !folder.is_empty()) else {
+        return;
+    };
+    for (name, value) in env::vars_os() {
+        if CARRIED.iter().any(|carried| name == *carried) {
+            command.env_remove(name);
+        } else if let Some(value) = without(&value, Path::new(&carried)) {
+            match value.is_empty() {
+                true => command.env_remove(name),
+                false => command.env(name, value),
+            };
+        }
+    }
+}
+
+/// A list of paths without the ones inside a folder. `None` if there are none.
+fn without(list: &OsStr, folder: &Path) -> Option<OsString> {
+    let is_inside = |path: &PathBuf| path.starts_with(folder);
+    if !env::split_paths(list).any(|path| is_inside(&path)) {
+        return None;
+    }
+    env::join_paths(env::split_paths(list).filter(|path| !is_inside(path))).ok()
 }
 
 /// Finds a program in `PATH`, without the current folder.
@@ -152,4 +176,21 @@ pub(crate) fn terminal_width(output: crate::Output) -> Option<usize> {
 
 pub(crate) fn restrict_dll_search() -> io::Result<()> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_folders_of_the_appimage_leave_a_list() {
+        let without = |list: &str| without(OsStr::new(list), Path::new("/tmp/.mount_fake"));
+        assert_eq!(without("/usr/bin:/tmp/.mount_fakes"), None);
+        assert_eq!(without("en_US.UTF-8"), None);
+        assert_eq!(
+            without("/tmp/.mount_fake/usr/bin:/usr/bin:/bin"),
+            Some("/usr/bin:/bin".into())
+        );
+        assert_eq!(without("/tmp/.mount_fake/usr/lib"), Some("".into()));
+    }
 }

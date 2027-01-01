@@ -394,6 +394,8 @@ fn command(folder: &Path, arguments: &[&OsStr]) -> Result<Command> {
 
 fn command_in(folder: &Path, arguments: &[&OsStr]) -> Result<Command> {
     let mut command = Command::new(find_git().ok_or(Error::GitMissing)?);
+    #[cfg(unix)]
+    kryv_platform::clean_environment(&mut command);
     for (name, _) in env::vars_os() {
         if name
             .to_string_lossy()

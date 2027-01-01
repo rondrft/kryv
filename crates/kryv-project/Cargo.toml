@@ -12,6 +12,7 @@ publish.workspace = true
 watch = ["dep:notify"]
 
 [dependencies]
+kryv-platform.workspace = true
 kryv-vault.workspace = true
 notify = { workspace = true, optional = true }
 thiserror.workspace = true

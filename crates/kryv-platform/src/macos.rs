@@ -48,9 +48,15 @@ fn is_not_found(error: &Error) -> bool {
 }
 
 /// The keychain keeps the secret, which does not leave this computer with a copy of the data folder.
-pub(crate) fn computer_secret() -> io::Result<(Zeroizing<Vec<u8>>, Vec<u8>)> {
+pub(crate) fn computer_secret(create: bool) -> io::Result<(Zeroizing<Vec<u8>>, Vec<u8>)> {
     if let Some(secret) = load_secret(COMPUTER_NAME)? {
         return Ok((secret, Vec::new()));
+    }
+    if !create {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "the keychain does not have the key of this computer",
+        ));
     }
     store_secret(COMPUTER_NAME, &new_secret()?)?;
     // Another program could have stored its own at the same time.

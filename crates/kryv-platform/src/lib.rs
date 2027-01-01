@@ -160,6 +160,13 @@ pub fn open_in_browser(url: &str) -> io::Result<()> {
     imp::open_in_browser(url)
 }
 
+/// Prepares a program of the system to start without the libraries that an AppImage carries, which are
+/// for Kryv and could be older than the ones that it needs. Does nothing anywhere else.
+#[cfg(unix)]
+pub fn clean_environment(command: &mut std::process::Command) {
+    imp::clean_environment(command);
+}
+
 /// Makes this process survive Ctrl+C, which child processes still receive.
 #[cfg(windows)]
 pub fn leave_ctrl_c_to_children() -> io::Result<()> {

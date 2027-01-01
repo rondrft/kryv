@@ -92,8 +92,9 @@ function build() {
   if (platform.name === "windows") {
     copyFileSync(join(release, "kryv.exe"), join(folder, `${command}.exe`));
   } else {
-    // A plain download would lose the permission to run it.
-    execFileSync("tar", ["-czf", join(folder, `${command}.tar.gz`), "-C", release, "kryv", "-C", root, "LICENSE-MIT", "LICENSE-APACHE"]);
+    // A plain download would lose the permission to run it. The archive would name the user who made it.
+    const nobody = platform.name === "macos" ? ["--uid", "0", "--gid", "0", "--uname", "", "--gname", ""] : ["--owner=0", "--group=0", "--numeric-owner"];
+    execFileSync("tar", [...nobody, "-czf", join(folder, `${command}.tar.gz`), "-C", release, "kryv", "-C", root, "LICENSE-MIT", "LICENSE-APACHE"]);
   }
   writeSboms(folder, version, new Date(Number(git("log", "-1", "--format=%ct")) * 1000).toISOString());
   console.log(`\nThe release of ${git("rev-parse", "HEAD")} is in ${folder}`);
