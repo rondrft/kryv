@@ -6,3 +6,5 @@
 .env*
 !*.example
 *.log
+# pnpm puts it here in the container of tools/linux.
+.pnpm-store/
