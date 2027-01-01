@@ -52,6 +52,17 @@ try {
         Assert (-not (Test-Path -LiteralPath $vault)) 'it also created the default folder'
     }
     Test-Step 'the application opens that vault' { Open-App 'Unlock' $program 'app'; Close-App }
+    Test-Step 'a second start opens the window of the first one and ends' {
+        $null = Open-App 'Unlock'
+        $first = @(Get-App)[0].Id
+        [Windows]::Close([Windows]::AppWindow($first))
+        $null = Wait-Until 'the window closes' { [Windows]::AppWindow($first) -eq [IntPtr]::Zero }
+        $second = Start-Process "$program\kryv-app.exe" -PassThru
+        Assert ($second.WaitForExit(15000)) 'the second one is still running'
+        $null = Wait-Until 'the window opens again' { [Windows]::AppWindow($first) -ne [IntPtr]::Zero }
+        Assert (@(Get-App).Count -eq 1) 'there is more than one'
+        Close-App
+    }
     Test-Step 'the application offers to create a vault without one' {
         $env:KRYV_HOME = "$work\empty"
         try { Open-App 'Create your vault' $program 'app-first-run'; Close-App } finally { $env:KRYV_HOME = $other }

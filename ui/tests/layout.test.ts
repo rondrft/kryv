@@ -24,7 +24,7 @@ beforeAll(async () => {
   stage = await Stage.open();
   if (pictures) mkdirSync(pictures, { recursive: true });
 }, 60_000);
-afterAll(() => stage.close());
+afterAll(() => stage.close(), 60_000);
 
 test.concurrent.for(scenes)("$name fits in every window", { timeout: 60_000 }, async (scene) => {
   const page = await stage.show(scene, { viewport: { width: 1280, height: 720 } });

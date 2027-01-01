@@ -50,8 +50,7 @@ public static class Windows {
         return found.ToArray();
     }
 
-    /// The window of the application. Its process also has a small one without content, which a second
-    /// start of the program looks for, and `MainWindowHandle` can be that one.
+    /// The window of the application, if it is open. `MainWindowHandle` can be another one without content.
     public static IntPtr AppWindow(int process) {
         var found = IntPtr.Zero;
         EnumWindows((window, data) => {
@@ -64,6 +63,7 @@ public static class Windows {
         return found;
     }
 
+    public static void Close(IntPtr window) { PostMessage(window, 0x10, IntPtr.Zero, IntPtr.Zero); }
     public static bool Enabled(IntPtr window) { return IsWindowEnabled(window); }
     public static bool Checked(IntPtr window) { return Send(window, 0xF0, IntPtr.Zero, IntPtr.Zero) == (IntPtr) 1; }
     public static void Click(IntPtr window) { PostMessage(window, 0xF5, IntPtr.Zero, IntPtr.Zero); }
