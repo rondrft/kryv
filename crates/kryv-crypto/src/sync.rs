@@ -435,14 +435,73 @@ mod tests {
         assert!(!keys.is_link(b"link", &code));
     }
 
+    fn hex(text: &str) -> Vec<u8> {
+        (0..text.len() / 2)
+            .map(|at| u8::from_str_radix(&text[at * 2..at * 2 + 2], 16).unwrap())
+            .collect()
+    }
+
+    // The expected values of the next two were computed with OpenSSL 3.5.10 (`openssl kdf ... HKDF` and
+    // `openssl dgst -mac HMAC`). Changing them breaks every existing account.
+    #[test]
+    fn sync_keys_known_answer() {
+        let vault = try_key(|key| {
+            *key = [0x42; KEY_LEN];
+            Ok(())
+        })
+        .unwrap();
+        let keys = SyncKeys::derive(&vault).unwrap();
+        assert_eq!(
+            keys.records.0.expose_secret().to_vec(),
+            hex("8b8cd8fa3b04b9bade915a4b84db50fbca21540dfec65023788dbbc2f193ff8b")
+        );
+        assert_eq!(
+            keys.chain.expose_secret().to_vec(),
+            hex("00fbc4f8eab984cc8433a6f8fa6e34c3b0500f12697eae956ac75f3434f2e281")
+        );
+        assert_eq!(
+            keys.ids.expose_secret().to_vec(),
+            hex("42e0d0d0fe6e4b0741afae40dfde3a1654e6adb62ee3cb8fb37b7c048b39e4db")
+        );
+        assert_eq!(
+            keys.name().to_vec(),
+            hex("29ccafd0c851706166721c76d8c14d71")
+        );
+        assert_eq!(
+            keys.public_id(1, &[3; ID_LEN]).to_vec(),
+            hex("283f59eb3e272041c316bf099b9e7515")
+        );
+        assert_eq!(
+            keys.link_code(b"link").to_vec(),
+            hex("0274771f3a55c3a6ef655d5715bfa1e7eaf8668781b497c121c495bba1c750e0")
+        );
+    }
+
+    #[test]
+    fn server_key_known_answer() {
+        // 64 MiB, 3 passes and 1 lane, with the salt and the password of the test in kdf.rs.
+        let params = [
+            &hex("0100000001000300000001000000")[..],
+            &std::array::from_fn::<u8, 16, _>(|i| i as u8),
+        ]
+        .concat();
+        let params = KdfParams::from_bytes(&params).unwrap();
+        let secret_key = SecretKey(SecretBox::new(Box::new([0x22; 16])));
+        let kek = server_kek(
+            &SecretString::from("not-a-real-password"),
+            Some(&secret_key),
+            &params,
+        )
+        .unwrap();
+        assert_eq!(
+            kek.expose_secret().to_vec(),
+            hex("1943e2c6f56de507f9fdc2de1b6f9da36ddb07b38c0dbbd261d13f03b7e49ed9")
+        );
+    }
+
     /// The first published test vector of RFC 8032, so that the server and the client sign the same thing.
     #[test]
     fn signatures_follow_the_standard() {
-        let hex = |text: &str| -> Vec<u8> {
-            (0..text.len() / 2)
-                .map(|at| u8::from_str_radix(&text[at * 2..at * 2 + 2], 16).unwrap())
-                .collect()
-        };
         let seed = hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
         let key = DeviceKey::from_bytes(&seed).unwrap();
         assert_eq!(
