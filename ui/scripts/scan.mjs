@@ -20,7 +20,9 @@ const printable = (text) => text.replace(/[^\x20-\x7e]+/g, "|");
  * with one or two separators of either kind.
  */
 export function search(bytes, { folders = [], words = [] }) {
-  const paths = folders.map((folder) => new RegExp(literal(flat(folder)), "gi"));
+  // A folder such as /tmp or /src tells nothing, and is in the libraries of any Linux.
+  const telling = folders.map(flat).filter((folder) => !/^\/[^/]*\/?$/.test(folder));
+  const paths = telling.map((folder) => new RegExp(literal(folder), "gi"));
   const names = words.map((word) => new RegExp(literal(word), "gi"));
   const hits = [];
   for (const [encoding, raw] of [

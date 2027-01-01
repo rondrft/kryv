@@ -12,6 +12,8 @@ import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
 import { writeNotices } from "./notices.mjs";
+import { unpackPackage } from "./bundles.mjs";
+import { platform } from "./packages.mjs";
 import { contents, search } from "./scan.mjs";
 import { certificate, sign, signatures, verify, verifyWebview } from "./sign.mjs";
 
@@ -33,7 +35,7 @@ function remap() {
     [output("rustc", "--print", "sysroot"), "/rust"],
   ].map(([from, to]) => `--remap-path-prefix=${from}=${to}`);
   // The linker writes a hash instead of the date, so that the same source gives the same program.
-  flags.push("-Clink-arg=/Brepro");
+  if (platform.name === "windows") flags.push("-Clink-arg=/Brepro");
   return ["--config", `target.'cfg(all())'.rustflags=${JSON.stringify(flags)}`];
 }
 
@@ -48,13 +50,22 @@ function words() {
 
 /** The programs of a finished build, and its installers that are not older than the given moment. */
 function results(folder, since) {
-  const programs = ["kryv-app.exe", "kryv.exe"].map((name) => join(folder, name)).filter((path) => existsSync(path));
-  if (!programs.some((path) => basename(path) === "kryv-app.exe")) throw new Error(`no kryv-app.exe in ${folder}`);
-  const bundle = join(folder, "bundle", "nsis");
-  const installers = (existsSync(bundle) ? readdirSync(bundle) : [])
-    .map((name) => join(bundle, name))
-    .filter((path) => path.endsWith(".exe") && statSync(path).mtimeMs >= since);
+  const [app, command] = ["kryv-app", "kryv"].map((name) => join(folder, `${name}${platform.suffix}`));
+  if (!existsSync(app)) throw new Error(`no ${basename(app)} in ${folder}`);
+  const programs = [app, command].filter((path) => existsSync(path));
+  const installers = ["nsis", "deb", "appimage", "dmg"].flatMap((kind) => {
+    const bundle = join(folder, "bundle", kind);
+    return (existsSync(bundle) ? readdirSync(bundle) : [])
+      .filter((name) => /\.(?:exe|deb|AppImage|dmg)$/.test(name))
+      .map((name) => join(bundle, name))
+      .filter((path) => statSync(path).mtimeMs >= since);
+  });
   return { programs, installers };
+}
+
+/** What a package carries. The ones of Linux and macOS need the tools of their system. */
+function partsOf(path, programs) {
+  return platform.name === "windows" ? contents(readFileSync(path), programs) : unpackPackage(path, programs);
 }
 
 function scan(folder, since = 0) {
@@ -63,9 +74,8 @@ function scan(folder, since = 0) {
   const files = [...programs];
   for (const path of installers) {
     const name = basename(path);
-    const installer = readFileSync(path);
-    files.push([name, installer]);
-    for (const [part, bytes] of contents(installer, programs)) files.push([`${name}, ${part}`, bytes]);
+    files.push([name, readFileSync(path)]);
+    for (const [part, bytes] of partsOf(path, programs)) files.push([`${name}, ${part}`, bytes]);
   }
   const forbidden = {
     folders: [root, cargoHome, process.env.RUSTUP_HOME ?? join(homedir(), ".rustup"), homedir(), tmpdir()],
@@ -75,10 +85,11 @@ function scan(folder, since = 0) {
   for (const [name, bytes] of files) {
     const hits = search(bytes, forbidden);
     failed ||= hits.length > 0;
-    console.log(`${name}: ${hits.length} forbidden strings`);
+    // The AppImage has hundreds of files of the system.
+    if (hits.length || files.length < 40) console.log(`${name}: ${hits.length} forbidden strings`);
     for (const hit of hits.slice(0, 10)) console.log(`  ${hit.encoding} ${hit.found} in ${hit.context}`);
   }
-  console.log(`Searched for the folders of this computer and ${forbidden.words.length} words of kryv.forbiddenWord.`);
+  console.log(`Searched ${files.length} files for the folders of this computer and ${forbidden.words.length} words of kryv.forbiddenWord.`);
   if (failed) {
     console.error("The build tells who made it, or where.");
     process.exit(1);
@@ -88,6 +99,11 @@ function scan(folder, since = 0) {
 /** Checks every signature if a certificate is configured, and otherwise says that there is none. */
 function check(folder, since = 0) {
   const { programs, installers } = results(folder, since);
+  if (platform.name !== "windows") {
+    console.log("\n*** UNSIGNED: nothing of Kryv in this build is signed. ***");
+    for (const path of [...programs, ...installers]) console.log(`UNSIGNED ${path}`);
+    return;
+  }
   const using = certificate();
   const read = (paths) => paths.map((path) => [path, readFileSync(path)]);
   for (const installer of read(installers)) verifyWebview(installer);
@@ -107,7 +123,7 @@ function build(args) {
   const start = Date.now();
   const word = words().find((word) => root.toLowerCase().includes(word.toLowerCase()));
   if (word) throw new Error(`build from another folder: "${word}" is in ${root}`);
-  const using = certificate();
+  const using = platform.name === "windows" ? certificate() : undefined;
   const own = args.includes("--") ? args.indexOf("--") : args.length;
   const [before, after] = [args.slice(0, own), args.slice(own + 1)];
   if (using) {
@@ -143,7 +159,7 @@ try {
   } else if (args[0] === "--command") {
     run("cargo", ["build", "--release", "--locked", "-p", "kryv-cli", ...remap()], root);
     // Tauri signs its own program, the uninstaller and the installer, but not this one.
-    if (certificate()) sign(join(targetFolder(), "release", "kryv.exe"));
+    if (platform.name === "windows" && certificate()) sign(join(targetFolder(), "release", "kryv.exe"));
     writeNotices(join(targetFolder(), "release", "THIRD-PARTY-NOTICES.txt"));
   } else if (args[0] === "build" && !args.some((arg) => ["--debug", "-d", "--help", "-h"].includes(arg))) {
     build(args);

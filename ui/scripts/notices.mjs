@@ -4,7 +4,7 @@
 
 import { writeFileSync } from "node:fs";
 
-import { crates, licenseTexts, modules } from "./packages.mjs";
+import { crates, licenseTexts, modules, platform } from "./packages.mjs";
 
 const MIT = (holders) => `MIT License
 
@@ -23,13 +23,26 @@ WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEM
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`;
 
+/** What only the packages of each system carry. */
+const PACKAGES = {
+  windows: `
+- The installer is made with NSIS, zlib/libpng license, https://nsis.sourceforge.io, and carries the installer of
+  Microsoft Edge WebView2, which belongs to Microsoft and has its own terms.`,
+  linux: `
+- The AppImage starts with the runtime of AppImage, MIT, https://github.com/AppImage/type2-runtime, and carries
+  libraries of Ubuntu 22.04 without changes, so that it works in systems that do not have them. Among them are WebKitGTK,
+  GTK, GLib and libsoup, under the LGPL 2.0 or 2.1 or any later version, and OpenSSL, under Apache-2.0. They are separate files, so
+  you can replace them: start the AppImage with --appimage-extract. The license of each one is in usr/share/doc
+  inside it, and its source is in https://packages.ubuntu.com/source/jammy/
+- The deb package carries none of them, and uses the ones of the system.`,
+  macos: "",
+};
+
 /** What no lock file names. */
 const OTHERS = `Kryv also contains:
 
 - The standard library of Rust, MIT OR Apache-2.0, https://www.rust-lang.org
-- SQLite, in the public domain, https://sqlite.org
-- The installer is made with NSIS, zlib/libpng license, https://nsis.sourceforge.io, and carries the installer of
-  Microsoft Edge WebView2, which belongs to Microsoft and has its own terms.`;
+- SQLite, in the public domain, https://sqlite.org${PACKAGES[platform.name]}`;
 
 const authorsOf = ({ authors, name }) => authors.map((it) => it.replace(/ *<[^>]*>/, "")).join(", ") || `the authors of ${name}`;
 

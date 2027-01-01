@@ -1,0 +1,25 @@
+{
+  "bundle": {
+    "targets": ["deb", "appimage"],
+    "icon": ["icons/linux/32x32.png", "icons/linux/128x128.png", "icons/linux/256x256.png", "icons/icon.png"],
+    "category": "DeveloperTool",
+    "longDescription": "Kryv keeps the env files of your projects in an encrypted vault on this computer, and gives them to your programs without leaving them on the disk. It comes with the kryv command.",
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "depends": ["xdg-utils"],
+        "recommends": ["git"],
+        "files": {
+          "/usr/bin/kryv": "../target/release/kryv",
+          "/usr/share/doc/kryv/LICENSE-MIT": "../LICENSE-MIT",
+          "/usr/share/doc/kryv/copyright": "../target/release/THIRD-PARTY-NOTICES.txt"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/share/doc/kryv/copyright": "../target/release/THIRD-PARTY-NOTICES.txt"
+        }
+      }
+    }
+  }
+}

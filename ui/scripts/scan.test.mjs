@@ -15,6 +15,8 @@ test("finds a home folder with any separator and encoding", () => {
 
 test("finds the given folders", () => {
   expect(found("at D:/a/Kryv/app/src", { folders: ["d:\\a\\kryv"] })).toEqual(["D:/a/Kryv"]);
+  // The first one is in many libraries of Linux, and tells nothing about the computer.
+  expect(found("../src/a.h /srv/kryv/a.rs", { folders: ["/src", "/srv/kryv"] })).toEqual(["/srv/kryv"]);
 });
 
 test("accepts the paths that a clean build has", () => {

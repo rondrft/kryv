@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "targets": ["app", "dmg"],
+    "icon": ["icons/icon.icns"],
+    "category": "DeveloperTool",
+    "macOS": {
+      "minimumSystemVersion": "13.3",
+      "signingIdentity": "-",
+      "files": {
+        "MacOS/kryv": "../target/release/kryv",
+        "Resources/THIRD-PARTY-NOTICES.txt": "../target/release/THIRD-PARTY-NOTICES.txt"
+      }
+    }
+  }
+}

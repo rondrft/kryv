@@ -5,7 +5,18 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 export const root = resolve(import.meta.dirname, "../..");
-const TARGET = "x86_64-pc-windows-msvc";
+/** The system and the processor of this computer, which are the ones that it builds for. */
+export const platform = (() => {
+  const arch = { x64: "x86_64", arm64: "aarch64" }[process.arch];
+  const systems = {
+    win32: { name: "windows", triple: `${arch}-pc-windows-msvc`, suffix: ".exe" },
+    linux: { name: "linux", triple: `${arch}-unknown-linux-gnu`, suffix: "" },
+    darwin: { name: "macos", triple: `${arch}-apple-darwin`, suffix: "" },
+  };
+  const system = systems[process.platform];
+  if (!arch || !system) throw new Error("Kryv is not built for this computer");
+  return { ...system, label: `${system.name}-${process.arch}` };
+})();
 const PROGRAMS = ["kryv-app", "kryv-cli"];
 /** The compiler puts parts of it in the interface, although it is only a tool in `package.json`. */
 const COMPILER = "svelte";
@@ -18,7 +29,7 @@ const output = (program, ...args) =>
 /** Crates in the programs, and what each one uses. What only runs while building is not in them. */
 export function crates() {
   const metadata = JSON.parse(
-    output("cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", TARGET),
+    output("cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", platform.triple),
   );
   const packages = new Map(metadata.packages.map((it) => [it.id, it]));
   const nodes = new Map(metadata.resolve.nodes.map((it) => [it.id, it]));

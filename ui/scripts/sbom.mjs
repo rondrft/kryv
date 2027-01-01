@@ -6,7 +6,7 @@ import { execSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { crates, root } from "./packages.mjs";
+import { crates, platform, root } from "./packages.mjs";
 
 const purl = ({ name, version }) => `pkg:cargo/${name}@${version}`;
 
@@ -47,7 +47,7 @@ export function steady(sbom, timestamp) {
 
 export function writeSboms(folder, version, timestamp) {
   const write = (name, sbom) => writeFileSync(join(folder, name), `${JSON.stringify(sbom, null, 2)}\n`);
-  write(`kryv-${version}-rust.cdx.json`, rustSbom(crates(), version, timestamp));
+  write(`kryv-${version}-rust-${platform.label}.cdx.json`, rustSbom(crates(), version, timestamp));
   const pnpm = execSync("pnpm sbom --sbom-format cyclonedx --sbom-spec-version 1.6", {
     cwd: join(root, "ui"),
     encoding: "utf8",
