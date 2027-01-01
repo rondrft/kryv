@@ -1,5 +1,7 @@
 # Signing a release
 
+How to use a certificate for Windows. [signing-plan.md](signing-plan.md) says how to get one, and what macOS needs.
+
 `pnpm tauri build`, in `ui`, signs `kryv-app.exe`, `kryv.exe`, the uninstaller, the libraries of the
 installer and the installer itself, if you give it a certificate. It uses `signtool` of the Windows SDK,
 with SHA-256 and a timestamp (RFC 3161), so the signatures stay valid after the certificate expires.

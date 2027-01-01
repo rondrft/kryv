@@ -2,10 +2,16 @@
 
 What is missing, in the order in which it matters. There are no dates, and this can change.
 
-## Before the first release
+## The first beta
 
-- A certificate to sign the programs, and the key for the list of versions ([docs/releasing.md](docs/releasing.md)).
-- An external review of the cryptography and of the synchronization.
+Ready in the code, and waiting for decisions of the maintainer: the key of the releases, and publishing it. It is not signed
+with a certificate, and it says so.
+
+## Before calling it stable
+
+- An external review of the cryptography and of the synchronization. [docs/audit-package.md](docs/audit-package.md) is ready for it.
+- A certificate to sign the programs, and the key for the list of versions ([docs/signing-plan.md](docs/signing-plan.md)).
+- macOS in a real Mac. It compiles, and nobody has run it.
 - Trying it on more computers, with real projects and for longer.
 
 ## Before a public server
@@ -16,7 +22,7 @@ What is missing, in the order in which it matters. There are no dates, and this 
 
 ## Later
 
-- Linux and macOS. The code compiles, but the session has no safe place there yet and no test has run.
+- Looking for new versions in Linux, and a repository for `apt`.
 - Other sources of the installer, such as winget.
 
 ## Not planned

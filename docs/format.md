@@ -1,6 +1,7 @@
 # Vault and backup format
 
-A vault is one SQLite file, `vault.db`, in the Kryv folder (`%LOCALAPPDATA%\Kryv`, or `KRYV_HOME`).
+A vault is one SQLite file, `vault.db`, in the Kryv folder (`%LOCALAPPDATA%\Kryv`, `~/.local/share/kryv`,
+`~/Library/Application Support/Kryv`, or `KRYV_HOME`). It is the same in every system.
 A backup made with `kryv export` or the application is the same format with the device-specific
 tables emptied. This document describes format version 1, schema version 5.
 
@@ -89,8 +90,17 @@ export.
 
 `session` holds the vault key encrypted with a random session key, together with the start and end
 of the session, under associated data `kryv/v1/session || wrapped_vk`. The session key is kept in
-Windows Credential Manager as `Kryv/session/<device id>`, for the logon session only. Locking deletes
+Windows Credential Manager as `Kryv/session/<device id>`, for the logon session only; in Linux, in the keyring of
+the kernel of the user, with a limit of 20 minutes that each use renews; in macOS, in the keychain. Locking deletes
 both. The device id is in the `device` file.
+
+## Key of a device
+
+The Ed25519 key of a device with an account is protected for this user and computer, and then encrypted in
+`sync_account` as any other column. Windows protects it with DPAPI. In the others, `computer-key` is 32 random bytes, in
+a file of the settings folder that only the user can read, or in the keychain of macOS. HKDF-SHA256 of them, with
+`kryv/v1/computer-kek`, gives the key that encrypts it with XChaCha20-Poly1305. The associated data is
+`kryv/v1/computer`, the length of the purpose (8), the purpose and, in Linux, the contents of `/etc/machine-id`.
 
 ## Changing the vault key
 

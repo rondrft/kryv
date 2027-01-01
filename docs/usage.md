@@ -256,8 +256,10 @@ There are scripts for `bash`, `zsh`, `fish` and `elvish` too.
 
 ## Desktop application
 
+What follows was written for Windows. [install.md](install.md#linux) says what is different in Linux and in macOS.
+
 Closing the window leaves Kryv in the notification area, where it keeps watching the chosen folders and
-still locks itself after 15 minutes without use.
+still locks itself after 15 minutes without use. In Linux closing it ends Kryv.
 
 When a project from the vault is cloned into a watched folder, Kryv offers to write its files. It
 never writes them without asking, and it cannot recognize a project while the vault is locked.
@@ -335,3 +337,14 @@ uninstall. The old program is renamed to `kryv-old-NUMBER.exe`, which the next u
 | `%LOCALAPPDATA%\dev.kryv.desktop` | Appearance, place of the window, choices about updates and screenshots, downloaded updates, and browser engine data of the application |
 | `%LOCALAPPDATA%\Programs\Kryv` | The application and the `kryv` command |
 | `.git/kryv-id` or `.kryv-id` in each project | The id of the project |
+
+In Linux and macOS:
+
+| Linux | macOS | Contents |
+| --- | --- | --- |
+| `$XDG_DATA_HOME/kryv`, or `~/.local/share/kryv` | `~/Library/Application Support/Kryv` | The vault and the copies |
+| `$XDG_CONFIG_HOME/kryv`, or `~/.config/kryv` | The keychain | The key that ties an account to this computer. It only exists with an account. Do not copy it or keep it in a repository of settings. |
+| `~/.config/dev.kryv.desktop` | `~/Library/Application Support/dev.kryv.desktop` | Appearance and place of the window |
+| `~/.local/share/dev.kryv.desktop` | `~/Library/WebKit` | Data of the browser engine |
+
+`KRYV_HOME` changes the first one in every system.

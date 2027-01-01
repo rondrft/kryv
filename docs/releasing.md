@@ -12,26 +12,52 @@ publishes: it says what to do next. Work in a clean clone whose path does not sa
    files, and starts the section of `CHANGELOG.md` with the commits since the last tag. Only the types `feat`, `fix` and
    `perf`, and the changes that break something, are in it. Correct the text: the application shows it to the user.
    Commit and tag as the command says.
-3. **Build.** Set the certificate if there is one ([signing.md](signing.md)), and run `node scripts/release.mjs build`.
-   It builds with `pnpm tauri build`, which also searches the programs for data of this computer and checks the
+3. **Build.** Set the certificate if there is one ([signing.md](signing.md)), and run `node scripts/release.mjs build`
+   in each system. It builds with `pnpm tauri build`, which also searches the programs for data of this computer and checks the
    signatures, and leaves this in `target/release/dist/VERSION`:
 
    | File | Contents |
    | --- | --- |
-   | `Kryv_VERSION_x64-setup.exe` | The installer |
-   | `kryv-VERSION-x64.exe` | The command alone |
-   | `kryv-VERSION-rust.cdx.json`, `kryv-VERSION-interface.cdx.json` | What they are made of, in CycloneDX 1.6. The second one also has the tools that build the interface. |
-   | `THIRD-PARTY-NOTICES.txt` | The licenses of what is inside. The installer carries it too. |
-   | `SHA256SUMS` | Checksums of all of them |
+   | `Kryv_VERSION_x64-setup.exe`, `Kryv_VERSION_amd64.deb`, `Kryv_VERSION_amd64.AppImage` or `Kryv_VERSION_aarch64.dmg` | The packages |
+   | `kryv-VERSION-SYSTEM.exe` or `.tar.gz` | The command alone |
+   | `kryv-VERSION-rust-SYSTEM.cdx.json`, `kryv-VERSION-interface.cdx.json` | What they are made of, in CycloneDX 1.6. The second one also has the tools that build the interface. |
+   | `THIRD-PARTY-NOTICES-SYSTEM.txt` | The licenses of what is inside. The packages carry it too. |
+   | `SHA256SUMS`, `SHA256SUMS.sig` | Checksums of all of them, and their signature if there is a [key](#the-key-of-the-releases) |
 
-4. **Test** that installer, and not another build, in the virtual machine.
-5. **Publish** the files. This is by hand, and there is no command for it.
-6. **Offer it to the installed copies**, when the files are already in their place:
+   Linux builds in the container of [development.md](development.md#linux). Then bring that folder to this computer, and
+   `node scripts/release.mjs join FOLDER...` checks it, adds it and writes the checksums of everything.
+4. **Test** those packages, and not another build, in the virtual machines.
+5. **Sign the checksums**, with `KRYV_RELEASE_KEY` and `node scripts/release.mjs sign`. Without a key, the script says
+   `UNSIGNED`, and the text of the release has to say it too.
+6. **Publish** the files. This is by hand, and there is no command for it.
+7. **Offer it to the installed copies**, when the files are already in their place:
    `node scripts/release.mjs manifest https://ADDRESS/Kryv_0.2.0_x64-setup.exe D:\keys\update.key` writes
    `stable.json`. Put it at the address that `pinned.rs` has. `node scripts/release.mjs verify` checks everything again.
 
 The numbers of a build without a certificate say nothing about who made it. Windows warns about it, and the
 checksums only help if they come from another place than the files.
+
+## The key of the releases
+
+It signs `SHA256SUMS`, and anybody can check it with `ssh-keygen`, as [install.md](install.md#checking-what-you-download) explains. Each signature is only valid
+for `kryv-release`, so one made for another thing does not serve. Make it with a password, out of the repository:
+
+```sh
+ssh-keygen -t ed25519 -C '' -f D:\keys\release
+cd ui
+node scripts/release.mjs signer D:\keys\release.pub     # writes release-signers; commit it
+```
+
+Then, for each release, `ssh-keygen` asks for the password:
+
+```powershell
+$env:KRYV_RELEASE_KEY = 'D:\keys\release'
+node scripts/release.mjs sign
+```
+
+Put the line of `release-signers` also in the website and somewhere else, because whoever can change the repository can change that file. Keep the key as the one of the
+updates, which comes next, and never use one for the other. To replace it, add the new line, and sign the next release with the new key. Remove the old line when it stops being
+yours, and say so.
 
 ## Updates
 

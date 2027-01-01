@@ -10,8 +10,9 @@ A maintainer answers as soon as possible and tells you what happens next. This i
 promised time and no reward. Please wait for a fix before publishing the details; if 90 days pass without one,
 publish them. The notice of the fix names you if you want.
 
-There is no stable release yet; only the latest commit on `main` receives fixes. Kryv has not been
-externally audited.
+There is no stable release yet; only the latest beta and the latest commit on `main` receive fixes. **Kryv has not been
+externally audited**, and the synchronization is experimental. [docs/audit-package.md](docs/audit-package.md) is for
+whoever wants to review it.
 
 ## Threat model
 
@@ -103,8 +104,9 @@ everything that it stores, and answer anything.
   cannot send the program to another address.
 - **A server that offers a vault of its own.** It can only do it with a password that it guessed and without a
   Secret Key, which it cannot guess. A new computer accepts an account without one only if the user says so.
-- **Stolen tokens.** Each request is signed with a key that Windows protects for the user, so a token alone is
-  worth nothing. Copying the data folder to another computer does not copy the device.
+- **Stolen tokens.** Each request is signed with a key that is encrypted for this user and computer, so a token alone is
+  worth nothing. Copying the data folder to another computer does not copy the device. In Linux that also needs the
+  settings folder to stay behind: see [Each system](#each-system).
 - **Signing in.** It happens in the browser of the system, returns only to `127.0.0.1`, and what returns is
   worth nothing to another program. The server asks to confirm which computer is connected.
 - **Losing GitHub.** Whoever takes that account gets ciphertext, and may delete it or remove devices. They
@@ -179,6 +181,24 @@ What remains:
 - **Clipboard and screen readers.** Other programs can read a value while it is in the clipboard or
   on the screen. Quitting clears a value that Kryv copied, but if the application is killed or the
   computer loses power within the 30 seconds, nobody clears it. The recovery key, if you select and copy it yourself, is not cleared.
+
+### Each system
+
+What is above was written for Windows. This is what changes in the others:
+
+| | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Key of an open session | Credential Manager, for the logon session | Keyring of the kernel, for the user. It ends after 20 minutes without use, or with a restart. It is never on the disk. | Keychain of the user, until Kryv locks. What it opens is valid for 15 minutes, as in the others. |
+| Key of the device in an account | Encrypted by Windows for the user (DPAPI) | Encrypted with a key that is a file in `~/.config/kryv`, and tied to the id of the machine. Whoever copies both folders and that id has the device. | Encrypted with a key of the keychain |
+| Files of the vault | Only for the user and the system | `0600`, in a folder `0700` | As in Linux |
+| Memory | The heap is out of crash reports | Other programs of the user cannot read it or attach to it, and a crash leaves no copy. An administrator can. | No core files |
+| Screenshots | The window hides while it shows a secret | Nothing hides it | Nothing hides it |
+| Clipboard history and other devices | Kept out | Asks the history to leave it out. Each desktop decides. | Asks the history to leave it out. Each program decides. |
+| Planted libraries | Only the ones of System32 | The ones of the system. The AppImage carries its own | The ones of the system |
+| Tested | Yes | Yes, in Debian 13 and Ubuntu 22.04 | **No. It only compiles.** |
+
+`PATH`, the updates and the uninstaller of Kryv are only for Windows. In Linux a session of another day can stay open if
+you close the desktop and come back within 20 minutes, so run `kryv lock` in a shared computer.
 
 `kryv export --format` and `kryv history --values` or `kryv diff --values` take values out of the vault because
 you ask for it. The first writes a file that is not encrypted, which only your user can open and git has

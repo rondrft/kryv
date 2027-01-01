@@ -12,11 +12,15 @@ computers. There is no public server yet.
 
 ## Status
 
-- **Pre-release.** There are no published releases, and the vault format may still change.
-- **Windows first.** Windows is the only supported system.
-- **Synchronization is new.** It needs a server that you run yourself.
-- **Not externally audited.** Neither the cryptography nor the code has had an external audit. Do not
+- **Beta.** There are no published releases yet. The vault format may still change, and each version opens
+  the vaults of the earlier ones.
+- **This project has not been externally audited.** Nobody outside of it has reviewed the cryptography or the code. Do not
   use Kryv as the only copy of a secret, or for secrets whose exposure you could not tolerate.
+- **Synchronization is experimental and not audited either.** It needs a server that you run yourself. The local
+  vault does not need it.
+- **Windows and Linux.** Both were tested. The code for macOS compiles, and nobody has run it.
+- **The programs are not signed** with a certificate, so Windows and macOS warn about them.
+  [docs/install.md](docs/install.md) says what to expect.
 - **It never updates by itself.** A build from this source does not look for new versions.
 
 ## Security model
@@ -46,8 +50,12 @@ It does not protect against:
 
 ## Installation
 
-There are no binaries to download yet. Both programs are built from source, which needs the tools
-listed in [Building and testing](#building-and-testing).
+There is nothing to download yet. [docs/install.md](docs/install.md) says how to check and install a release on each
+system when there is one.
+
+### Building from source
+
+It needs the tools listed in [Building and testing](#building-and-testing).
 
 **Both programs**
 
@@ -57,7 +65,9 @@ pnpm install --frozen-lockfile
 pnpm tauri build
 ```
 
-This creates the Windows installer in `target/release/bundle/nsis`. It is only signed if you
+In Linux this creates a deb and an AppImage, and in macOS an application and a dmg, in `target/release/bundle`.
+
+In Windows it creates the installer in `target/release/bundle/nsis`. It is only signed if you
 [give it a certificate](docs/signing.md). It needs no administrator rights, and gets WebView2 from
 Microsoft if Windows lacks it. It installs the desktop application and the `kryv` command, and adds the
 folder of the command to the `PATH` of the user unless "Add kryv to PATH" is unticked. Open a new terminal
@@ -69,7 +79,7 @@ afterwards.
 cargo build --release -p kryv-cli
 ```
 
-This creates `target/release/kryv.exe`. Copy it to a folder in `PATH`.
+This creates `target/release/kryv`, or `kryv.exe` in Windows. Copy it to a folder in `PATH`.
 
 ## Quick start
 
@@ -144,6 +154,8 @@ detail.
 
 ## Synchronization
 
+Experimental, and not audited.
+
 ```sh
 kryv login --server https://sync.example
 kryv sync
@@ -171,7 +183,8 @@ application shows the projects and their variables, saves and writes env files, 
 backups, and changes the password. It can also watch folders and offer to write the files of a project
 that was just cloned there. It never writes them without asking.
 
-The vault is in `%LOCALAPPDATA%\Kryv`. To use another folder, set `KRYV_HOME` to an absolute path. For
+The vault is in `%LOCALAPPDATA%\Kryv` in Windows, `~/.local/share/kryv` in Linux and
+`~/Library/Application Support/Kryv` in macOS. To use another folder, set `KRYV_HOME` to an absolute path. For
 example, to try Kryv in PowerShell without touching the default vault:
 
 ```powershell
@@ -185,7 +198,7 @@ kryv init
 | --- | --- |
 | [`crates/kryv-crypto`](crates/kryv-crypto) | Key hierarchy and authenticated encryption |
 | [`crates/kryv-vault`](crates/kryv-vault) | Encrypted SQLite storage, history and audit log |
-| [`crates/kryv-platform`](crates/kryv-platform) | Windows calls, and the only `unsafe` code |
+| [`crates/kryv-platform`](crates/kryv-platform) | Calls to each system, and the only `unsafe` code |
 | [`crates/kryv-project`](crates/kryv-project) | Project identification and folder scanning |
 | [`crates/kryv-inject`](crates/kryv-inject) | Env file parsing and writing, and running programs |
 | [`crates/kryv-sync`](crates/kryv-sync) | The client of the server, and the only network code |
@@ -203,7 +216,8 @@ Requirements:
 
 - git
 - [rustup](https://rustup.rs), which installs the toolchain pinned in `rust-toolchain.toml`
-- Visual Studio Build Tools with the C++ workload
+- In Windows, Visual Studio Build Tools with the C++ workload. In Linux, a C compiler and the libraries of
+  [docs/development.md](docs/development.md#linux). In macOS, the command line tools of Xcode
 - For the application, [Node.js](https://nodejs.org) and [pnpm](https://pnpm.io), in the versions that
   `ui/package.json` pins
 
@@ -223,7 +237,8 @@ pnpm test
 ```
 
 The tests use temporary folders and never open the default vault.
-[docs/development.md](docs/development.md) covers the installer, the slow tests and fuzzing.
+[docs/development.md](docs/development.md) covers the installer, the slow tests and fuzzing. For a review of the
+cryptography, start with [docs/audit-package.md](docs/audit-package.md).
 
 ## Contributing
 

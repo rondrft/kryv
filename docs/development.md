@@ -14,7 +14,45 @@ it when you set it.
 | --- | --- |
 | `cargo build --release -p kryv-cli` | `target/release/kryv.exe` |
 | `pnpm tauri dev`, in `ui` | Runs the application and reloads it on changes. It opens the default vault unless `KRYV_HOME` is set. |
-| `pnpm tauri build`, in `ui` | `target/release/kryv-app.exe` and `kryv.exe`, and their installer in `target/release/bundle/nsis` |
+| `pnpm tauri build`, in `ui` | The two programs in `target/release`, and their packages in `target/release/bundle`: `nsis`, `deb` and `appimage`, or `macos` and `dmg` |
+
+### Linux
+
+The application needs the libraries of GTK and WebKit. In Debian and Ubuntu:
+
+```sh
+sudo apt install build-essential pkg-config libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+```
+
+A program does not start with an older C library than the one that it was built with, so releases are built in Ubuntu 22.04, the
+oldest system with that WebKit. `tools/linux/Dockerfile` has it with every tool, for any computer with Docker:
+
+```sh
+docker build -t kryv-linux - < tools/linux/Dockerfile
+docker run --rm -v "$PWD:/src" -w /src -e CI=true -e APPIMAGE_EXTRACT_AND_RUN=1 kryv-linux sh -c 'cd ui && pnpm install --frozen-lockfile && pnpm tauri build'
+```
+
+The user of the image has the number 1000, and has to be able to write in the folder. Tauri downloads the tools that make the AppImage
+the first time. To run the tests there, add `--security-opt seccomp=unconfined`, because Docker hides the keyring of the kernel, and set
+`XDG_RUNTIME_DIR` to a folder that only the user can open.
+
+`tools/linux/guest.py FOLDER` uses an installed Kryv from the start to the end with invented data: the command in a terminal, and the
+application in a virtual screen, with pictures. Its first lines say what it needs. Run it in a virtual machine.
+
+### macOS
+
+It has never been built in a Mac. `pnpm tauri build` should leave an application and a dmg with an ad hoc signature.
+[signing-plan.md](signing-plan.md#macos) says what Apple needs for a real one.
+
+### CI
+
+`.github/workflows/ci.yml` only starts by hand. It builds, tests and packages in Windows and Linux by default, and in macOS if you
+choose it. **While the repository is private do not choose macOS**: each minute counts as ten. In a public one they are free, and that is the moment to
+run it for the first time:
+
+```sh
+gh workflow run ci.yml -f systems=macos
+```
 
 ### Nothing about the computer that builds
 
@@ -208,11 +246,12 @@ cargo run --locked --manifest-path ../Cargo.toml -p kryv-vault --example fuzz_se
 
 ## Other systems
 
-Kryv only runs on Windows. The workspace without `app` passes `cargo check --all-targets` for
-`x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`, which only says that the Rust code compiles. It was checked
-from Windows with a stand-in for the C compiler, so SQLite was not built, nothing was linked and no test ran there.
-The secrets of the session have no place on those systems yet: `crates/kryv-platform/src/other.rs` returns
-an error for it, so a vault could not stay unlocked. Neither system is supported until the tests run in it.
+Every test runs in Windows and in Linux. For macOS the whole workspace passes `cargo clippy --all-targets` for
+`aarch64-apple-darwin` and `x86_64-apple-darwin`, from Linux and with a stand-in for the C compiler: the Rust code
+compiles, and nothing was linked or ran. macOS is not supported until the tests run in it.
+
+`crates/kryv-platform` has what each system does in another way, and says in each function what it does where
+something is missing. What the application only does in Windows is in `app/src/system/windows.rs`.
 
 ## Speed and crashes
 

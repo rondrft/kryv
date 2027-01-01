@@ -184,7 +184,7 @@ if (import.meta.main) {
     else if (action === "sign") sign();
     else if (action === "signer" && args[0]) {
       appendFileSync(SIGNERS, signerLine(readFileSync(args[0], "utf8")));
-      console.log("Commit release-signers, and publish the key also in another place.");
+      console.log("Commit release-signers, and publish its line also in another place.");
     }
     else if (action === "keygen" && args[0]) {
       console.log(`Add this to KEYS in crates/kryv-update/src/pinned.rs:\n\n  ${asRust(createKey(args[0]))},`);
