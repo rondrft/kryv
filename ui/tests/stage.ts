@@ -25,7 +25,12 @@ export class Stage {
     await server.listen();
     const url = server.resolvedUrls?.local[0];
     if (!url) throw new Error("the pages are not being served");
-    return new Stage(server, await launch(), url);
+    const browser = await launch();
+    // The server compiles the interface for the first page, which in a slow computer takes longer than a test waits.
+    const first = await browser.newPage();
+    await first.goto(url, { timeout: 50_000 });
+    await first.close();
+    return new Stage(server, browser, url);
   }
 
   async close() {
@@ -38,7 +43,7 @@ export class Stage {
   async show(scene: Scene, { isDark = true, ...options }: Options): Promise<Page> {
     const context = await this.browser.newContext({ reducedMotion: "reduce", ...options });
     const page = await context.newPage();
-    page.setDefaultTimeout(10_000);
+    page.setDefaultTimeout(30_000);
     page.on("pageerror", (error) => this.errors.push(`${scene.name}: ${error.message}`));
     page.on("console", (message) => {
       if (message.type() === "error") this.errors.push(`${scene.name}: ${message.text()}`);

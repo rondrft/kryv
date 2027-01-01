@@ -4,7 +4,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [svelte()],
   clearScreen: false,
-  test: { maxConcurrency: 10 },
+  // The computers of the workflow are slow. No test measures the speed.
+  test: { maxConcurrency: 10, testTimeout: 60_000 },
   server: { port: 1420, strictPort: true },
   build: {
     // WebView2 updates itself. WebKit comes with the system: Safari 16.4 is the one of Ubuntu 22.04 and macOS 13.
