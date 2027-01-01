@@ -11,6 +11,7 @@
 mod aad;
 mod aead;
 mod base32;
+mod computer;
 mod error;
 mod kdf;
 mod keys;
@@ -20,6 +21,7 @@ mod session;
 mod sync;
 
 pub use aad::Aad;
+pub use computer::ComputerKey;
 pub use error::{Error, Result};
 pub use kdf::KdfParams;
 pub use keys::{IndexField, IndexKey, RecordKey, VaultKey, WrappedKey};
