@@ -7,7 +7,7 @@ mod common;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use std::{env, fs, thread};
 
 use common::{MemoryStore, add, locked, password, push};
@@ -16,6 +16,7 @@ use secrecy::ExposeSecret;
 
 const HOME: &str = "KRYV_CRASH_HOME";
 const VARIABLES: usize = 400;
+const ROUNDS: u32 = 12;
 
 fn env_file(turn: usize) -> String {
     (0..VARIABLES)
@@ -38,7 +39,7 @@ fn child() {
     let folder = home.with_file_name("project");
     let mut workspace = open(&home);
     let project = workspace.list_projects().unwrap()[0].0.clone();
-    println!("\nready");
+    println!();
     let mut turn = 0;
     loop {
         turn += 1;
@@ -61,9 +62,7 @@ fn ending_the_process_while_it_writes_leaves_a_whole_vault() {
     push(&mut workspace, &folder, &project);
     drop(workspace);
 
-    let mut are_cut = 0;
-    let start = Instant::now();
-    for round in 0..12 {
+    for round in 0..ROUNDS {
         let mut child = Command::new(env::current_exe().unwrap())
             .args(["child", "--exact", "--nocapture"])
             .env(HOME, &home)
@@ -71,15 +70,19 @@ fn ending_the_process_while_it_writes_leaves_a_whole_vault() {
             .spawn()
             .unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        while lines.next().unwrap().unwrap() != "ready" {}
-        // Another moment of the work each time.
-        thread::sleep(Duration::from_millis(20 + round * 13));
+        let mut wait_for = |text| while lines.next().unwrap().unwrap() != text {};
+        wait_for("saved 1");
+        // One turn takes from milliseconds to most of a second, depending on the computer.
+        let start = Instant::now();
+        wait_for("saved 2");
+        // Another moment of the turn each time, from its start to its end.
+        thread::sleep(start.elapsed() * round / ROUNDS);
         child.kill().unwrap();
         child.wait().unwrap();
         // A line that was being written does not count.
         let said = lines.map_while(Result::ok);
         let saved = said.filter_map(|line| line.strip_prefix("saved ")?.parse::<usize>().ok());
-        let saved = saved.last();
+        let saved = saved.last().unwrap_or(2);
 
         let mut workspace = open(&home);
         workspace.verify().unwrap();
@@ -97,19 +100,11 @@ fn ending_the_process_while_it_writes_leaves_a_whole_vault() {
         }
         // What it said that it saved is there, or something later is.
         let turn: usize = first.expose_secret()["fake-".len()..].parse().unwrap();
-        if let Some(saved) = saved {
-            assert!(turn == saved || turn == saved + 1, "{turn} after {saved}");
-            are_cut += 1;
-        }
+        assert!(turn == saved || turn == saved + 1, "{turn} after {saved}");
         // The vault can still be written.
         fs::write(folder.join(".env"), env_file(0)).unwrap();
         push(&mut workspace, &folder, &project);
     }
-    assert!(
-        are_cut > 3,
-        "it ended before saving anything, after {:?}",
-        start.elapsed()
-    );
 }
 
 /// `KRYV_SMALL_DISK` has to be a folder in a disk of a few dozen megabytes that has nothing else.
