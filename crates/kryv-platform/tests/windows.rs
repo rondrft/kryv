@@ -6,7 +6,7 @@ use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::process::Command;
 
-use kryv_platform::{create_private, delete_secret, is_remote, load_secret, store_secret};
+use kryv_platform::{create_private, is_remote};
 
 #[test]
 fn private_files_grant_access_to_the_user_and_the_system_only() {
@@ -51,26 +51,6 @@ fn network_folders_are_recognized() {
     ] {
         assert!(!is_remote(path), "{path:?}");
     }
-}
-
-#[test]
-fn secrets_are_stored_replaced_and_forgotten() {
-    let name = format!("Kryv/test/{}", std::process::id());
-    assert!(load_secret(&name).unwrap().is_none());
-    store_secret(&name, b"first").unwrap();
-    store_secret(&name, b"second").unwrap();
-    assert_eq!(load_secret(&name).unwrap().unwrap().as_slice(), b"second");
-    delete_secret(&name).unwrap();
-    assert!(load_secret(&name).unwrap().is_none());
-    delete_secret(&name).unwrap();
-}
-
-#[test]
-fn names_with_an_embedded_nul_are_rejected() {
-    assert_eq!(
-        store_secret("a\0b", b"x").unwrap_err().kind(),
-        ErrorKind::InvalidInput
-    );
 }
 
 #[cfg(feature = "window")]

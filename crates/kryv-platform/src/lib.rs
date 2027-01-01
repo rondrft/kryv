@@ -99,6 +99,9 @@ pub fn computer_name() -> String {
 /// Keeps a secret under `name` until the user logs off, without writing it to disk. Linux also forgets it when
 /// nobody reads it for 20 minutes. macOS has only its keychain, which is an encrypted file, and keeps it until
 /// [`delete_secret`].
+///
+/// It replaces any other under the same name. A name with a NUL fails with [`io::ErrorKind::InvalidInput`], here and in
+/// the other two functions.
 pub fn store_secret(name: &str, secret: &[u8]) -> io::Result<()> {
     imp::store_secret(name, secret)
 }

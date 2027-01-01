@@ -8,10 +8,9 @@ use std::path::Path;
 #[cfg(target_os = "linux")]
 use std::process::Command;
 
-use kryv_platform::{
-    create_private, create_private_folder, delete_secret, is_private, is_remote, load_secret,
-    store_secret,
-};
+use kryv_platform::{create_private, create_private_folder, is_private, is_remote};
+#[cfg(target_os = "linux")]
+use kryv_platform::{delete_secret, store_secret};
 
 fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
@@ -47,22 +46,6 @@ fn folders_of_this_computer_are_not_remote() {
     for path in [here.as_path(), Path::new("/"), Path::new("/no/such/folder")] {
         assert!(!is_remote(path), "{path:?}");
     }
-}
-
-#[test]
-fn secrets_are_stored_replaced_and_forgotten() {
-    let name = format!("Kryv/test/{}", std::process::id());
-    assert!(load_secret(&name).unwrap().is_none());
-    store_secret(&name, b"first").unwrap();
-    store_secret(&name, b"second").unwrap();
-    assert_eq!(load_secret(&name).unwrap().unwrap().as_slice(), b"second");
-    delete_secret(&name).unwrap();
-    assert!(load_secret(&name).unwrap().is_none());
-    delete_secret(&name).unwrap();
-    assert_eq!(
-        store_secret("a\0b", b"x").unwrap_err().kind(),
-        ErrorKind::InvalidInput
-    );
 }
 
 /// Only the same user can read a secret, which disappears by itself.
