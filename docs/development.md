@@ -66,6 +66,14 @@ can be left out. It fails if there is no such test, and it checks nothing else.
 The computers are slower than yours and their number of processors changes, so a test cannot expect that something
 happens in a fixed time. In a private repository each minute of macOS counts as ten.
 
+`.github/workflows/release.yml`, also by hand, builds the files of a version. [releasing.md](releasing.md) has the steps.
+To check a change of a workflow without GitHub, use [actionlint](https://github.com/rhysd/actionlint), which also runs
+`shellcheck` on its scripts:
+
+```sh
+docker run --rm --network none -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:latest
+```
+
 ### Nothing about the computer that builds
 
 Rust writes the path of each source file into the program, for the messages of a panic. `pnpm tauri build`

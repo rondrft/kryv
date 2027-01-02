@@ -3,15 +3,16 @@
 **Kryv is a beta, and nobody outside the project has audited it.** Keep another copy of every secret. Synchronization
 is experimental.
 
-There are no published packages yet. When there are, they will be in the releases of the repository, and this page says
-what to do with them. Until then, [build them](../README.md#building-from-source).
+There are no published packages yet. When there are, they will be in the
+[releases of the repository](https://github.com/rondrft/kryv/releases), and this page says what to do with them. Until
+then, [build them](../README.md#building-from-source). The examples are for the version `0.1.0-beta.1`.
 
 | System | File | Tried |
 | --- | --- | --- |
 | Windows 10 and 11, 64 bits | `Kryv_VERSION_x64-setup.exe` | Yes, in a clean Windows 11 |
 | Debian 13, Ubuntu 22.04 and later | `Kryv_VERSION_amd64.deb` | In a clean Debian 13 |
 | Other Linux with glibc 2.35 or later | `Kryv_VERSION_amd64.AppImage` | In a clean Debian 13 |
-| macOS 13.3 and later | `Kryv_VERSION_aarch64.dmg` | **Never.** It compiles, and nobody has run it. |
+| macOS 13.3 and later | `Kryv_VERSION_aarch64.dmg` | **Never by a person.** Its tests pass in a Mac of GitHub. |
 | Only the command | `kryv-VERSION-windows-x64.exe`, `kryv-VERSION-linux-x64.tar.gz` | Yes |
 
 ## Checking what you download
@@ -36,11 +37,29 @@ macOS has `shasum -a 256 --check --ignore-missing SHA256SUMS` for the second one
 
 ```powershell
 cmd /c "ssh-keygen -Y verify -f release-signers -I kryv-release -n kryv-release -s SHA256SUMS.sig < SHA256SUMS"
-$name = 'Kryv_0.1.0_x64-setup.exe'
+$name = 'Kryv_0.1.0-beta.1_x64-setup.exe'
 (Get-FileHash $name).Hash -eq (Select-String -Path SHA256SUMS -SimpleMatch $name).Line.Split(' ')[0]
 ```
 
 The first one has to say `Good "kryv-release" signature`, and the last one `True`.
+
+### From which source it was built
+
+GitHub builds the files, and attests from which commit and with which workflow it built each one. It is another check,
+and it does not need the key of the project. With [`gh`](https://cli.github.com), which asks for an account of GitHub:
+
+```sh
+gh attestation verify Kryv_0.1.0-beta.1_x64-setup.exe --repo rondrft/kryv --signer-workflow rondrft/kryv/.github/workflows/release.yml --source-ref refs/tags/v0.1.0-beta.1
+```
+
+It has to say `Verification succeeded`. The two checks say different things, and a good release passes both:
+
+| Check | What it says | What it does not say |
+| --- | --- | --- |
+| `SHA256SUMS.sig` | The maintainer approved exactly these files | From which source they are |
+| Attestation | GitHub built this file from that tag of the public source | That a person approved it, or that the source is good |
+
+Neither is a certificate: Windows and macOS still warn.
 
 ## Windows
 
@@ -57,11 +76,11 @@ The installer needs no administrator rights. It has no certificate yet, so Windo
 ## Linux
 
 ```sh
-sudo apt install ./Kryv_0.1.0_amd64.deb     # the application and the command
+sudo apt install ./Kryv_0.1.0-beta.1_amd64.deb     # the application and the command
 ```
 
 ```sh
-chmod +x Kryv_0.1.0_amd64.AppImage && ./Kryv_0.1.0_amd64.AppImage
+chmod +x Kryv_0.1.0-beta.1_amd64.AppImage && ./Kryv_0.1.0-beta.1_amd64.AppImage
 ```
 
 The AppImage has only the application. For the command, unpack the `.tar.gz` and copy `kryv` to a folder in `PATH`,
@@ -85,9 +104,8 @@ What is different from Windows:
 
 ## macOS
 
-**Nobody has run Kryv in macOS.** It compiles, and its packages are prepared, but until somebody tries it with a vault
-that does not
-matter, use it only for that.
+**No person has used Kryv in macOS.** It builds and its tests pass in a Mac of GitHub, but until somebody tries the
+application, use it only with a vault that does not matter.
 
 The application has no signature of Apple and was not sent to Apple, so macOS does not open it the first time:
 

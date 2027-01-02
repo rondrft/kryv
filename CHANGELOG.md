@@ -17,5 +17,6 @@ have no certificate.** Keep another copy of every secret.
   got into git.
 - A desktop application with the same vault.
 - Encrypted backups, which open with the password or the recovery key.
-- Windows 10 and 11, and Linux. The code for macOS compiles, and nobody has run it.
+- Windows 10 and 11, and Linux. There is a package for macOS, which no person has
+  used yet.
 - An optional account, experimental, that keeps the vault encrypted in a server that you run.

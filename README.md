@@ -19,7 +19,7 @@ computers. There is no public server yet.
   use Kryv as the only copy of a secret, or for secrets whose exposure you could not tolerate.
 - **Synchronization is experimental and not audited either.** It needs a server that you run yourself. The local
   vault does not need it.
-- **Windows and Linux.** Both were tested. The code for macOS compiles, and nobody has run it.
+- **Windows and Linux.** Both were tested. In macOS the tests pass, and no person has used it.
 - **The programs are not signed** with a certificate, so Windows and macOS warn about them.
   [docs/install.md](docs/install.md) says what to expect.
 - **It never updates by itself.** A build from this source does not look for new versions.

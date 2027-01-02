@@ -4,7 +4,7 @@ What is missing, in the order in which it matters. There are no dates, and this 
 
 ## The first beta
 
-Ready in the code, and waiting for decisions of the maintainer: the key of the releases, and publishing it. It is not
+Ready in the code, and waiting for decisions of the maintainer: the key of the releases, and publishing it ([docs/releasing.md](docs/releasing.md)). It is not
 signed
 with a certificate, and it says so.
 
@@ -14,7 +14,7 @@ with a certificate, and it says so.
   ready for it.
 - A certificate to sign the programs, and the key for the list of versions
   ([docs/signing-plan.md](docs/signing-plan.md)).
-- macOS in a real Mac. It compiles, and nobody has run it.
+- macOS in a real Mac. Its tests pass in GitHub, and no person has used it.
 - Trying it on more computers, with real projects and for longer.
 
 ## Before a public server
