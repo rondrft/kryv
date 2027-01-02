@@ -5,13 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "vitest";
 
-import { add, section, sectionOf } from "./changelog.mjs";
-import { checkSums, describeSignature, releaseKey, signerLine, signSums, SIGNATURE, writeSums } from "./checksums.mjs";
+import { debianControl } from "./bundles.mjs";
+import { add, isPending, section, sectionOf, start, unwrap } from "./changelog.mjs";
+import { checkSums, describeSignature, MANIFEST, releaseKey, signerLine, signSums, SIGNATURE, writeSums } from "./checksums.mjs";
 import { asRust, createKey, createManifest, openManifest, pinnedKeys, rawPublic, readKey } from "./manifest.mjs";
 import { notices } from "./notices.mjs";
 import { root } from "./packages.mjs";
-import { bump } from "./release.mjs";
+import { bump, checkSource, expectedFiles, releaseNotes } from "./release.mjs";
 import { rustSbom, steady } from "./sbom.mjs";
+import { checkVersion, isLater, isPreview } from "./version.mjs";
 
 const work = mkdtempSync(join(tmpdir(), "kryv-release-"));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
@@ -43,13 +45,80 @@ test("the changelog has what a user notices, and each version once", () => {
 test("a version only goes up", () => {
   const cargo = '[workspace]\n\n[workspace.package]\nversion = "0.9.1"\n\n[workspace.dependencies]\nx = { version = "0.9.1" }\n';
   const json = '{\n  "name": "kryv-ui",\n  "version": "0.9.1"\n}\n';
-  const [changed, changedJson] = bump(cargo, json, "0.10.0");
+  const [changed, changedJson] = bump(cargo, json, "0.10.0", "0.9.1");
   expect(changed).toBe(cargo.replace('version = "0.9.1"\n\n', 'version = "0.10.0"\n\n'));
   expect(changedJson).toContain('"version": "0.10.0"');
-  for (const version of ["0.9.1", "0.9.0", "0.8.9", "1.0", "1.0.0-rc", ""]) {
-    expect(() => bump(cargo, json, version)).toThrow();
+  for (const version of ["0.9.1", "0.9.1-rc.1", "0.9.0", "0.8.9", "1.0", "1.0.0-rc", ""]) {
+    expect(() => bump(cargo, json, version, "0.9.1")).toThrow();
   }
-  expect(bump(cargo, json, "1.0.0")[0]).toContain("1.0.0");
+  expect(bump(cargo, json, "1.0.0", "0.9.1")[0]).toContain("1.0.0");
+  // Without a tag, the number in the source was never released.
+  const [beta, betaJson] = bump(cargo, json, "0.9.1-beta.1", undefined);
+  expect(beta).toContain('version = "0.9.1-beta.1"\n\n');
+  expect(bump(beta, betaJson, "0.9.1", "0.9.1-beta.1")).toEqual([cargo, json]);
+});
+
+test("versions are in the order in which they are released", () => {
+  const order = ["0.9.9", "0.10.0-alpha.2", "0.10.0-beta.1", "0.10.0-beta.2", "0.10.0-beta.10", "0.10.0-rc.1", "0.10.0", "0.10.1-beta.1", "1.0.0"];
+  order.slice(1).forEach((version, i) => {
+    expect(isLater(version, order[i]), version).toBe(true);
+    expect(isLater(order[i], version), version).toBe(false);
+    expect(isPreview(version)).toBe(version.includes("-"));
+  });
+  for (const text of ["", "1.2", "1.2.3.4", "1.2.03", "1.2.3-", "1.2.3-rc", "1.2.3-rc.01", "1.2.3-rc.1.2", "1.2.3-other.1", "1.2.3+b", "v1.2.3", "1.2.3\n", "1.2.9999999999"]) {
+    expect(() => checkVersion(text), text).toThrow("1.2.3-beta.1");
+  }
+  expect(debianControl("Package: kryv\nVersion: 0.10.0-beta.1\nDepends: a (>= 1.0-2)\n")).toBe("Package: kryv\nVersion: 0.10.0~beta.1\nDepends: a (>= 1.0-2)\n");
+  expect(debianControl("Version: 0.10.0\n")).toBe("Version: 0.10.0\n");
+});
+
+const PENDING = "# Changelog\n\n## 0.1.0 - not released yet\n\nBy hand, and\nin two lines.\n\n- One\n  more\n- Two\n";
+
+test("what was written by hand for the next version is kept", () => {
+  const text = section("0.1.0-beta.1", "2026-01-02", LOG);
+  const started = start(PENDING, text);
+  expect(started).toBe(PENDING.replace("0.1.0 - not released yet", "0.1.0-beta.1 - 2026-01-02"));
+  expect([isPending(PENDING, "0.1.0"), isPending(started, "0.1.0-beta.1")]).toEqual([true, false]);
+  expect(start(started, section("0.1.0", "2026-01-03", LOG))).toContain("## 0.1.0 - 2026-01-03\n\n### Changes");
+  expect(() => start(`${PENDING}\n${text}`, text)).toThrow("already");
+  expect(unwrap(sectionOf(PENDING, "0.1.0"))).toBe("By hand, and in two lines.\n\n- One more\n- Two");
+});
+
+test("only a tag with everything in its place can be released", () => {
+  const source = (version, changelog = `# C\n\n## ${version} - 2026-01-02\n\nText\n`) => ({
+    version,
+    cargo: `[workspace.package]\nversion = "${version}"\n`,
+    packageJson: JSON.stringify({ version }),
+    changelog,
+    hasSigners: true,
+  });
+  const good = source("0.1.0-beta.1");
+  checkSource(good);
+  checkSource({ ...good, ref: "refs/tags/v0.1.0-beta.1" });
+  checkSource({ ...source("0.1.0", PENDING), hasSigners: false });
+  for (const [change, message] of [
+    [{ version: "0.1.0-beta.2" }, "and not of 0.1.0-beta.2"],
+    [{ version: "0.1.0; echo" }, "has to be as"],
+    [{ packageJson: '{"version":"0.1.0"}' }, "0.1.0-beta.1 and 0.1.0"],
+    [{ changelog: "" }, "changelog has nothing"],
+    [{ ref: "refs/heads/main" }, "from the tag v0.1.0-beta.1"],
+    [{ ref: "refs/tags/v0.1.0" }, "from the tag v0.1.0-beta.1"],
+    [{ ref: "refs/tags/v0.1.0-beta.1", hasSigners: false }, "no release-signers"],
+  ]) {
+    expect(() => checkSource({ ...good, ...change }), message).toThrow(message);
+  }
+  expect(() => checkSource({ ...source("0.1.0", PENDING), ref: "refs/tags/v0.1.0" })).toThrow("is not released");
+});
+
+test("a release has the files of the three systems, and its page says that the programs are not signed", () => {
+  const files = expectedFiles("0.1.0-beta.1");
+  expect(new Set(files).size).toBe(16);
+  expect(files).toContain("Kryv_0.1.0-beta.1_x64-setup.exe");
+  const text = releaseNotes({ version: "0.1.0", changelog: PENDING, repository: "owner/name" });
+  expect(text).toContain("UNSIGNED");
+  expect(text).toContain("By hand, and in two lines.");
+  expect(text).toContain("--source-ref refs/tags/v0.1.0\n");
+  expect(() => releaseNotes({ version: "0.2.0", changelog: PENDING, repository: "owner/name" })).toThrow("nothing about");
 });
 
 test("a key stays encrypted and out of the repository, and signs what Kryv accepts", () => {
@@ -94,6 +163,11 @@ test("a file that changed after the build is not signed", () => {
   writeFileSync(join(folder, "stray.exe"), "fake");
   expect(() => checkSums(folder)).toThrow("stray.exe is not in");
   rmSync(join(folder, "stray.exe"));
+  // It is made later, from a file of the list, and has its own signature.
+  writeFileSync(join(folder, MANIFEST), "{}");
+  expect(checkSums(folder)).toEqual(["setup.exe"]);
+  writeSums(folder);
+  expect(checkSums(folder)).toEqual(["setup.exe"]);
   writeFileSync(join(folder, "setup.exe"), "other");
   expect(() => checkSums(folder)).toThrow("setup.exe");
   writeFileSync(join(folder, "SHA256SUMS"), `${"0".repeat(64)}  ../setup.exe\n`);

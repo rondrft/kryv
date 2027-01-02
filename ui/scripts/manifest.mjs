@@ -16,6 +16,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 
 import { root } from "./packages.mjs";
+import { checkVersion } from "./version.mjs";
 
 const DOMAIN = Buffer.from("kryv/v1/update\n");
 const TARGET = "x86_64-pc-windows-msvc";
@@ -86,7 +87,7 @@ export function pinnedKeys(source = readFileSync(resolve(root, "crates/kryv-upda
 
 /** Writes and signs the contents. The number grows with the clock, so nobody has to remember the last one. */
 export function createManifest({ version, notes, url, installer, days = 180, now = Date.now() }, keys) {
-  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("the version has to be three numbers");
+  checkVersion(version);
   if (!url.startsWith("https://") && !/^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(url)) throw new Error("the address has to be https");
   if (!PLAIN.test(url) || /[\\@"<>]/.test(url)) throw new Error("the address has a character that Kryv refuses");
   if (installer.length > MOST_BYTES) throw new Error("the installer is larger than what Kryv accepts");

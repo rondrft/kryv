@@ -43,6 +43,23 @@ export function add(changelog, text) {
   return at < 0 ? `${old.trimEnd()}\n\n${text}` : `${old.slice(0, at)}${text}\n${old.slice(at)}`;
 }
 
+/** The title of what is written before its version exists. */
+const PENDING = /^## \S+ - not released yet$/m;
+
+/** Gives its version to what was already written by hand, or puts a section before the others. */
+export function start(changelog, text) {
+  const title = text.slice(0, text.indexOf("\n"));
+  if (!PENDING.test(changelog)) return add(changelog, text);
+  const named = changelog.replace(PENDING, "");
+  if (sectionOf(named, /^## (\S+)/.exec(title)[1])) throw new Error("the changelog already has that version");
+  return changelog.replace(PENDING, () => title);
+}
+
+export const isPending = (changelog, version) => changelog.includes(`\n## ${version} - not released yet\n`);
+
+/** One line for each paragraph, because the page of a release breaks the line where the file does. */
+export const unwrap = (text) => text.replace(/([^\n])\n(?![\n#]|- )[ ]*/g, "$1 ");
+
 /** The text of a version, without its title. */
 export function sectionOf(changelog, version) {
   const parts = changelog.split(/^## /m).slice(1);

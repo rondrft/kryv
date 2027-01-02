@@ -1,7 +1,7 @@
 // Takes apart the packages of Linux and macOS, to search in what they carry.
 
 import { execFileSync } from "node:child_process";
-import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
@@ -19,6 +19,28 @@ const TOOLS = {
     }
   },
 };
+
+/** What dpkg calls a version: it takes `0.1.0-beta.1` as later than `0.1.0`, and `0.1.0~beta.1` as earlier. */
+export const debianControl = (control) => control.replace(/^(Version: \d+\.\d+\.\d+)-/m, "$1~");
+
+/** Writes the version of a deb as dpkg needs it, so that the final one updates a preview. */
+export function orderDeb(path) {
+  const folder = mkdtempSync(join(tmpdir(), "kryv-deb-"));
+  try {
+    execFileSync("dpkg-deb", ["--raw-extract", path, folder]);
+    const file = join(folder, "DEBIAN", "control");
+    const control = readFileSync(file, "utf8");
+    const changed = debianControl(control);
+    if (changed === control) return;
+    writeFileSync(file, changed);
+    // The package has these permissions as the ones of `/`, and a temporary folder is only for its user.
+    chmodSync(folder, 0o755);
+    // The format that Debian and Ubuntu of any age can open.
+    execFileSync("dpkg-deb", ["--root-owner-group", "-Zxz", "--build", folder, path], { stdio: "ignore" });
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
 
 /** The files of a package, without following its links. */
 function filesIn(folder) {

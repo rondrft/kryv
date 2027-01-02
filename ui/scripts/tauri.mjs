@@ -12,7 +12,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
 import { writeNotices } from "./notices.mjs";
-import { unpackPackage } from "./bundles.mjs";
+import { orderDeb, unpackPackage } from "./bundles.mjs";
 import { platform } from "./packages.mjs";
 import { contents, search } from "./scan.mjs";
 import { certificate, sign, signatures, verify, verifyWebview } from "./sign.mjs";
@@ -138,6 +138,7 @@ function build(args) {
     const app = join(folder, "kryv-app.exe");
     if (signatures([app])[0].status === "NotSigned") sign(app, using);
   }
+  for (const path of results(folder, start).installers) if (path.endsWith(".deb")) orderDeb(path);
   // An installer that is not found would be neither searched nor checked.
   if (!before.includes("--no-bundle") && !results(folder, start).installers.length) {
     throw new Error(`the build left no new installer in ${folder}`);

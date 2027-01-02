@@ -10,6 +10,8 @@ import { root } from "./packages.mjs";
 
 export const SUMS = "SHA256SUMS";
 export const SIGNATURE = `${SUMS}.sig`;
+/** The signed list of versions. It names a file of the release, has its own signature, and is made after the checksums. */
+export const MANIFEST = "stable.json";
 /** Who can sign a release, in the format of `ssh-keygen`. It does not exist until there is a key. */
 export const SIGNERS = join(root, "release-signers");
 const IDENTITY = "kryv-release";
@@ -20,7 +22,7 @@ const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest(
 export function writeSums(folder) {
   rmSync(join(folder, SIGNATURE), { force: true });
   const names = readdirSync(folder)
-    .filter((name) => name !== SUMS)
+    .filter((name) => ![SUMS, MANIFEST].includes(name))
     .sort();
   writeFileSync(join(folder, SUMS), names.map((name) => `${sha256(join(folder, name))}  ${name}\n`).join(""));
 }
@@ -35,7 +37,7 @@ export function checkSums(folder) {
     return name;
   });
   // Another file would end up in the next list, and signed, without anybody having checked it.
-  const other = readdirSync(folder).find((name) => ![SUMS, SIGNATURE, ...names].includes(name));
+  const other = readdirSync(folder).find((name) => ![SUMS, SIGNATURE, MANIFEST, ...names].includes(name));
   if (other) throw new Error(`${other} is not in ${SUMS}`);
   return names;
 }
