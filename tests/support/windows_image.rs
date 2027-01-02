@@ -31,6 +31,26 @@ impl Image {
             .collect()
     }
 
+    /// Whether its properties have this value, as Windows shows them.
+    pub fn has_property(&self, name: &str, value: &str) -> bool {
+        let wide = |text: &str| -> Vec<u8> {
+            text.encode_utf16()
+                .chain([0])
+                .flat_map(u16::to_le_bytes)
+                .collect()
+        };
+        let (name, value) = (wide(name), wide(value));
+        // The value comes right after the name, aligned to 4 bytes.
+        self.0
+            .windows(name.len())
+            .enumerate()
+            .filter(|(_, bytes)| *bytes == name)
+            .any(|(at, _)| {
+                let after = &self.0[at + name.len()..];
+                after.starts_with(&value) || after[2..].starts_with(&value)
+            })
+    }
+
     fn optional_header(&self) -> usize {
         self.u32_at(0x3c) as usize + 24
     }

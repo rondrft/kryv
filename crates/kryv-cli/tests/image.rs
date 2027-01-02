@@ -18,3 +18,15 @@ fn the_program_needs_no_c_runtime_installed() {
     assert!(dlls.contains(&"kernel32.dll".to_owned()), "{dlls:?}");
     assert!(!dlls.iter().any(|dll| is_c_runtime(dll)), "{dlls:?}");
 }
+
+#[test]
+fn the_program_says_its_name_and_version() {
+    let image = Image::read(env!("CARGO_BIN_EXE_kryv"));
+    for (name, value) in [
+        ("ProductName", "Kryv"),
+        ("ProductVersion", env!("CARGO_PKG_VERSION")),
+        ("FileVersion", env!("CARGO_PKG_VERSION")),
+    ] {
+        assert!(image.has_property(name, value), "{name}");
+    }
+}

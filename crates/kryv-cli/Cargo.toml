@@ -22,6 +22,10 @@ serde_json.workspace = true
 unicode-width = "0.2.3"
 zeroize.workspace = true
 
+# The one that Tauri uses for the application.
+[target.'cfg(windows)'.build-dependencies]
+tauri-winres = "0.3.7"
+
 [dev-dependencies]
 tempfile.workspace = true
 

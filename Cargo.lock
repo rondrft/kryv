@@ -1923,6 +1923,7 @@ dependencies = [
  "rpassword",
  "secrecy",
  "serde_json",
+ "tauri-winres",
  "tempfile",
  "unicode-width",
  "zeroize",
