@@ -94,8 +94,13 @@ pub fn check(transport: &dyn Transport, source: &Source, known: &Known) -> Resul
     }
     Ok(Checked {
         sequence: release.sequence,
-        release: (release.version > known.version).then_some(release),
+        release: is_offered(release.version, known.version).then_some(release),
     })
+}
+
+/// Whoever has a final version is not offered a preview of the next one.
+fn is_offered(version: Version, running: Version) -> bool {
+    version > running && (running.is_preview() || !version.is_preview())
 }
 
 fn get(transport: &dyn Transport, url: &str, most: usize) -> Result<Vec<u8>> {

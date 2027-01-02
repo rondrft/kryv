@@ -119,6 +119,25 @@ impl Site {
 }
 
 #[test]
+fn a_preview_is_only_offered_to_who_has_one() {
+    let site = Site::new();
+    for (running, listed, is_offered) in [
+        ("0.1.0-beta.1", "0.1.0-beta.2", true),
+        ("0.1.0-beta.2", "0.1.0-beta.10", true),
+        ("0.1.0-beta.2", "0.1.0", true),
+        ("0.1.0", "0.2.0-beta.1", false),
+        ("0.1.0", "0.1.0-beta.2", false),
+        ("0.1.0-beta.2", "0.1.0-beta.2", false),
+        ("0.1.0-beta.2", "0.1.0-beta.1", false),
+    ] {
+        let list = sign(&key(1), &site.payload(listed, 7, b"fake"));
+        site.put("/stable.json", list);
+        let release = site.check(running, 0, NOW).unwrap().release;
+        assert_eq!(release.is_some(), is_offered, "{running} {listed}");
+    }
+}
+
+#[test]
 fn a_newer_version_is_found_and_its_installer_is_the_signed_one() {
     let site = Site::new();
     let program = b"a fake installer";
